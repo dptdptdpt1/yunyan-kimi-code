@@ -12,9 +12,11 @@ import { track } from '@moonshot-ai/app-client/contracts';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { Icon, IconButton, Menu, MenuItem, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
+import { useWorkMode } from '../../yunyan/composables/useWorkMode';
 import ViewToggles from './ViewToggles.vue';
 
 const { t } = useI18n();
+const { engineeringMode } = useWorkMode();
 
 const { sidebarTabs } = useSidebarTabs();
 const sessionLinkCopyable = sessionLinksSupported();
@@ -23,6 +25,8 @@ const client = useKimiWebClient();
 const sessionViews = sessionViewsStore();
 
 const props = withDefaults(defineProps<{
+  artifactsOpen?: boolean;
+  artifactsCount?: number;
   sessionInfoEnabled?: boolean;
   sessionInfoDisabled?: boolean;
 }>(), {
@@ -35,6 +39,7 @@ const emit = defineEmits<{
   copyFinalSummary: [onCopied: (ok: boolean) => void];
   togglePin: [id: string];
   toggleSessionInfo: [];
+  toggleArtifacts: [];
 }>();
 
 const sessionId = computed(() => client.activeSessionId.value);
@@ -410,6 +415,12 @@ const isDev = import.meta.env.DEV;
 
     <div class="ch-spacer" />
 
+    <button v-if="!engineeringMode" class="ch-artifacts" type="button" :aria-expanded="artifactsOpen" @click="emit('toggleArtifacts')">
+      <Icon name="file" size="sm" />
+      产物
+      <span v-if="artifactsCount && artifactsCount > 0" class="ch-artifacts-count">{{ artifactsCount }}</span>
+    </button>
+
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
@@ -429,12 +440,16 @@ const isDev = import.meta.env.DEV;
       <Icon name="session-info" size="sm" />
     </IconButton>
 
-    <ViewToggles />
+    <ViewToggles v-if="engineeringMode" />
 
   </header>
 </template>
 
 <style scoped>
+.ch-artifacts { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); cursor: pointer; -webkit-app-region: no-drag; }
+.ch-artifacts:hover, .ch-artifacts[aria-expanded='true'] { background: var(--color-hover); color: var(--color-accent); }
+.ch-artifacts-count { padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-hover); font-size: var(--text-xs); }
+
 .chat-header {
   flex: none;
   display: flex;

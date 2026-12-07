@@ -2,6 +2,7 @@
 import type { Translator } from '@moonshot-ai/app-core/contracts';
 import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
+import { useWorkMode } from '../yunyan/composables/useWorkMode';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
 import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
 
@@ -34,9 +35,11 @@ export function panelLauncherItems(
   canOpen: Record<Exclude<PanelLauncherType, 'inspector'>, boolean>,
   t: Translator,
 ): PanelLauncherItem[] {
+  const { engineeringMode } = useWorkMode();
   const desktop = hasDesktopBridge();
   const debug = isTraceEnabled();
   return panelLauncherOrder
+    .filter((type) => engineeringMode.value || (type !== 'diff' && type !== 'term' && type !== 'inspector'))
     .filter((type) => desktop || (type !== 'browser' && type !== 'term'))
     .filter((type) => debug || type !== 'inspector')
     .map((type) => ({

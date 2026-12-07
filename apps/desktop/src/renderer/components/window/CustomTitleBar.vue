@@ -5,6 +5,8 @@ import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import { useCanaryChannel } from '@moonshot-ai/app-client/composables';
 import { shortcutTooltip } from '../../composables/useShortcuts';
 import { focusLeavesMenu, StandaloneAltTracker } from '../../lib/menuAccess';
+import { useWorkMode } from '../../yunyan/composables/useWorkMode';
+import { YUNYAN_BRAND } from '../../yunyan/config/brand';
 import BrandLogo from '../onboarding/BrandLogo.vue';
 import UpdateIndicator from '../UpdateIndicator.vue';
 
@@ -14,6 +16,7 @@ const props = defineProps<{ sidebarCollapsed: boolean; fullscreen: boolean }>();
 const emit = defineEmits<{ toggleSidebar: [] }>();
 
 const { t } = useI18n();
+const { engineeringMode } = useWorkMode();
 const canary = useCanaryChannel();
 const sidebarToggleTooltip = computed(() =>
   shortcutTooltip(
@@ -155,11 +158,11 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <header class="custom-titlebar" :class="{ 'is-fullscreen': fullscreen }" aria-label="Kimi Code">
+  <header class="custom-titlebar" :class="{ 'is-fullscreen': fullscreen }" :aria-label="engineeringMode ? 'Kimi Code' : YUNYAN_BRAND.shortName">
     <div class="custom-titlebar-safe">
       <div class="custom-titlebar-brand">
         <BrandLogo :size="24" variant="theme" :canary="canary.isCanaryBuild.value" />
-        <span>Kimi Code</span>
+        <span>{{ engineeringMode ? 'Kimi Code' : YUNYAN_BRAND.shortName }}</span>
       </div>
       <IconButton
         class="custom-sidebar-toggle"

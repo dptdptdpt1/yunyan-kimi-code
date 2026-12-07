@@ -19,6 +19,8 @@ import SessionInfoPanel from './SessionInfoPanel.vue';
 import { useSessionInfoLayout } from '../../composables/useSessionInfoLayout';
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
+import { useWorkMode } from '../../yunyan/composables/useWorkMode';
+import YunyanFinanceHome from '../../yunyan/components/YunyanFinanceHome.vue';
 import WorkspaceHome from './WorkspaceHome.vue';
 import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
@@ -59,6 +61,7 @@ import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
 
 const { t } = useI18n();
+const { engineeringMode, setNavTab, toggleEngineeringMode } = useWorkMode();
 
 const props = defineProps<{
   sessionId?: string;
@@ -72,6 +75,8 @@ const props = defineProps<{
   mobile?: boolean;
   loadingMoreError?: boolean;
   rightPanelOpen?: boolean;
+  artifactsOpen?: boolean;
+  artifactsCount?: number;
   mainView?: 'chat' | 'sessionAdmin';
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
@@ -100,6 +105,7 @@ const emit = defineEmits<{
   openTab: [type: PanelLauncherType];
   showTabs: [];
   togglePin: [id: string];
+  toggleArtifacts: [];
 }>();
 
 const screenshotSupported = (
@@ -824,6 +830,17 @@ onUnmounted(() => {
   }
 });
 
+function applyDraftPrompt(prompt: string): boolean {
+  const composer = dockedComposerRef.value ?? emptyComposerRef.value;
+  if (!composer || composer.loadForEdit(prompt) === false) return false;
+  composer.focus();
+  return true;
+}
+
+function onSelectFinancePrompt(prompt: string): void {
+  if (!applyDraftPrompt(prompt)) client.notify({ severity: 'warning', title: '输入框尚未就绪，请稍后重试' });
+}
+
 function focusComposer(): void {
   (dockedComposerRef.value ?? emptyComposerRef.value)?.focus();
 }
@@ -844,13 +861,16 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
   <section ref="conversationRootRef" class="con" :class="{ mobile }">
     <ChatHeader
-      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
+      v-if="!mobile && (!engineeringMode || !(turns.length === 0 && !sessionLoading))"
+      :artifacts-open="artifactsOpen"
+      :artifacts-count="artifactsCount"
+      @toggle-artifacts="emit('toggleArtifacts')"
       :session-info-enabled="sessionInfoPanelVisible"
       :session-info-disabled="wideTableActive"
       @copy-all="(onCopied) => chatPaneRef?.copyConversation(onCopied)"
@@ -863,7 +883,7 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
       class="empty-drag"
       :class="{ 'macos-desktop': isMacosDesktop }"
     />
-    <ViewToggles v-if="showEmptyToggles" class="empty-toggles" />
+    <ViewToggles v-if="engineeringMode && showEmptyToggles" class="empty-toggles" />
 
     <ConversationToc
       :items="conversationTocItems"
@@ -894,8 +914,17 @@ defineExpose({ loadComposerForEdit, insertComposerQuote, insertComposerPathMenti
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
           <template v-if="turns.length === 0 && !sessionLoading">
             <div class="empty-spacer" />
+            <YunyanFinanceHome
+              v-if="!engineeringMode"
+              :workspace-name="activeWorkspaceLabel"
+              :workspace-root="panelRoots.root"
+              :engineering-mode="engineeringMode"
+              @select-prompt="onSelectFinancePrompt"
+              @switch-tab="setNavTab"
+              @toggle-engineering="toggleEngineeringMode"
+            />
             <WorkspaceHome
-              v-if="showWorkspaceHome"
+              v-else-if="showWorkspaceHome"
               :workspace-name="activeWorkspaceLabel"
               :workspace-root="panelRoots.root"
               :workspace-dirs="panelRoots.roots"
