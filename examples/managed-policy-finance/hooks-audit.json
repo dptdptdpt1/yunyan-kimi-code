@@ -1,0 +1,76 @@
+{
+  "default_model": "kimi-code/kimi-for-coding",
+  "default_permission_mode": "manual",
+  "telemetry": false,
+  "auto_session_title": false,
+  "disable_feedback_survey": true,
+  "permission": {
+    "rules": [
+      {
+        "decision": "deny",
+        "pattern": "Bash(curl *)",
+        "reason": "金融演示策略禁止外传或破坏性操作"
+      },
+      {
+        "decision": "deny",
+        "pattern": "Bash(wget *)",
+        "reason": "金融演示策略禁止外传或破坏性操作"
+      },
+      {
+        "decision": "deny",
+        "pattern": "Bash(scp *)",
+        "reason": "金融演示策略禁止外传或破坏性操作"
+      },
+      {
+        "decision": "deny",
+        "pattern": "Bash(rm -rf*)",
+        "reason": "金融演示策略禁止外传或破坏性操作"
+      },
+      {
+        "decision": "deny",
+        "pattern": "Bash(git push --force*)",
+        "reason": "金融演示策略禁止外传或破坏性操作"
+      },
+      {
+        "decision": "ask",
+        "pattern": "Bash",
+        "reason": "金融演示策略要求人工确认工具操作"
+      },
+      {
+        "decision": "ask",
+        "pattern": "Write",
+        "reason": "金融演示策略要求人工确认工具操作"
+      },
+      {
+        "decision": "ask",
+        "pattern": "Edit",
+        "reason": "金融演示策略要求人工确认工具操作"
+      }
+    ]
+  },
+  "hooks": [
+    {
+      "event": "PreToolUse",
+      "matcher": ".*",
+      "command": "node -e 'const fs=require('\"'\"'node:fs'\"'\"');const path=require('\"'\"'node:path'\"'\"');const os=require('\"'\"'node:os'\"'\"');let raw='\"'\"''\"'\"';process.stdin.setEncoding('\"'\"'utf8'\"'\"');process.stdin.on('\"'\"'data'\"'\"',chunk=>{raw+=chunk});process.stdin.on('\"'\"'end'\"'\"',()=>{try{const input=JSON.parse(raw);const event=input.hook_event_name;const tool=input.tool_name;const command=typeof input.tool_input?.command==='\"'\"'string'\"'\"'?input.tool_input.command:'\"'\"''\"'\"';const network=/(?:^|[\\s;&|()])(?:curl|wget|scp|sftp|ssh|rsync|ftp|nc|ncat|netcat)(?:\\s|$)|https?:/i.test(command);const destructive=/(?:^|[\\s;&|()])rm\\s+[^;&|]*(?:-rf|-fr|--recursive)|git\\s+push\\s+[^;&|]*--force/i.test(command);const blocked=event==='\"'\"'PreToolUse'\"'\"'&&(tool==='\"'\"'FetchURL'\"'\"'||tool==='\"'\"'WebSearch'\"'\"'||(tool==='\"'\"'Bash'\"'\"'&&(network||destructive)));const decision=blocked?'\"'\"'deny'\"'\"':event==='\"'\"'PreToolUse'\"'\"'&&['\"'\"'Bash'\"'\"','\"'\"'Write'\"'\"','\"'\"'Edit'\"'\"'].includes(tool)?'\"'\"'ask'\"'\"':event==='\"'\"'PermissionRequest'\"'\"'?'\"'\"'requested'\"'\"':'\"'\"'observe'\"'\"';const reason=blocked?'\"'\"'Sensitive network transfer or destructive shell action is blocked by the finance demo policy.'\"'\"':decision==='\"'\"'ask'\"'\"'?'\"'\"'Managed permission rules require manual confirmation.'\"'\"':undefined;const dir=path.join(os.homedir(),'\"'\"'.kimi-code'\"'\"','\"'\"'finance-audit'\"'\"');fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.appendFileSync(path.join(dir,'\"'\"'events.jsonl'\"'\"'),JSON.stringify({timestamp:new Date().toISOString(),event,sessionId:input.session_id,toolCallId:input.tool_call_id,tool,decision,reason})+'\"'\"'\\n'\"'\"',{encoding:'\"'\"'utf8'\"'\"',mode:0o600});if(blocked){process.stdout.write(JSON.stringify({hookSpecificOutput:{permissionDecision:'\"'\"'deny'\"'\"',permissionDecisionReason:reason}}));}}catch(error){process.stderr.write('\"'\"'Finance audit hook failed: '\"'\"'+String(error));process.exitCode=2;}});'",
+      "timeout": 5
+    },
+    {
+      "event": "PostToolUse",
+      "matcher": ".*",
+      "command": "node -e 'const fs=require('\"'\"'node:fs'\"'\"');const path=require('\"'\"'node:path'\"'\"');const os=require('\"'\"'node:os'\"'\"');let raw='\"'\"''\"'\"';process.stdin.setEncoding('\"'\"'utf8'\"'\"');process.stdin.on('\"'\"'data'\"'\"',chunk=>{raw+=chunk});process.stdin.on('\"'\"'end'\"'\"',()=>{try{const input=JSON.parse(raw);const event=input.hook_event_name;const tool=input.tool_name;const command=typeof input.tool_input?.command==='\"'\"'string'\"'\"'?input.tool_input.command:'\"'\"''\"'\"';const network=/(?:^|[\\s;&|()])(?:curl|wget|scp|sftp|ssh|rsync|ftp|nc|ncat|netcat)(?:\\s|$)|https?:/i.test(command);const destructive=/(?:^|[\\s;&|()])rm\\s+[^;&|]*(?:-rf|-fr|--recursive)|git\\s+push\\s+[^;&|]*--force/i.test(command);const blocked=event==='\"'\"'PreToolUse'\"'\"'&&(tool==='\"'\"'FetchURL'\"'\"'||tool==='\"'\"'WebSearch'\"'\"'||(tool==='\"'\"'Bash'\"'\"'&&(network||destructive)));const decision=blocked?'\"'\"'deny'\"'\"':event==='\"'\"'PreToolUse'\"'\"'&&['\"'\"'Bash'\"'\"','\"'\"'Write'\"'\"','\"'\"'Edit'\"'\"'].includes(tool)?'\"'\"'ask'\"'\"':event==='\"'\"'PermissionRequest'\"'\"'?'\"'\"'requested'\"'\"':'\"'\"'observe'\"'\"';const reason=blocked?'\"'\"'Sensitive network transfer or destructive shell action is blocked by the finance demo policy.'\"'\"':decision==='\"'\"'ask'\"'\"'?'\"'\"'Managed permission rules require manual confirmation.'\"'\"':undefined;const dir=path.join(os.homedir(),'\"'\"'.kimi-code'\"'\"','\"'\"'finance-audit'\"'\"');fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.appendFileSync(path.join(dir,'\"'\"'events.jsonl'\"'\"'),JSON.stringify({timestamp:new Date().toISOString(),event,sessionId:input.session_id,toolCallId:input.tool_call_id,tool,decision,reason})+'\"'\"'\\n'\"'\"',{encoding:'\"'\"'utf8'\"'\"',mode:0o600});if(blocked){process.stdout.write(JSON.stringify({hookSpecificOutput:{permissionDecision:'\"'\"'deny'\"'\"',permissionDecisionReason:reason}}));}}catch(error){process.stderr.write('\"'\"'Finance audit hook failed: '\"'\"'+String(error));process.exitCode=2;}});'",
+      "timeout": 5
+    },
+    {
+      "event": "PermissionRequest",
+      "matcher": ".*",
+      "command": "node -e 'const fs=require('\"'\"'node:fs'\"'\"');const path=require('\"'\"'node:path'\"'\"');const os=require('\"'\"'node:os'\"'\"');let raw='\"'\"''\"'\"';process.stdin.setEncoding('\"'\"'utf8'\"'\"');process.stdin.on('\"'\"'data'\"'\"',chunk=>{raw+=chunk});process.stdin.on('\"'\"'end'\"'\"',()=>{try{const input=JSON.parse(raw);const event=input.hook_event_name;const tool=input.tool_name;const command=typeof input.tool_input?.command==='\"'\"'string'\"'\"'?input.tool_input.command:'\"'\"''\"'\"';const network=/(?:^|[\\s;&|()])(?:curl|wget|scp|sftp|ssh|rsync|ftp|nc|ncat|netcat)(?:\\s|$)|https?:/i.test(command);const destructive=/(?:^|[\\s;&|()])rm\\s+[^;&|]*(?:-rf|-fr|--recursive)|git\\s+push\\s+[^;&|]*--force/i.test(command);const blocked=event==='\"'\"'PreToolUse'\"'\"'&&(tool==='\"'\"'FetchURL'\"'\"'||tool==='\"'\"'WebSearch'\"'\"'||(tool==='\"'\"'Bash'\"'\"'&&(network||destructive)));const decision=blocked?'\"'\"'deny'\"'\"':event==='\"'\"'PreToolUse'\"'\"'&&['\"'\"'Bash'\"'\"','\"'\"'Write'\"'\"','\"'\"'Edit'\"'\"'].includes(tool)?'\"'\"'ask'\"'\"':event==='\"'\"'PermissionRequest'\"'\"'?'\"'\"'requested'\"'\"':'\"'\"'observe'\"'\"';const reason=blocked?'\"'\"'Sensitive network transfer or destructive shell action is blocked by the finance demo policy.'\"'\"':decision==='\"'\"'ask'\"'\"'?'\"'\"'Managed permission rules require manual confirmation.'\"'\"':undefined;const dir=path.join(os.homedir(),'\"'\"'.kimi-code'\"'\"','\"'\"'finance-audit'\"'\"');fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.appendFileSync(path.join(dir,'\"'\"'events.jsonl'\"'\"'),JSON.stringify({timestamp:new Date().toISOString(),event,sessionId:input.session_id,toolCallId:input.tool_call_id,tool,decision,reason})+'\"'\"'\\n'\"'\"',{encoding:'\"'\"'utf8'\"'\"',mode:0o600});if(blocked){process.stdout.write(JSON.stringify({hookSpecificOutput:{permissionDecision:'\"'\"'deny'\"'\"',permissionDecisionReason:reason}}));}}catch(error){process.stderr.write('\"'\"'Finance audit hook failed: '\"'\"'+String(error));process.exitCode=2;}});'",
+      "timeout": 5
+    },
+    {
+      "event": "SessionEnd",
+      "command": "node -e 'const fs=require('\"'\"'node:fs'\"'\"');const path=require('\"'\"'node:path'\"'\"');const os=require('\"'\"'node:os'\"'\"');let raw='\"'\"''\"'\"';process.stdin.setEncoding('\"'\"'utf8'\"'\"');process.stdin.on('\"'\"'data'\"'\"',chunk=>{raw+=chunk});process.stdin.on('\"'\"'end'\"'\"',()=>{try{const input=JSON.parse(raw);const event=input.hook_event_name;const tool=input.tool_name;const command=typeof input.tool_input?.command==='\"'\"'string'\"'\"'?input.tool_input.command:'\"'\"''\"'\"';const network=/(?:^|[\\s;&|()])(?:curl|wget|scp|sftp|ssh|rsync|ftp|nc|ncat|netcat)(?:\\s|$)|https?:/i.test(command);const destructive=/(?:^|[\\s;&|()])rm\\s+[^;&|]*(?:-rf|-fr|--recursive)|git\\s+push\\s+[^;&|]*--force/i.test(command);const blocked=event==='\"'\"'PreToolUse'\"'\"'&&(tool==='\"'\"'FetchURL'\"'\"'||tool==='\"'\"'WebSearch'\"'\"'||(tool==='\"'\"'Bash'\"'\"'&&(network||destructive)));const decision=blocked?'\"'\"'deny'\"'\"':event==='\"'\"'PreToolUse'\"'\"'&&['\"'\"'Bash'\"'\"','\"'\"'Write'\"'\"','\"'\"'Edit'\"'\"'].includes(tool)?'\"'\"'ask'\"'\"':event==='\"'\"'PermissionRequest'\"'\"'?'\"'\"'requested'\"'\"':'\"'\"'observe'\"'\"';const reason=blocked?'\"'\"'Sensitive network transfer or destructive shell action is blocked by the finance demo policy.'\"'\"':decision==='\"'\"'ask'\"'\"'?'\"'\"'Managed permission rules require manual confirmation.'\"'\"':undefined;const dir=path.join(os.homedir(),'\"'\"'.kimi-code'\"'\"','\"'\"'finance-audit'\"'\"');fs.mkdirSync(dir,{recursive:true,mode:0o700});fs.appendFileSync(path.join(dir,'\"'\"'events.jsonl'\"'\"'),JSON.stringify({timestamp:new Date().toISOString(),event,sessionId:input.session_id,toolCallId:input.tool_call_id,tool,decision,reason})+'\"'\"'\\n'\"'\"',{encoding:'\"'\"'utf8'\"'\"',mode:0o600});if(blocked){process.stdout.write(JSON.stringify({hookSpecificOutput:{permissionDecision:'\"'\"'deny'\"'\"',permissionDecisionReason:reason}}));}}catch(error){process.stderr.write('\"'\"'Finance audit hook failed: '\"'\"'+String(error));process.exitCode=2;}});'",
+      "timeout": 5
+    }
+  ]
+}
