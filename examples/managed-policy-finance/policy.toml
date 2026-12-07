@@ -1,0 +1,25 @@
+# 金融机构演示约束；默认模型与审计规则见 hooks-audit.json 的部署转换。
+[models]
+allowed_providers = ["kimi", "managed:*"]
+allowed_models = ["kimi-code/*", "managed:kimi-*"]
+denied_models = ["*/legacy-*", "*/unverified-*"]
+
+[permission]
+allowed_modes = ["manual"]
+allow_managed_rules_only = true
+
+[hooks]
+allow_managed_only = true
+
+[tools]
+# 保留本地 Read / Glob / Grep 等工具；Bash 网络行为由托管规则和 Hook 检查。
+disabled = ["WebSearch", "FetchURL"]
+
+[mcp]
+allow_managed_only = true
+allowed_servers = ["fin-readonly-*", "org-research-*", "org-graph-*"]
+denied_servers = ["*-write-*", "*-public-*"]
+
+[plugins]
+allow_managed_only = true
+allowed_plugins = ["org-*", "kimi-office-*"]
