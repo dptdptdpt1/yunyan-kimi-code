@@ -1,0 +1,370 @@
+import { onScopeDispose, ref, watch } from 'vue';
+import { v4 as uuid } from 'uuid';
+import { createKhaClient, KHA_DEFAULT_BASE_URL, type KhaAgent, type KhaArtifact, type KhaSseEvent } from '../../api/khaClient';
+
+export interface KhaChatMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  text: string;
+  thinking: string;
+  toolCalls: { name: string; status: 'running' | 'done' | 'error'; summary?: string }[];
+  artifacts: KhaArtifact[];
+  error?: string;
+}
+
+const CONFIG_KEY = 'yunyan.kha.config';
+
+function errorText(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason);
+}
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+    ? value as Record<string, unknown> : undefined;
+}
+
+function eventText(data: Record<string, unknown>): string {
+  if (typeof data.delta === 'string') return data.delta;
+  if (typeof data.text === 'string') return data.text;
+  if (typeof data.thinking === 'string') return data.thinking;
+  if (typeof data.content === 'string') return data.content;
+  if (Array.isArray(data.content)) {
+    return data.content.map((part: unknown) => {
+      const block = record(part);
+      return block?.type === 'text' && typeof block.text === 'string' ? block.text : '';
+    }).join('');
+  }
+  return '';
+}
+
+export function useKhaChat() {
+  const mode = ref<'kha' | 'local'>('local');
+  const baseUrl = ref(KHA_DEFAULT_BASE_URL);
+  const apiKey = ref('');
+  const agents = ref<KhaAgent[]>([]);
+  const selectedAgentId = ref('');
+  const sessionId = ref<string | null>(null);
+  const sessionStatus = ref<'idle' | 'running' | 'completed' | 'error'>('idle');
+  const messages = ref<KhaChatMessage[]>([]);
+  const artifacts = ref<KhaArtifact[]>([]);
+  const loadingAgents = ref(false);
+  const sending = ref(false);
+  const error = ref('');
+  let activeController: AbortController | undefined;
+  let activeArtifactController: AbortController | undefined;
+  let agentsController: AbortController | undefined;
+  let generation = 0;
+  let disposed = false;
+  let lastEventId: string | undefined;
+  const objectUrls = new Set<string>();
+
+  try {
+    const saved = localStorage.getItem(CONFIG_KEY);
+    if (saved !== null) {
+      const cfg = record(JSON.parse(saved));
+      if (!cfg || typeof cfg.baseUrl !== 'string' || typeof cfg.apiKey !== 'string'
+        || (cfg.mode !== undefined && cfg.mode !== 'local' && cfg.mode !== 'kha')) {
+        throw new Error('已保存的 KHA 配置格式无效，请重新保存');
+      }
+      createKhaClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey });
+      baseUrl.value = cfg.baseUrl;
+      apiKey.value = cfg.apiKey;
+      mode.value = cfg.mode ?? (cfg.apiKey.trim() ? 'kha' : 'local');
+    }
+  } catch (reason) {
+    error.value = errorText(reason);
+  }
+
+  function abortStream() {
+    generation += 1;
+    activeController?.abort();
+    activeArtifactController?.abort();
+    activeController = undefined;
+    activeArtifactController = undefined;
+    if (sending.value) {
+      const response = messages.value.at(-1);
+      if (response?.role === 'assistant') {
+        response.error = '已停止接收；云端任务可能仍在运行。下次发送将创建新会话。';
+        for (const call of response.toolCalls) {
+          if (call.status === 'running') call.status = 'error';
+        }
+      }
+      sessionId.value = null;
+      lastEventId = undefined;
+      sessionStatus.value = 'idle';
+    }
+    sending.value = false;
+  }
+
+  function startNewSession() {
+    abortStream();
+    sessionId.value = null;
+    lastEventId = undefined;
+    sessionStatus.value = 'idle';
+    messages.value = [];
+    artifacts.value = [];
+    error.value = '';
+  }
+
+  watch(mode, () => {
+    startNewSession();
+    try {
+      localStorage.setItem(CONFIG_KEY, JSON.stringify({ baseUrl: baseUrl.value, apiKey: apiKey.value, mode: mode.value }));
+    } catch (reason) {
+      error.value = `无法保存 KHA 配置：${errorText(reason)}`;
+    }
+  }, { flush: 'sync' });
+  watch(selectedAgentId, startNewSession, { flush: 'sync' });
+
+  function saveConfig(cfg: { baseUrl: string; apiKey: string }): boolean {
+    try {
+      const next = { baseUrl: cfg.baseUrl.trim() || KHA_DEFAULT_BASE_URL, apiKey: cfg.apiKey.trim() };
+      createKhaClient(next);
+      const nextMode = next.apiKey ? 'kha' : 'local';
+      localStorage.setItem(CONFIG_KEY, JSON.stringify({ ...next, mode: nextMode }));
+      agentsController?.abort();
+      agentsController = undefined;
+      loadingAgents.value = false;
+      startNewSession();
+      baseUrl.value = next.baseUrl;
+      apiKey.value = next.apiKey;
+      mode.value = nextMode;
+      agents.value = [];
+      selectedAgentId.value = '';
+      return true;
+    } catch (reason) {
+      error.value = `无法保存 KHA 配置：${errorText(reason)}`;
+      return false;
+    }
+  }
+
+  async function refreshAgents() {
+    agentsController?.abort();
+    const controller = new AbortController();
+    agentsController = controller;
+    loadingAgents.value = true;
+    error.value = '';
+    try {
+      const client = createKhaClient({
+        baseUrl: baseUrl.value, apiKey: apiKey.value,
+        fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
+      });
+      const result = await client.listAgents();
+      if (controller.signal.aborted) return;
+      agents.value = result;
+      if (!result.some((agent) => agent.id === selectedAgentId.value)) {
+        selectedAgentId.value = result[0]?.id ?? '';
+      }
+    } catch (reason) {
+      if (!controller.signal.aborted) error.value = errorText(reason);
+    } finally {
+      if (agentsController === controller) {
+        loadingAgents.value = false;
+        agentsController = undefined;
+      }
+    }
+  }
+
+  async function sendMessage(text: string) {
+    const prompt = text.trim();
+    if (!prompt || sending.value || loadingAgents.value) return;
+    if (mode.value !== 'kha' || !apiKey.value.trim() || !selectedAgentId.value) {
+      error.value = mode.value === 'local' ? '请转到本地 Work 执行' : '请配置 KIMI_API_KEY 并选择 Agent';
+      return;
+    }
+    const turn = ++generation;
+    const controller = new AbortController();
+    const artifactController = new AbortController();
+    activeController = controller;
+    activeArtifactController = artifactController;
+    sending.value = true;
+    error.value = '';
+    messages.value.push({ id: uuid(), role: 'user', text: prompt, thinking: '', toolCalls: [], artifacts: [] });
+    messages.value.push({ id: uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] });
+    const response = messages.value[messages.value.length - 1]!;
+    const toolIndices = new Map<string, number>();
+    const artifactLoads = new Map<string, Promise<void>>();
+    let submitted = false;
+    let terminal = false;
+    let observedActivity = false;
+    let stream: Promise<void> | undefined;
+    let streamError: unknown;
+
+    try {
+      const config = { baseUrl: baseUrl.value, apiKey: apiKey.value };
+      const artifactClient = createKhaClient({
+        ...config, fetchImpl: (input, init) => fetch(input, { ...init, signal: artifactController.signal }),
+      });
+      const client = createKhaClient({
+        ...config, fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
+      });
+      if (!sessionId.value) {
+        const session = await client.createSession({ agentId: selectedAgentId.value });
+        if (turn !== generation) return;
+        sessionId.value = session.id;
+      }
+      controller.signal.throwIfAborted();
+      const id = sessionId.value;
+      let markReady: () => void = () => {};
+      let failReady: (reason: unknown) => void = () => {};
+      const ready = new Promise<void>((resolve, reject) => {
+        markReady = resolve;
+        failReady = reject;
+      });
+
+      function collectArtifact(value: unknown) {
+        const item = record(value);
+        const artifactId = typeof value === 'string' ? value
+          : typeof item?.artifact_id === 'string' ? item.artifact_id
+          : typeof item?.id === 'string' ? item.id : undefined;
+        if (!artifactId || artifactLoads.has(artifactId)) return;
+        artifactLoads.set(artifactId, artifactClient.getArtifact(artifactId).then((artifact) => {
+          if (turn !== generation) return;
+          response.artifacts.push(artifact);
+          const index = artifacts.value.findIndex((existing) => existing.id === artifact.id);
+          if (index < 0) artifacts.value.push(artifact);
+          else artifacts.value[index] = artifact;
+        }).catch((reason: unknown) => {
+          if (turn !== generation) return;
+          response.error = `无法加载产物 ${artifactId}：${errorText(reason)}`;
+          error.value = response.error;
+        }));
+      }
+
+      function onEvent(event: KhaSseEvent) {
+        if (turn !== generation || terminal) return;
+        if (event.id !== undefined) lastEventId = event.id;
+        const data = event.data;
+        if (submitted && event.type.startsWith('agent.')) observedActivity = true;
+        if (event.type === 'session.status') {
+          const status = data.status;
+          if (!['idle', 'running', 'completed', 'error'].includes(String(status))) {
+            throw new Error(`未知的 KHA 会话状态：${String(status)}`);
+          }
+          if (submitted && status === 'running') observedActivity = true;
+          if (submitted && (status === 'running' || status === 'error' || observedActivity)) {
+            sessionStatus.value = status as typeof sessionStatus.value;
+            if (status === 'completed' || status === 'error' || status === 'idle') {
+              terminal = true;
+              if (status === 'error') {
+                response.error = typeof data.message === 'string' ? data.message : 'KHA 会话执行失败';
+                error.value = response.error;
+              }
+              controller.abort();
+            }
+          }
+        } else if (event.type === 'session.error') {
+          const detail = record(data.error)?.message ?? data.message ?? data.error;
+          response.error = typeof detail === 'string' ? detail : 'KHA 会话执行失败';
+          error.value = response.error;
+          sessionStatus.value = 'error';
+          terminal = true;
+          controller.abort();
+        } else if (event.type === 'agent.thinking') {
+          response.thinking += eventText(data);
+        } else if (event.type === 'agent.message') {
+          const textValue = eventText(data);
+          if (typeof data.delta === 'string') response.text += textValue;
+          else if (textValue) response.text = textValue;
+        } else if (event.type === 'agent.tool_use') {
+          const name = data.name ?? data.tool_name;
+          if (typeof name !== 'string') throw new Error('KHA 工具事件缺少名称');
+          const callId = data.tool_call_id ?? data.id;
+          if (typeof callId === 'string') toolIndices.set(callId, response.toolCalls.length);
+          response.toolCalls.push({ name, status: 'running' });
+        } else if (event.type === 'agent.tool_result') {
+          const callId = data.tool_call_id ?? data.id;
+          const name = data.name ?? data.tool_name;
+          const index = typeof callId === 'string' ? toolIndices.get(callId)
+            : response.toolCalls.findLastIndex((call) => call.status === 'running' && (name === undefined || name === call.name));
+          const call = index === undefined ? undefined : response.toolCalls[index];
+          if (!call) throw new Error('KHA 工具结果找不到对应的工具调用');
+          call.status = data.error || data.is_error || data.status === 'error' ? 'error' : 'done';
+          const summary = typeof data.summary === 'string' ? data.summary : eventText(data);
+          if (summary) call.summary = summary;
+        }
+        if (data.artifact_id !== undefined) collectArtifact(data.artifact_id);
+        if (data.artifact !== undefined) collectArtifact(data.artifact);
+        if (Array.isArray(data.artifacts)) data.artifacts.forEach(collectArtifact);
+        if (Array.isArray(data.content)) {
+          for (const block of data.content) {
+            if (record(block)?.type === 'artifact') collectArtifact(block);
+          }
+        }
+      }
+
+      stream = client.streamSessionEvents(id, {
+        signal: controller.signal, lastEventId, onEvent, onOpen: markReady,
+      }).then(() => {
+        if (!terminal && turn === generation) throw new Error('KHA 事件流在回合结束前断开，请新建会话后重试');
+      }).catch((reason: unknown) => {
+        failReady(reason);
+        if (!terminal && turn === generation) {
+          streamError = reason;
+          controller.abort();
+        }
+      });
+      await ready;
+      controller.signal.throwIfAborted();
+      submitted = true;
+      sessionStatus.value = 'running';
+      await client.sendUserMessage(id, prompt);
+      await stream;
+      if (streamError !== undefined) throw streamError instanceof Error ? streamError : new Error(errorText(streamError));
+    } catch (reason) {
+      if (turn === generation && !terminal) {
+        response.error = errorText(streamError ?? reason);
+        error.value = response.error;
+        sessionStatus.value = 'error';
+        sessionId.value = null;
+        lastEventId = undefined;
+      }
+    } finally {
+      controller.abort();
+      await stream;
+      await Promise.all(artifactLoads.values());
+      if (turn === generation) {
+        for (const call of response.toolCalls) {
+          if (call.status === 'running') {
+            call.status = 'error';
+            call.summary = '未收到工具执行结果';
+          }
+        }
+        sending.value = false;
+        activeController = undefined;
+        activeArtifactController = undefined;
+        if (sessionStatus.value === 'error') {
+          sessionId.value = null;
+          lastEventId = undefined;
+        }
+      }
+    }
+  }
+
+  async function downloadArtifact(artifact: KhaArtifact) {
+    try {
+      const client = createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value });
+      const result = await client.downloadArtifactContent(artifact.id);
+      if (disposed) return undefined;
+      const objectUrl = URL.createObjectURL(result.blob);
+      objectUrls.add(objectUrl);
+      return { name: result.filename ?? artifact.name, contentType: result.contentType, objectUrl };
+    } catch (reason) {
+      error.value = `无法下载产物：${errorText(reason)}`;
+      return undefined;
+    }
+  }
+
+  onScopeDispose(() => {
+    disposed = true;
+    abortStream();
+    agentsController?.abort();
+    for (const objectUrl of objectUrls) URL.revokeObjectURL(objectUrl);
+    objectUrls.clear();
+  });
+
+  return {
+    mode, baseUrl, apiKey, agents, selectedAgentId, sessionId, sessionStatus, messages, artifacts,
+    loadingAgents, sending, error, saveConfig, refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
+  };
+}
