@@ -106,6 +106,38 @@ describe('KHA client HTTP contract', () => {
     ]);
   });
 
+  it.each([undefined, { limit: 25 }])('loads normalized history with limit %j and preserves the stream cursor', async (opts) => {
+    const { client, fetchImpl } = fixture();
+    const event = { id: 'sevt-user', type: 'user.message', data: { content: [{ type: 'text', text: '历史问题' }] } };
+    fetchImpl.mockResolvedValue(Response.json({ items: [{ ...event, created_at: '2026-01-01' }], stream_cursor: '1679' }));
+    await expect(client.listSessionEvents('session / 1', opts)).resolves.toEqual({ items: [event], streamCursor: '1679' });
+    const [url, init] = fetchImpl.mock.calls[0]!;
+    expect(url).toBe(`https://example.test/v1/sessions/session%20%2F%201/events?limit=${opts?.limit ?? 100}`);
+    expect(init?.method).toBe('GET');
+    expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer YOUR_API_KEY');
+    expect(new Headers(init?.headers).get('kimi-api-version')).toBe('2026-09-01-beta');
+  });
+
+  it('accepts empty history without a cursor and reports HTTP errors', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [] }))
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    await expect(client.listSessionEvents('s')).resolves.toEqual({ items: [] });
+    await expect(client.listSessionEvents('s')).rejects.toThrow('KHA 503');
+  });
+
+  it.each([
+    {}, { items: null }, { items: [], stream_cursor: 1679 },
+    { items: [{ type: 'user.message', data: null }] },
+    { items: [{ type: 'user.message', data: [] }] },
+    { items: [{ type: 'user.message', data: {}, id: 1 }] },
+    { items: [{ data: {} }] },
+  ])('rejects malformed history %j', async (body) => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValue(Response.json(body));
+    await expect(client.listSessionEvents('s')).rejects.toThrow('格式无效');
+  });
+
   it('preserves the live catalog fields', async () => {
     const { client, fetchImpl } = fixture();
     const agent = { ...agents[0], scope: 'official', model: { id: 'model', provider: 'example' }, plugins: [{ plugin_id: 'p', version: '1' }], skills: [{ skill_id: 's' }] };
@@ -355,27 +387,156 @@ describe('KHA incremental SSE', () => {
 });
 
 describe('KHA chat state', () => {
-  it('shares cloud state after a consumer unmounts and selects remote summaries without inventing history', async () => {
+  it('shares cloud state after a consumer unmounts and loads empty remote history', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
     vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');
-    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: [
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json({ items: [
       { ...session, title: '已有研究', updated_at: '2026-01-02T00:00:00Z' },
-    ] })));
+    ] })).mockResolvedValueOnce(Response.json({ items: [], stream_cursor: '0' })));
     const first = startChat();
     await first.refreshSessions();
     expect(first.sessions.value).toEqual([{ id: session.id, title: '已有研究', agentId: 'research', updatedAt: '2026-01-02T00:00:00Z', status: 'idle' }]);
     scopes.at(-1)!.stop();
     const second = startChat();
     expect(second).toBe(first);
-    second.selectSession(session.id);
+    await second.selectSession(session.id);
     expect(first.sessionId.value).toBe(session.id);
     expect(first.selectedAgentId.value).toBe('research');
     expect(first.sessionTitle.value).toBe('已有研究');
-    expect(first.historyUnavailable.value).toBe(true);
+    expect(first.loadingHistory.value).toBe(false);
     expect(first.messages.value).toEqual([]);
     second.startNewSession();
     expect(first.sessionId.value).toBeNull();
     expect(first.sessions.value).toHaveLength(1);
+  });
+
+  it('replays multiple historical turns and continues with the stream cursor', async () => {
+    const history = deferred<Response>();
+    const usage = { input_tokens: 3747, output_tokens: 60, total_tokens: 3807 };
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/events?limit=100')) return history.promise;
+      if (url.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (url.endsWith('/events')) {
+        source.enqueue(streamEvent('agent.message', { content: [{ type: 'text', text: '续聊回答' }] }, '1680'));
+        source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, '1681'));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.sessions.value = [{ id: session.id, agentId: 'research', title: '旧标题', status: 'idle', updatedAt: '' }];
+    chat.messages.value = [{ id: 'old', role: 'user', text: '其他会话', thinking: '', toolCalls: [], artifacts: [] }];
+    const loading = chat.selectSession(session.id);
+    expect(chat.loadingHistory.value).toBe(true);
+    expect(chat.sessionId.value).toBe(session.id);
+    expect(chat.selectedAgentId.value).toBe('research');
+    expect(chat.messages.value).toEqual([]);
+    await chat.sendMessage('加载期间不发送');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    history.resolve(Response.json({ items: [
+      { id: 'sevt-1', type: 'user.message', data: { content: [{ type: 'text', text: '问题一' }] } },
+      { id: 'sevt-2', type: 'agent.thinking', data: { content: [{ type: 'thinking', thinking: '分析一' }] } },
+      { id: 'sevt-3', type: 'agent.tool_use', data: { id: 'call', name: 'search' } },
+      { id: 'sevt-4', type: 'agent.tool_result', data: { tool_call_id: 'call', summary: '找到资料' } },
+      { id: 'sevt-5', type: 'agent.message', data: { content: [{ type: 'text', text: '回答一' }] } },
+      { id: 'sevt-6', type: 'session.usage', data: { usage } },
+      { id: 'sevt-7', type: 'session.status', data: { status: 'idle', stop_reason: { type: 'end_turn' } } },
+      { id: 'sevt-8', type: 'user.message', data: { content: [{ type: 'text', text: '问题二' }] } },
+      { id: 'sevt-9', type: 'agent.tool_use', data: { id: 'call', name: 'search' } },
+      { id: 'sevt-10', type: 'agent.tool_result', data: { tool_call_id: 'call', is_error: true, summary: '检索失败' } },
+      { id: 'sevt-11', type: 'agent.message', data: { delta: '回答' } },
+      { id: 'sevt-12', type: 'agent.message', data: { delta: '二' } },
+      { id: 'sevt-13', type: 'session.title_updated', data: { title: '历史标题' } },
+      { id: 'sevt-14', type: 'session.status', data: { status: 'idle', stop_reason: { type: 'end_turn' } } },
+    ], stream_cursor: '1679' }));
+    await loading;
+    expect(chat.loadingHistory.value).toBe(false);
+    expect(chat.error.value).toBe('');
+    expect(chat.messages.value).toMatchObject([
+      { id: 'sevt-1', role: 'user', text: '问题一' },
+      { role: 'assistant', text: '回答一', thinking: '分析一', toolCalls: [{ name: 'search', status: 'done', summary: '找到资料' }], usage },
+      { id: 'sevt-8', role: 'user', text: '问题二' },
+      { role: 'assistant', text: '回答二', toolCalls: [{ name: 'search', status: 'error', summary: '检索失败' }] },
+    ]);
+    expect(chat.sessionTitle.value).toBe('历史标题');
+    expect(chat.lastUsage.value).toEqual(usage);
+    expect(chat.sessionStatus.value).toBe('idle');
+    await chat.sendMessage('继续');
+    expect(chat.messages.value).toHaveLength(6);
+    expect(chat.messages.value[5]?.text).toBe('续聊回答');
+    const streamRequest = fetchImpl.mock.calls.find(([url]) => requestUrl(url).endsWith('/events/stream'))!;
+    expect(new Headers(streamRequest[1]?.headers).get('Last-Event-ID')).toBe('1679');
+    expect(fetchImpl.mock.calls.some(([url]) => requestUrl(url).endsWith('/sessions'))).toBe(false);
+  });
+
+  it.each(['success', 'failure'] as const)('ignores stale history %s without clearing the next loading state', async (outcome) => {
+    const old = deferred<Response>();
+    const current = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(old.promise).mockReturnValueOnce(current.promise);
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.sessions.value = ['old', 'current'].map((id) => ({ id, agentId: id, title: id, status: 'idle', updatedAt: '' }));
+    const first = chat.selectSession('old');
+    const second = chat.selectSession('current');
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    if (outcome === 'success') old.resolve(Response.json({ items: [
+      { type: 'agent.message', data: { text: '过期回答' } },
+      { type: 'session.title_updated', data: { title: '过期标题' } },
+      { type: 'session.usage', data: { usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } } },
+    ], stream_cursor: 'old-cursor' }));
+    else old.reject(new Error('过期错误'));
+    await first;
+    expect(chat.loadingHistory.value).toBe(true);
+    expect(chat.sessionId.value).toBe('current');
+    expect(chat.selectedAgentId.value).toBe('current');
+    expect(chat.sessionTitle.value).toBe('current');
+    expect(chat.lastUsage.value).toBeNull();
+    expect(chat.messages.value).toEqual([]);
+    expect(chat.error.value).toBe('');
+    current.resolve(Response.json({ items: [{ type: 'agent.message', data: { text: '当前回答' } }], stream_cursor: 'new-cursor' }));
+    await second;
+    expect(chat.loadingHistory.value).toBe(false);
+    expect(chat.messages.value.map((message) => message.text)).toEqual(['当前回答']);
+  });
+
+  it.each(['new session', 'config', 'dispose'] as const)('discards pending history after %s', async (action) => {
+    const pending = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.sessions.value = [{ id: session.id, agentId: 'research', title: '历史', status: 'idle', updatedAt: '' }];
+    const loading = chat.selectSession(session.id);
+    if (action === 'new session') chat.startNewSession();
+    else if (action === 'config') chat.saveConfig({ baseUrl: 'https://other.example.test', apiKey: 'OTHER_API_KEY' });
+    else resetKhaChatForTest();
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    pending.resolve(Response.json({ items: [{ type: 'agent.message', data: { text: '过期回答' } }], stream_cursor: 'old-cursor' }));
+    await loading;
+    expect(chat.loadingHistory.value).toBe(false);
+    expect(chat.messages.value).toEqual([]);
+    expect(chat.error.value).toBe('');
+  });
+
+  it('reports history loading failures and allows reselecting the session to retry', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('unavailable', { status: 503 }))
+      .mockResolvedValueOnce(Response.json({ items: [{ type: 'user.message', data: { text: '恢复的问题' } }] }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.sessions.value = [{ id: session.id, agentId: 'research', title: '历史', status: 'idle', updatedAt: '' }];
+    await chat.selectSession(session.id);
+    expect(chat.error.value).toContain('无法加载云端会话历史：KHA 503');
+    expect(chat.loadingHistory.value).toBe(false);
+    expect(chat.messages.value).toEqual([]);
+    await chat.selectSession(session.id);
+    expect(chat.error.value).toBe('');
+    expect(chat.messages.value[0]?.text).toBe('恢复的问题');
   });
 
   it('reports history failures and discards a previous account history response', async () => {
@@ -543,6 +704,10 @@ describe('KHA chat state', () => {
         openedRequest.resolve();
         return streamResponse.promise;
       }
+      if (url.endsWith('/events?limit=100')) return Response.json({ items: [
+        { type: 'user.message', data: { text: '研究公司' } },
+        { type: 'agent.message', data: { text: '研究结论' } },
+      ], stream_cursor: '7' });
       if (url.endsWith('/events')) {
         source.enqueue(streamEvent('session.status', { status: 'running' }, '1'));
         source.enqueue(streamEvent('agent.thinking', { text: '分析中' }, '2'));
@@ -581,10 +746,10 @@ describe('KHA chat state', () => {
     expect(chat.artifacts.value).toEqual([artifact]);
     expect(chat.sessions.value[0]).toMatchObject({ id: session.id, title: '研究公司', agentId: 'research', status: 'completed' });
     chat.startNewSession();
-    chat.selectSession(session.id);
+    await chat.selectSession(session.id);
     expect(chat.messages.value[1]?.text).toBe('研究结论');
     expect(chat.artifacts.value).toEqual([artifact]);
-    expect(chat.historyUnavailable.value).toBe(false);
+    expect(chat.loadingHistory.value).toBe(false);
     expect(cancel).toHaveBeenCalledOnce();
     await expect(chat.downloadArtifact(artifact)).resolves.toEqual({ name: artifact.name, contentType: 'text/markdown', objectUrl: 'blob:example' });
     expect(createUrl).toHaveBeenCalledOnce();

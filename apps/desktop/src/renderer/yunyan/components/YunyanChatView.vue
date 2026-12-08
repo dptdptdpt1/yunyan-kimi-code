@@ -20,7 +20,7 @@ const emit = defineEmits<{
 
 const {
   configRevision, apiKey, agents, selectedAgentId,
-  messages, draft, artifacts, loadingAgents, sending, error, sessionId, historyUnavailable,
+  messages, draft, artifacts, loadingAgents, sending, error, sessionId, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
 } = useKhaChat();
 const { setNavTab } = useWorkMode();
@@ -51,7 +51,7 @@ const selectedAgent = computed({
 });
 const lastPrompt = computed(() => messages.value.findLast((message) => message.role === 'user')?.text ?? '');
 const needsSettings = computed(() => !apiKey.value.trim() || /KHA 401\b/.test(error.value));
-const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !needsSettings.value);
+const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value);
 const toolLabels = { running: '执行中', done: '已完成', error: '失败 / 中断' };
 
 function agentRank(agent: { id: string; name: string; tags?: string[] }) {
@@ -141,7 +141,7 @@ watch(configRevision, () => {
     <h1 v-else class="chat-wordmark">云研</h1>
 
     <div v-if="hasConversation" ref="messageList" class="message-list" role="log" aria-label="对话消息" @scroll="onScroll">
-      <p v-if="historyUnavailable" class="history-notice" role="status">已选择此云端会话。历史消息暂不可读取，可以继续发送问题。</p>
+      <p v-if="loadingHistory" class="history-notice" role="status">正在加载云端会话历史…</p>
       <article v-for="message in messages" :key="message.id" class="message" :class="message.role">
         <div class="message-role">{{ message.role === 'user' ? '你' : agentOptions.find((agent) => agent.value === selectedAgentId)?.label || 'KHA' }}</div>
         <div v-if="message.role === 'user'" class="user-text">{{ message.text }}</div>

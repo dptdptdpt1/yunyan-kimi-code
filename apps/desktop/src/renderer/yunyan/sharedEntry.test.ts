@@ -392,8 +392,12 @@ describe('shared research entry integration', () => {
 
   it('lists and selects only cloud sessions in Chat, and never emits local create on a new conversation', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    let resolveHistory!: (response: Response) => void;
+    const history = new Promise<Response>((resolve) => { resolveHistory = resolve; });
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).pathname;
+      if (path.endsWith('/events')) return history;
       return Response.json({ items: path.endsWith('/sessions') ? [{
         id: 'cloud-session', title: '云端研究', agent_id: KHA_FEATURED_FINANCE_AGENTS[1].id,
         status: 'completed', updated_at: '2026-12-01T00:00:00Z',
@@ -413,7 +417,18 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(useKhaChat().sessionId.value).toBe('cloud-session');
     expect(host.querySelector('.chat-toolbar')?.textContent).toContain('金融投研建模助手');
-    expect(host.querySelector('.history-notice')).not.toBeNull();
+    expect(host.querySelector('.history-notice')?.textContent).toBe('正在加载云端会话历史…');
+    useKhaChat().draft.value = '继续研究';
+    await nextTick();
+    expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(true);
+    resolveHistory(Response.json({ items: [
+      { id: 'sevt-user', type: 'user.message', data: { content: [{ type: 'text', text: '历史研究问题' }] } },
+      { id: 'sevt-answer', type: 'agent.message', data: { content: [{ type: 'text', text: '历史研究结论' }] } },
+    ], stream_cursor: '1679' }));
+    await vi.waitFor(() => expect(host.querySelector('.message.assistant')?.textContent).toContain('历史研究结论'));
+    expect(host.querySelector('.message.user')?.textContent).toContain('历史研究问题');
+    expect(host.querySelector('.history-notice')).toBeNull();
+    expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(false);
     host.querySelector<HTMLButtonElement>('.btn-new-cloud-chat')!.click();
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('chat');

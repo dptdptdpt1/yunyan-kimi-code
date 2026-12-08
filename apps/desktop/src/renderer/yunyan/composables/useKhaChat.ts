@@ -76,13 +76,11 @@ function createKhaChat() {
   const sessions = ref<KhaSessionSummary[]>([]);
   const loadingSessions = ref(false);
   const sessionsError = ref('');
-  const historyUnavailable = ref(false);
+  const loadingHistory = ref(false);
+  let historyController: AbortController | undefined;
   const sessionCache = new Map<string, {
-    messages: KhaChatMessage[];
     artifacts: KhaArtifact[];
-    lastEventId?: string;
     environmentId: string;
-    historyUnavailable: boolean;
   }>();
   let sessionsController: AbortController | undefined;
   const sessionTitle = ref('');
@@ -113,6 +111,9 @@ function createKhaChat() {
 
   function abortStream() {
     generation += 1;
+    historyController?.abort();
+    historyController = undefined;
+    loadingHistory.value = false;
     activeController?.abort();
     activeArtifactController?.abort();
     activeController = undefined;
@@ -133,14 +134,12 @@ function createKhaChat() {
   }
 
   function startNewSession() {
-    if (sessionId.value) {
+    if (sessionId.value && !loadingHistory.value) {
       sessionCache.set(sessionId.value, {
-        messages: messages.value, artifacts: artifacts.value, lastEventId,
-        environmentId: selectedEnvironmentId.value, historyUnavailable: historyUnavailable.value,
+        artifacts: artifacts.value, environmentId: selectedEnvironmentId.value,
       });
     }
     abortStream();
-    historyUnavailable.value = false;
     draft.value = '';
     sessionId.value = null;
     sessionTitle.value = '';
@@ -152,8 +151,8 @@ function createKhaChat() {
     error.value = '';
   }
 
-  function selectSession(id: string) {
-    if (sessionId.value === id) return;
+  async function selectSession(id: string) {
+    if (sessionId.value === id && !error.value) return;
     const session = sessions.value.find((item) => item.id === id);
     if (!session) {
       sessionsError.value = '找不到此云端会话，请刷新对话列表。';
@@ -165,11 +164,49 @@ function createKhaChat() {
     if (cached) selectedEnvironmentId.value = cached.environmentId;
     sessionTitle.value = session.title;
     sessionId.value = id;
-    messages.value = cached?.messages ?? [];
-    artifacts.value = cached?.artifacts ?? [];
-    lastEventId = cached?.lastEventId;
-    lastUsage.value = messages.value.at(-1)?.usage ?? null;
-    historyUnavailable.value = cached?.historyUnavailable ?? true;
+    const turn = generation;
+    const controller = new AbortController();
+    historyController = controller;
+    loadingHistory.value = true;
+    try {
+      const client = createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value, signal: controller.signal });
+      const history = await client.listSessionEvents(id);
+      if (turn !== generation || controller.signal.aborted) return;
+      const replayed: KhaChatMessage[] = [];
+      const toolIndices = new Map<string, number>();
+      let response: KhaChatMessage | undefined;
+      for (const event of history.items) {
+        if (event.type === 'user.message') {
+          replayed.push({ id: event.id ?? uuid(), role: 'user', text: eventText(event.data), thinking: '', toolCalls: [], artifacts: [] });
+          response = undefined;
+          toolIndices.clear();
+        } else {
+          if (['agent.thinking', 'agent.tool_use', 'agent.tool_result', 'agent.message'].includes(event.type) && !response) {
+            response = { id: event.id ?? uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] };
+            replayed.push(response);
+          }
+          if (event.type === 'session.status') {
+            const status = event.data.status;
+            if (!['idle', 'running', 'completed', 'error'].includes(String(status))) {
+              throw new Error(`未知的 KHA 会话状态：${String(status)}`);
+            }
+            sessionStatus.value = status as typeof sessionStatus.value;
+          } else {
+            applyMessageEvent(event, response, toolIndices);
+          }
+        }
+      }
+      messages.value = replayed;
+      artifacts.value = cached?.artifacts ?? [];
+      lastEventId = history.streamCursor;
+    } catch (reason) {
+      if (turn === generation && !controller.signal.aborted) error.value = `无法加载云端会话历史：${errorText(reason)}`;
+    } finally {
+      if (historyController === controller) {
+        loadingHistory.value = false;
+        historyController = undefined;
+      }
+    }
   }
 
   function updateSessionSummary() {
@@ -309,9 +346,47 @@ function createKhaChat() {
     }
   }
 
+  function applyMessageEvent(event: KhaSseEvent, response: KhaChatMessage | undefined, toolIndices: Map<string, number>) {
+    const data = event.data;
+    if (event.type === 'session.title_updated') {
+      if (typeof data.title !== 'string') throw new Error('KHA 会话标题格式无效');
+      sessionTitle.value = data.title;
+    } else if (event.type === 'session.usage') {
+      const usage = record(data.usage);
+      if (!usage || typeof usage.input_tokens !== 'number' || typeof usage.output_tokens !== 'number'
+        || typeof usage.total_tokens !== 'number') throw new Error('KHA 会话用量格式无效');
+      lastUsage.value = { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, total_tokens: usage.total_tokens };
+      if (response) response.usage = lastUsage.value;
+    } else if (!response) {
+      return;
+    } else if (event.type === 'agent.thinking') {
+      response.thinking += eventText(data, 'thinking');
+    } else if (event.type === 'agent.message') {
+      const textValue = eventText(data);
+      if (typeof data.delta === 'string') response.text += textValue;
+      else if (textValue) response.text = textValue;
+    } else if (event.type === 'agent.tool_use') {
+      const name = data.name ?? data.tool_name;
+      if (typeof name !== 'string') throw new Error('KHA 工具事件缺少名称');
+      const callId = data.tool_call_id ?? data.id;
+      if (typeof callId === 'string') toolIndices.set(callId, response.toolCalls.length);
+      response.toolCalls.push({ name, status: 'running' });
+    } else if (event.type === 'agent.tool_result') {
+      const callId = data.tool_call_id ?? data.id;
+      const name = data.name ?? data.tool_name;
+      const index = typeof callId === 'string' ? toolIndices.get(callId)
+        : response.toolCalls.findLastIndex((call) => call.status === 'running' && (name === undefined || name === call.name));
+      const call = index === undefined ? undefined : response.toolCalls[index];
+      if (!call) throw new Error('KHA 工具结果找不到对应的工具调用');
+      call.status = data.error || data.is_error || data.status === 'error' ? 'error' : 'done';
+      const summary = typeof data.summary === 'string' ? data.summary : eventText(data);
+      if (summary) call.summary = summary;
+    }
+  }
+
   async function sendMessage(text: string) {
     const prompt = text.trim();
-    if (!prompt || sending.value) return;
+    if (!prompt || sending.value || loadingHistory.value) return;
     if (!apiKey.value.trim()) {
       error.value = '请先配置 KIMI_API_KEY';
       return;
@@ -402,15 +477,6 @@ function createKhaChat() {
               controller.abort();
             }
           }
-        } else if (event.type === 'session.title_updated') {
-          if (typeof data.title !== 'string') throw new Error('KHA 会话标题格式无效');
-          sessionTitle.value = data.title;
-        } else if (event.type === 'session.usage') {
-          const usage = record(data.usage);
-          if (!usage || typeof usage.input_tokens !== 'number' || typeof usage.output_tokens !== 'number'
-            || typeof usage.total_tokens !== 'number') throw new Error('KHA 会话用量格式无效');
-          lastUsage.value = { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, total_tokens: usage.total_tokens };
-          response.usage = lastUsage.value;
         } else if (event.type === 'session.error') {
           const detail = record(data.error)?.message ?? data.message ?? data.error;
           response.error = typeof detail === 'string' ? detail : 'KHA 会话执行失败';
@@ -418,28 +484,8 @@ function createKhaChat() {
           sessionStatus.value = 'error';
           terminal = true;
           controller.abort();
-        } else if (event.type === 'agent.thinking') {
-          response.thinking += eventText(data, 'thinking');
-        } else if (event.type === 'agent.message') {
-          const textValue = eventText(data);
-          if (typeof data.delta === 'string') response.text += textValue;
-          else if (textValue) response.text = textValue;
-        } else if (event.type === 'agent.tool_use') {
-          const name = data.name ?? data.tool_name;
-          if (typeof name !== 'string') throw new Error('KHA 工具事件缺少名称');
-          const callId = data.tool_call_id ?? data.id;
-          if (typeof callId === 'string') toolIndices.set(callId, response.toolCalls.length);
-          response.toolCalls.push({ name, status: 'running' });
-        } else if (event.type === 'agent.tool_result') {
-          const callId = data.tool_call_id ?? data.id;
-          const name = data.name ?? data.tool_name;
-          const index = typeof callId === 'string' ? toolIndices.get(callId)
-            : response.toolCalls.findLastIndex((call) => call.status === 'running' && (name === undefined || name === call.name));
-          const call = index === undefined ? undefined : response.toolCalls[index];
-          if (!call) throw new Error('KHA 工具结果找不到对应的工具调用');
-          call.status = data.error || data.is_error || data.status === 'error' ? 'error' : 'done';
-          const summary = typeof data.summary === 'string' ? data.summary : eventText(data);
-          if (summary) call.summary = summary;
+        } else {
+          applyMessageEvent(event, response, toolIndices);
         }
         if (data.artifact_id !== undefined) collectArtifact(data.artifact_id);
         if (data.artifact !== undefined) collectArtifact(data.artifact);
@@ -525,7 +571,7 @@ function createKhaChat() {
 
   return {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
-    sessions, loadingSessions, sessionsError, historyUnavailable, refreshSessions, selectSession,
+    sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession,
     loadingAgents, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
   };
 }

@@ -244,6 +244,24 @@ export function createKhaClient(config: KhaClientConfig) {
       return list('sessions', 'Session', params);
     },
 
+    async listSessionEvents(sessionId: string, opts?: { limit?: number }): Promise<{ items: KhaSseEvent[]; streamCursor?: string }> {
+      const limit = opts?.limit ?? 100;
+      const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events?limit=${limit}`, { method: 'GET' });
+      const body: unknown = await response.json();
+      if (!isRecord(body) || !Array.isArray(body.items)
+        || (body.stream_cursor !== undefined && typeof body.stream_cursor !== 'string')) {
+        throw new Error('KHA 会话历史格式无效');
+      }
+      const items = body.items.map((item: unknown): KhaSseEvent => {
+        if (!isRecord(item) || typeof item.type !== 'string' || !isRecord(item.data)
+          || (item.id !== undefined && typeof item.id !== 'string')) {
+          throw new Error('KHA 会话历史事件格式无效');
+        }
+        return { ...(item.id === undefined ? {} : { id: item.id }), type: item.type, data: item.data };
+      });
+      return { items, ...(body.stream_cursor === undefined ? {} : { streamCursor: body.stream_cursor }) };
+    },
+
     async createSession(params: { agentId: string; environmentId: string; vaultIds?: string[] }): Promise<KhaSession> {
       if (!params.environmentId.trim()) throw new Error('KHA 创建会话必须指定 environment_id');
       const response = await request('/v1/sessions', {
