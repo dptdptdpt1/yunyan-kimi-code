@@ -2771,7 +2771,10 @@ function openPr(url: string): void {
       :error="catalog.error.value"
       :connected="catalog.connected.value"
       @refresh="catalog.loadCatalog(true)"
-      @use-skill-prompt="(prompt) => handleHandoffToWork(prompt)"
+      @use-skill-prompt="(prompt) => {
+        setNavTab('chat');
+        khaChat.draft.value = prompt;
+      }"
       @open-settings="showSettings = true"
     />
     <ResearchDashboardView

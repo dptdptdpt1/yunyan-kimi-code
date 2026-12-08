@@ -34,10 +34,13 @@ describe('useWorkMode', () => {
     const first = useWorkMode();
     const second = useWorkMode();
     expect(second).toBe(first);
-    for (const tab of ['chat', 'dashboard', 'plugins', 'skills', 'tasks', 'work'] as const) {
+    for (const [tab, appMode] of [
+      ['chat', 'chat'], ['dashboard', 'work'], ['plugins', 'work'],
+      ['skills', 'chat'], ['tasks', 'chat'], ['work', 'work'],
+    ] as const) {
       first.setNavTab(tab);
       expect(second.navTab.value).toBe(tab);
-      expect(second.appMode.value).toBe(tab === 'chat' ? 'chat' : 'work');
+      expect(second.appMode.value).toBe(appMode);
     }
   });
 
@@ -47,7 +50,7 @@ describe('useWorkMode', () => {
       resetWorkModeForTest();
       const restored = useWorkMode();
       expect(restored.navTab.value).toBe(tab);
-      expect(restored.appMode.value).toBe(tab === 'chat' ? 'chat' : 'work');
+      expect(restored.appMode.value).toBe(tab === 'chat' || tab === 'skills' ? 'chat' : 'work');
     },
   );
 
@@ -69,7 +72,7 @@ describe('useWorkMode', () => {
     },
   );
 
-  it.each(['plugins', 'tasks'] as const)('keeps cloud mode on %s, including after reload', (tab) => {
+  it.each(['plugins', 'skills', 'tasks'] as const)('keeps cloud mode on %s, including after reload', (tab) => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
     mode.setNavTab(tab);
@@ -86,12 +89,20 @@ describe('useWorkMode', () => {
     expect(restored.navTab.value).toBe('work');
   });
 
-  it.each(['work', 'dashboard', 'skills'] as const)('switches Chat to Work when opening %s', (tab) => {
+  it.each(['work', 'dashboard'] as const)('switches Chat to Work when opening %s', (tab) => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
     mode.setNavTab(tab);
     expect(mode.navTab.value).toBe(tab);
     expect(mode.appMode.value).toBe('work');
+  });
+
+  it.each(['work', 'chat', undefined] as const)('restores skills in Chat with stored app mode %s', (appMode) => {
+    values.set(STORAGE_KEY, JSON.stringify({ navTab: 'skills', appMode, engineeringMode: true }));
+    const mode = useWorkMode();
+    expect(mode.navTab.value).toBe('skills');
+    expect(mode.appMode.value).toBe('chat');
+    expect(mode.engineeringMode.value).toBe(true);
   });
 
   it('persists app mode independently and resets the destination even when the mode is unchanged', () => {

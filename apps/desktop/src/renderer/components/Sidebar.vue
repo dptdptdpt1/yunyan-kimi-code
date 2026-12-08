@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useKhaChat } from '../yunyan/composables/useKhaChat';
 import { useWorkMode } from '../yunyan/composables/useWorkMode';
-import { YUNYAN_WORK_SIDEBAR_TABS } from '../yunyan/config/brand';
+import { YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from '../yunyan/config/brand';
 import YunyanBrandHeader from '../yunyan/components/YunyanBrandHeader.vue';
 
 import { computed, onMounted, ref, watch } from 'vue';
@@ -447,7 +447,7 @@ function onLogoClick(): void {
       </div>
       <nav class="yunyan-nav" aria-label="云研导航">
         <button
-          v-for="tab in YUNYAN_WORK_SIDEBAR_TABS.filter((item) => appMode === 'work' || item.id === 'plugins' || item.id === 'tasks')"
+          v-for="tab in appMode === 'work' ? YUNYAN_WORK_SIDEBAR_TABS : YUNYAN_NAV_TABS.filter((item) => item.id === 'plugins' || item.id === 'skills' || item.id === 'tasks')"
           :key="tab.id"
           type="button"
           :aria-current="navTab === tab.id ? 'page' : undefined"

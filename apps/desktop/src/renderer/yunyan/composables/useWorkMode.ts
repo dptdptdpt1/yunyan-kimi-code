@@ -24,7 +24,7 @@ function loadWorkMode(): { navTab: YunyanNavTab; appMode: 'work' | 'chat'; engin
     if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return defaults;
     const navTab = 'navTab' in stored ? stored.navTab : undefined;
     return {
-      appMode: 'appMode' in stored && (stored.appMode === 'chat' || stored.appMode === 'work')
+      appMode: navTab === 'skills' ? 'chat' : 'appMode' in stored && (stored.appMode === 'chat' || stored.appMode === 'work')
         ? stored.appMode : navTab === 'chat' ? 'chat' : 'work',
       navTab: navTab === 'work' || navTab === 'chat' || navTab === 'dashboard'
         || navTab === 'plugins' || navTab === 'skills' || navTab === 'tasks'
@@ -71,8 +71,8 @@ export function useWorkMode(): WorkMode {
     isOfficeMode,
     setNavTab(tab) {
       navTab.value = tab;
-      if (tab === 'chat') appMode.value = 'chat';
-      else if (tab === 'work' || tab === 'dashboard' || tab === 'skills') appMode.value = 'work';
+      if (tab === 'chat' || tab === 'skills') appMode.value = 'chat';
+      else if (tab === 'work' || tab === 'dashboard') appMode.value = 'work';
     },
     setEngineeringMode(enabled) {
       engineeringMode.value = enabled;

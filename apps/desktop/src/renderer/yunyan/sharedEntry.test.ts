@@ -17,7 +17,7 @@ import YunyanSettingsSection from './components/YunyanSettingsSection.vue';
 import { resetEnabledPluginsForTest } from './composables/useEnabledPlugins';
 import { resetCatalogForTest, useKhaCatalog } from './composables/useKhaCatalog';
 import { panelLauncherItems } from '../lib/panelLauncher';
-import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS } from './config/brand';
+import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from './config/brand';
 import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
 import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 
@@ -328,12 +328,15 @@ describe('shared research entry integration', () => {
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     expect(YUNYAN_NAV_TABS.map((tab) => tab.id)).toEqual(['work', 'chat', 'dashboard', 'plugins', 'skills', 'tasks']);
+    expect(YUNYAN_WORK_SIDEBAR_TABS.map((tab) => tab.id)).toEqual(['dashboard', 'plugins', 'tasks']);
+    expect(host.querySelector('.btn-new-chat span')?.textContent).toBe('新建任务');
+    expect(host.textContent).not.toContain('技能库');
     const modeButtons = host.querySelectorAll<HTMLButtonElement>('.yunyan-mode button');
     expect([...modeButtons].map((button) => button.textContent)).toEqual(['Work', 'Chat']);
     expect(modeButtons[0]!.getAttribute('aria-pressed')).toBe('true');
     const navButtons = host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button');
-    expect([...navButtons].map((button) => button.textContent?.trim())).toEqual(['看板', '插件', '技能', '任务中心']);
-    for (const [index, tab] of ['dashboard', 'plugins', 'skills', 'tasks'].entries()) {
+    expect([...navButtons].map((button) => button.textContent?.trim())).toEqual(['看板', '插件', '任务中心']);
+    for (const [index, tab] of ['dashboard', 'plugins', 'tasks'].entries()) {
       navButtons[index]!.click();
       await nextTick();
       expect(useWorkMode().navTab.value).toBe(tab);
@@ -348,7 +351,8 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('chat');
     expect(modeButtons[1]!.getAttribute('aria-pressed')).toBe('true');
-    expect([...host.querySelectorAll('.yunyan-nav button')].map((button) => button.textContent?.trim())).toEqual(['插件', '任务中心']);
+    expect(host.querySelector('.btn-new-cloud-chat span')?.textContent).toBe('新建会话');
+    expect([...host.querySelectorAll('.yunyan-nav button')].map((button) => button.textContent?.trim())).toEqual(['插件', '技能', '任务中心']);
     expect(host.querySelector('.test-session')).toBeNull();
     expect(host.querySelector('.test-workspace')).toBeNull();
     expect(host.querySelector('.search')).toBeNull();
@@ -356,7 +360,7 @@ describe('shared research entry integration', () => {
     modeButtons[0]!.click();
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('work');
-    expect(host.querySelectorAll('.yunyan-nav button')).toHaveLength(4);
+    expect([...host.querySelectorAll('.yunyan-nav button')].map((button) => button.textContent?.trim())).toEqual(['看板', '插件', '任务中心']);
     expect(host.querySelector('[data-testid="device-switcher"]')).toBeNull();
     expect(host.querySelector('.engineering-toggle')).toBeNull();
     useWorkMode().setEngineeringMode(true);
@@ -365,7 +369,7 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('[data-testid="device-switcher"]')).not.toBeNull();
   });
 
-  it.each(['plugins', 'skills', 'dashboard', 'tasks'] as const)(
+  it.each(['plugins', 'dashboard', 'tasks'] as const)(
     'returns from %s to Work when opening or creating a session', async (tab) => {
       const select = vi.fn();
       const create = vi.fn();
@@ -385,7 +389,7 @@ describe('shared research entry integration', () => {
     },
   );
 
-  it.each(['chat', 'plugins', 'tasks'] as const)('keeps Chat active when starting a new conversation from %s', async (tab) => {
+  it.each(['chat', 'plugins', 'skills', 'tasks'] as const)('keeps Chat active when starting a new conversation from %s', async (tab) => {
     const create = vi.fn();
     useWorkMode().setAppMode('chat');
     app = createApp(Sidebar, { onCreate: create });
@@ -403,18 +407,21 @@ describe('shared research entry integration', () => {
     expect(useKhaChat().draft.value).toBe('');
   });
 
-  it.each(['插件', '任务中心'])('keeps the cloud sidebar and Chat pill active when toggling %s', async (label) => {
+  it.each([
+    ['插件', 'plugins'], ['技能', 'skills'], ['任务中心', 'tasks'],
+  ] as const)('keeps the cloud sidebar and Chat pill active when toggling %s', async (label, destination) => {
     useWorkMode().setAppMode('chat');
     app = createApp(Sidebar);
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     const button = [...host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button')]
       .find((item) => item.textContent?.trim() === label)!;
-    for (const tab of [label === '插件' ? 'plugins' : 'tasks', 'chat']) {
+    for (const tab of [destination, 'chat']) {
       button.click();
       await nextTick();
       expect(useWorkMode().navTab.value).toBe(tab);
       expect(useWorkMode().appMode.value).toBe('chat');
+      expect(button.getAttribute('aria-current')).toBe(tab === destination ? 'page' : null);
       expect(host.querySelectorAll('.yunyan-mode button')[1]!.getAttribute('aria-pressed')).toBe('true');
       expect(host.querySelectorAll('.yunyan-mode button')[0]!.getAttribute('aria-pressed')).toBe('false');
       expect(host.querySelector('.cloud-sessions')).not.toBeNull();
@@ -528,7 +535,7 @@ describe('shared research entry integration', () => {
     expect(handoff).not.toHaveBeenCalled();
   });
 
-  it('hands skills and task prompts to Work and shows cloud catalog errors in Chat', async () => {
+  it('hands skill prompts to Chat, task prompts to Work and shows cloud catalog errors in Chat', async () => {
     const catalog = useKhaCatalog();
     catalog.plugins.value = [{ id: 'plugin-1', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] }];
     catalog.skills.value = [{ id: 'skill-1', name: 'valuation', display_name: '估值分析', categories: ['business_finance'] }];
@@ -572,13 +579,15 @@ describe('shared research entry integration', () => {
       host.querySelector<HTMLButtonElement>(`.${tab}-hub .heading-actions button`)!.click();
       expect(loadCatalog).toHaveBeenLastCalledWith(true);
       host.querySelector<HTMLButtonElement>(selector)!.click();
-      await handoff.mock.results.at(-1)!.value;
       await nextTick();
-      expect(handoff).toHaveBeenLastCalledWith(prompt);
-      expect(mode.navTab.value).toBe('work');
-      expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(prompt);
+      expect(handoff).not.toHaveBeenCalled();
+      expect(mode.navTab.value).toBe('chat');
+      expect(mode.appMode.value).toBe('chat');
+      expect(useKhaChat().draft.value).toBe(prompt);
+      expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
       expect(submit).not.toHaveBeenCalled();
     }
+    mode.setAppMode('work');
     mode.setNavTab('tasks');
     await nextTick();
     host.querySelector<HTMLButtonElement>('.quick-actions button')!.click();
@@ -603,27 +612,33 @@ describe('shared research entry integration', () => {
     catalog.loading.value = false;
     connected.value = false;
     for (const tab of ['plugins', 'skills'] as const) {
-      mode.setAppMode(tab === 'plugins' ? 'chat' : 'work');
+      mode.setAppMode('chat');
       mode.setNavTab(tab);
       await nextTick();
       host.querySelector<HTMLButtonElement>(`.${tab}-hub .hub-state button`)!.click();
       expect(showSettings.value).toBe(true);
       expect(mode.navTab.value).toBe(tab);
+      expect(mode.appMode.value).toBe('chat');
       showSettings.value = false;
     }
   });
 
-  it.each(['plugins', 'tasks'] as const)('hands %s prompts to cloud Chat through the App route without entering Work', async (tab) => {
+  it.each([
+    ['plugins', '插件', '[aria-label="立即调用 Wind 数据"]', 'Wind 数据'],
+    ['skills', '技能', '[aria-label="使用此技能：估值分析"]', '请使用「估值分析」技能帮我完成：'],
+    ['tasks', '任务中心', '.quick-actions button', '每日盘前公告监控任务'],
+  ] as const)('hands %s prompts to cloud Chat through the App route without entering Work', async (tab, label, selector, prompt) => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
     const catalog = useKhaCatalog();
     catalog.plugins.value = [{ id: 'plugin-1', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] }];
+    catalog.skills.value = [{ id: 'skill-1', name: 'valuation', display_name: '估值分析', categories: ['business_finance'] }];
     const handoff = vi.fn();
-    const templates = appSource.match(/<(?:PluginsHubView|TaskCenterView)\b[\s\S]*?\/>/g);
+    const templates = appSource.match(/<(?:PluginsHubView|SkillsHubView|TaskCenterView)\b[\s\S]*?\/>/g);
     const chatTemplate = appSource.match(/<KeepAlive>\s*<YunyanChatView\b[\s\S]*?<\/KeepAlive>/)![0];
-    expect(templates).toHaveLength(2);
+    expect(templates).toHaveLength(3);
     const routes = defineComponent({
-      components: { Sidebar, PluginsHubView, TaskCenterView, YunyanChatView },
+      components: { Sidebar, PluginsHubView, SkillsHubView, TaskCenterView, YunyanChatView },
       setup: () => ({
         ...mode, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
         handleHandoffToWork: handoff, showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
@@ -637,19 +652,17 @@ describe('shared research entry integration', () => {
     app.mount(host);
     for (let attempt = 0; attempt < 2; attempt += 1) {
       useKhaChat().draft.value = '';
-      const label = tab === 'plugins' ? '插件' : '任务中心';
       [...host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button')]
         .find((button) => button.textContent?.trim() === label)!.click();
       await nextTick();
       expect(mode.navTab.value).toBe(tab);
       expect(mode.appMode.value).toBe('chat');
       expect(host.querySelector('.cloud-sessions')).not.toBeNull();
-      const selector = tab === 'plugins' ? '[aria-label="立即调用 Wind 数据"]' : '.quick-actions button';
       host.querySelector<HTMLButtonElement>(selector)!.click();
       await nextTick();
       expect(mode.navTab.value).toBe('chat');
       expect(mode.appMode.value).toBe('chat');
-      expect(useKhaChat().draft.value).toContain(tab === 'plugins' ? 'Wind 数据' : '每日盘前公告监控任务');
+      expect(useKhaChat().draft.value).toContain(prompt);
       expect(host.querySelector<HTMLTextAreaElement>('.composer textarea')!.value).toBe(useKhaChat().draft.value);
       expect(host.querySelectorAll('.yunyan-mode button')[1]!.getAttribute('aria-pressed')).toBe('true');
       expect(host.querySelector('.cloud-sessions')).not.toBeNull();

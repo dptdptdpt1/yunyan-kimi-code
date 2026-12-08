@@ -73,7 +73,7 @@ export const YUNYAN_NAV_TABS = [
 ] as const satisfies readonly { id: YunyanNavTab; label: string; icon: IconName }[];
 
 export const YUNYAN_WORK_SIDEBAR_TABS = YUNYAN_NAV_TABS.filter(
-  (tab) => tab.id !== 'work' && tab.id !== 'chat',
+  (tab) => tab.id === 'dashboard' || tab.id === 'plugins' || tab.id === 'tasks',
 );
 
 export const KHA_FEATURED_FINANCE_AGENTS = [
