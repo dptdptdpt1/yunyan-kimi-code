@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
-import { createKhaClient, createKhaSseParser, type KhaSseEvent } from './khaClient';
+import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent } from './khaClient';
 import { useKhaChat } from '../yunyan/composables/useKhaChat';
 
 const agents = [{ id: 'research', name: 'Research', description: 'Research agent', tags: ['finance'] }];
@@ -48,6 +48,8 @@ function streamEvent(type: string, data: Record<string, unknown>, id = '') {
 }
 
 beforeEach(() => {
+  vi.stubEnv('VITE_KHA_API_KEY', '');
+  vi.stubEnv('VITE_KHA_BASE_URL', '');
   const storage = new Map<string, string>();
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
@@ -59,10 +61,46 @@ afterEach(() => {
   for (const scope of scopes.splice(0)) scope.stop();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 describe('KHA client HTTP contract', () => {
-  it.each([agents, { data: agents }, { agents }])('loads agents with required headers from %j', async (body) => {
+  it.each(['listAgents', 'listEnvironments', 'listPlugins', 'listSkills', 'listSessions'] as const)('loads all pages through %s with encoded query parameters', async (method) => {
+    const { client, fetchImpl } = fixture();
+    const first = method === 'listSessions' ? session : { id: 'first', name: 'First' };
+    const second = { ...first, id: 'second' };
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [first], next_page_token: 'next / token' }))
+      .mockResolvedValueOnce(Response.json({ items: [second] }));
+    await expect(client[method]({ limit: 2, page_token: 'start' })).resolves.toEqual([first, second]);
+    const resource = method.slice(4).toLowerCase();
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      `https://example.test/v1/${resource}?limit=2&page_token=start`,
+      `https://example.test/v1/${resource}?limit=2&page_token=next+%2F+token`,
+    ]);
+  });
+
+  it('preserves the live catalog fields', async () => {
+    const { client, fetchImpl } = fixture();
+    const agent = { ...agents[0], scope: 'official', model: { id: 'model', provider: 'example' }, plugins: [{ plugin_id: 'p', version: '1' }], skills: [{ skill_id: 's' }] };
+    const plugin = { id: 'p', name: 'finance', display_name: 'Finance', icon_url: 'https://example.test/icon', categories: ['finance'], keywords: ['research'], version: '1', scope: 'official', status: 'active' };
+    const skill = { id: 's', name: 'research', display_name: 'Research', latest_version: '2', categories: ['finance'], scope: 'official', status: 'active' };
+    const environment = { id: KHA_DEFAULT_ENVIRONMENT_ID, name: 'agent_toolset_20261101', description: 'Compatible', scope: 'official', build_status: 'ready' };
+    for (const item of [agent, plugin, skill, environment]) fetchImpl.mockResolvedValueOnce(Response.json({ items: [item] }));
+    await expect(client.listAgents()).resolves.toEqual([agent]);
+    await expect(client.listPlugins()).resolves.toEqual([plugin]);
+    await expect(client.listSkills()).resolves.toEqual([skill]);
+    await expect(client.listEnvironments()).resolves.toEqual([environment]);
+  });
+
+  it('rejects invalid pagination and a missing environment', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: agents, next_page_token: 'repeated' }));
+    await expect(client.listAgents({ page_token: 'repeated' })).rejects.toThrow('分页标记无效');
+    await expect(client.createSession({ agentId: 'research', environmentId: '' })).rejects.toThrow('environment_id');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  it.each([agents, { items: agents }, { data: agents }, { agents }])('loads agents with required headers from %j', async (body) => {
     const { client, fetchImpl } = fixture();
     fetchImpl.mockResolvedValue(Response.json(body));
     await expect(client.listAgents()).resolves.toEqual(agents);
@@ -87,12 +125,13 @@ describe('KHA client HTTP contract', () => {
     const { client, fetchImpl } = fixture();
     fetchImpl.mockResolvedValue(Response.json(session));
     const vaultIds = Array.from({ length: 20 }, (_, index) => `vault-${index}`);
-    await expect(client.createSession({ agentId: 'research', vaultIds })).resolves.toEqual(session);
+    await expect(client.createSession({ agentId: 'research', environmentId: KHA_DEFAULT_ENVIRONMENT_ID, vaultIds })).resolves.toEqual(session);
     const [url, init] = fetchImpl.mock.calls[0]!;
     expect(url).toBe('https://example.test/v1/sessions');
     expect(init?.method).toBe('POST');
     expect(JSON.parse(init?.body as string)).toEqual({
       agent_id: 'research',
+      environment_id: KHA_DEFAULT_ENVIRONMENT_ID,
       resources: Array.from({ length: 16 }, (_, index) => ({ type: 'vault', vault_id: `vault-${index}` })),
     });
     expect(vaultIds).toHaveLength(20);
@@ -100,15 +139,15 @@ describe('KHA client HTTP contract', () => {
 
   it('omits resources when no vaults are provided and sends exact user.message content', async () => {
     const { client, fetchImpl } = fixture();
-    fetchImpl.mockResolvedValueOnce(Response.json(session)).mockResolvedValueOnce(new Response(null, { status: 204 }));
-    await client.createSession({ agentId: 'research' });
-    expect(JSON.parse(fetchImpl.mock.calls[0]?.[1]?.body as string)).toEqual({ agent_id: 'research' });
+    fetchImpl.mockResolvedValueOnce(Response.json(session)).mockResolvedValueOnce(Response.json({ event_id: 'event-1' }, { status: 202 }));
+    await client.createSession({ agentId: 'research', environmentId: KHA_DEFAULT_ENVIRONMENT_ID });
+    expect(JSON.parse(fetchImpl.mock.calls[0]?.[1]?.body as string)).toEqual({ agent_id: 'research', environment_id: KHA_DEFAULT_ENVIRONMENT_ID });
     await client.sendUserMessage('session/1', '请研究这家公司');
     const [url, init] = fetchImpl.mock.calls[1]!;
     expect(url).toBe('https://example.test/v1/sessions/session%2F1/events');
     expect(init?.method).toBe('POST');
     expect(JSON.parse(init?.body as string)).toEqual({
-      type: 'user.message', content: [{ type: 'text', text: '请研究这家公司' }],
+      events: [{ type: 'user.message', data: { content: [{ type: 'text', text: '请研究这家公司' }] } }],
     });
   });
 
@@ -146,7 +185,7 @@ describe('KHA client HTTP contract', () => {
       .mockResolvedValueOnce(Response.json(null));
     await expect(client.listAgents()).rejects.toThrow('KHA 401 Unauthorized: invalid key');
     await expect(client.listAgents()).rejects.toThrow('Agent 列表格式无效');
-    await expect(client.createSession({ agentId: 'research' })).rejects.toThrow('Session 格式无效');
+    await expect(client.createSession({ agentId: 'research', environmentId: KHA_DEFAULT_ENVIRONMENT_ID })).rejects.toThrow('Session 格式无效');
     await expect(client.getArtifact('missing')).rejects.toThrow('Artifact 格式无效');
   });
 
@@ -160,6 +199,36 @@ describe('KHA client HTTP contract', () => {
 });
 
 describe('KHA incremental SSE', () => {
+  it('keeps flat tool call IDs separate from stream IDs and honors an explicit SSE ID', () => {
+    const events: KhaSseEvent[] = [];
+    const parser = createKhaSseParser((event) => events.push(event), 'previous');
+    parser.push('event: agent.tool_use\ndata: {"id":"call-1","name":"search"}\n\n');
+    parser.push('id: frame-id\nevent: message\ndata: {"id":"envelope-id","type":"agent.message","data":{"text":"联通"}}\n\n');
+    expect(events).toEqual([
+      { id: 'previous', type: 'agent.tool_use', data: { id: 'call-1', name: 'search' } },
+      { id: 'frame-id', type: 'agent.message', data: { text: '联通' } },
+    ]);
+    expect(parser.lastEventId).toBe('frame-id');
+  });
+
+  it('unwraps live envelopes and uses their IDs when the SSE frame has no ID', async () => {
+    const { client, fetchImpl } = fixture();
+    const envelopes = [
+      { id: '1', type: 'session.status', data: { status: 'running' } },
+      { id: '2', type: 'agent.thinking', data: { content: [{ type: 'thinking', thinking: '分析' }] } },
+      { id: '3', type: 'agent.message', data: { content: [{ type: 'text', text: '联通' }] } },
+      { id: '4', type: 'session.title_updated', data: { title: '联通研究' } },
+      { id: '5', type: 'session.usage', data: { usage: { input_tokens: 10, output_tokens: 20, total_tokens: 30 } } },
+      { id: '6', type: 'session.status', data: { status: 'idle', stop_reason: { type: 'end_turn' } } },
+    ];
+    const wire = envelopes.map((envelope) => `data: ${JSON.stringify({ ...envelope, processed_at: '2026-01-01T00:00:00Z' })}\n\n`).join('');
+    fetchImpl.mockResolvedValue(sseResponse(Array.from(new TextEncoder().encode(wire), (byte) => Uint8Array.of(byte))));
+    const events: KhaSseEvent[] = [];
+    await expect(client.streamSessionEvents('s', { lastEventId: 'previous', onEvent: (event) => events.push(event) }))
+      .resolves.toEqual({ lastEventId: '6' });
+    expect(events).toEqual(envelopes);
+  });
+
   it('parses multiline events across every byte boundary and returns the final event ID', async () => {
     const { client, fetchImpl } = fixture();
     const wire = '\uFEFF: heartbeat\r\n\r\n'
@@ -259,6 +328,68 @@ describe('KHA incremental SSE', () => {
 });
 
 describe('KHA chat state', () => {
+  it('uses environment defaults and gives saved configuration priority', () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'ENV_API_KEY');
+    vi.stubEnv('VITE_KHA_BASE_URL', 'https://dev.example.test');
+    const chat = startChat();
+    expect(chat.apiKey.value).toBe('ENV_API_KEY');
+    expect(chat.baseUrl.value).toBe('https://dev.example.test');
+    expect(chat.mode.value).toBe('kha');
+    expect(chat.selectedEnvironmentId.value).toBe(KHA_DEFAULT_ENVIRONMENT_ID);
+    localStorage.setItem('yunyan.kha.config', JSON.stringify({ apiKey: 'SAVED_API_KEY', baseUrl: 'https://saved.example.test' }));
+    expect(startChat().apiKey.value).toBe('SAVED_API_KEY');
+    expect(startChat().baseUrl.value).toBe('https://saved.example.test');
+    localStorage.setItem('yunyan.kha.config', JSON.stringify({ apiKey: '' }));
+    expect(startChat().mode.value).toBe('local');
+  });
+
+  it.each(['end_turn', 'error'] as const)('maps nested live events into chat state through %s', async (ending) => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const usage = { input_tokens: 10, output_tokens: 20, total_tokens: 30 };
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (url.endsWith('/events')) {
+        const events = [
+          { type: 'session.status', data: { status: 'running' } },
+          { type: 'agent.thinking', data: { content: [{ type: 'thinking', thinking: '分析中' }] } },
+          { type: 'agent.tool_use', data: { id: 'call', name: 'search' } },
+          { type: 'agent.tool_result', data: { tool_call_id: 'call', summary: '找到资料', artifacts: [{ artifact_id: artifact.id }] } },
+          { type: 'agent.message', data: { content: [{ type: 'text', text: '联通' }] } },
+          { type: 'session.title_updated', data: { title: '联通研究' } },
+          { type: 'session.usage', data: { usage } },
+          ending === 'end_turn'
+            ? { type: 'session.status', data: { status: 'idle', stop_reason: { type: 'end_turn' } } }
+            : { type: 'session.error', data: { error: { message: 'quota exhausted' } } },
+        ];
+        for (const [index, event] of events.entries()) {
+          source.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ id: String(index), ...event })}\n\n`));
+        }
+        return Response.json({ event_id: 'accepted' }, { status: 202 });
+      }
+      if (url.endsWith(`/artifacts/${artifact.id}`)) return Response.json(artifact);
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectAgent('research');
+    await chat.sendMessage('研究联通');
+    expect(JSON.parse(fetchImpl.mock.calls[0]?.[1]?.body as string)).toEqual({ agent_id: 'research', environment_id: KHA_DEFAULT_ENVIRONMENT_ID });
+    expect(chat.messages.value[1]).toMatchObject({ text: '联通', thinking: '分析中', toolCalls: [{ name: 'search', status: 'done', summary: '找到资料' }], artifacts: [artifact] });
+    expect(chat.sessionTitle.value).toBe('联通研究');
+    expect(chat.lastUsage.value).toEqual(usage);
+    expect(chat.sending.value).toBe(false);
+    expect(chat.sessionStatus.value).toBe(ending === 'end_turn' ? 'idle' : 'error');
+    expect(chat.error.value).toBe(ending === 'end_turn' ? '' : 'quota exhausted');
+    chat.selectAgent('another');
+    expect(chat.sessionId.value).toBeNull();
+    expect(chat.messages.value).toEqual([]);
+    expect(chat.sessionTitle.value).toBe('');
+    expect(chat.lastUsage.value).toBeNull();
+  });
+
   it('persists config and explicit mode, defaults to local without a key, and reports invalid saved config', () => {
     const chat = startChat();
     expect(chat.mode.value).toBe('local');
@@ -280,7 +411,8 @@ describe('KHA chat state', () => {
     const body = new ReadableStream<Uint8Array>({ start(controller) { source = controller; }, cancel });
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = requestUrl(input);
-      if (url.endsWith('/agents')) return Response.json({ agents });
+      if (url.endsWith('/agents')) return Response.json({ items: agents });
+      if (url.endsWith('/environments')) return Response.json({ items: [{ id: 'env-compatible', name: 'agent_toolset_20261101' }] });
       if (url.endsWith('/sessions')) return Response.json(session);
       if (url.endsWith('/events/stream')) {
         openedRequest.resolve();
@@ -307,6 +439,7 @@ describe('KHA chat state', () => {
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     await chat.refreshAgents();
     expect(chat.selectedAgentId.value).toBe('research');
+    expect(chat.selectedEnvironmentId.value).toBe('env-compatible');
     const turn = chat.sendMessage('研究公司');
     await openedRequest.promise;
     expect(fetchImpl.mock.calls.some(([url]) => requestUrl(url).endsWith('/events'))).toBe(false);

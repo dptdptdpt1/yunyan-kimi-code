@@ -1,6 +1,6 @@
 import { onScopeDispose, ref, watch } from 'vue';
 import { v4 as uuid } from 'uuid';
-import { createKhaClient, KHA_DEFAULT_BASE_URL, type KhaAgent, type KhaArtifact, type KhaSseEvent } from '../../api/khaClient';
+import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
 
 export interface KhaChatMessage {
   id: string;
@@ -12,8 +12,6 @@ export interface KhaChatMessage {
   error?: string;
 }
 
-const CONFIG_KEY = 'yunyan.kha.config';
-
 function errorText(reason: unknown): string {
   return reason instanceof Error ? reason.message : String(reason);
 }
@@ -23,7 +21,7 @@ function record(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown> : undefined;
 }
 
-function eventText(data: Record<string, unknown>): string {
+function eventText(data: Record<string, unknown>, contentType: 'text' | 'thinking' = 'text'): string {
   if (typeof data.delta === 'string') return data.delta;
   if (typeof data.text === 'string') return data.text;
   if (typeof data.thinking === 'string') return data.thinking;
@@ -31,7 +29,8 @@ function eventText(data: Record<string, unknown>): string {
   if (Array.isArray(data.content)) {
     return data.content.map((part: unknown) => {
       const block = record(part);
-      return block?.type === 'text' && typeof block.text === 'string' ? block.text : '';
+      const value = block?.[contentType];
+      return block?.type === contentType && typeof value === 'string' ? value : '';
     }).join('');
   }
   return '';
@@ -43,7 +42,11 @@ export function useKhaChat() {
   const apiKey = ref('');
   const agents = ref<KhaAgent[]>([]);
   const selectedAgentId = ref('');
+  const environments = ref<KhaEnvironment[]>([]);
+  const selectedEnvironmentId = ref(KHA_DEFAULT_ENVIRONMENT_ID);
   const sessionId = ref<string | null>(null);
+  const sessionTitle = ref('');
+  const lastUsage = ref<KhaUsage | null>(null);
   const sessionStatus = ref<'idle' | 'running' | 'completed' | 'error'>('idle');
   const messages = ref<KhaChatMessage[]>([]);
   const artifacts = ref<KhaArtifact[]>([]);
@@ -59,18 +62,11 @@ export function useKhaChat() {
   const objectUrls = new Set<string>();
 
   try {
-    const saved = localStorage.getItem(CONFIG_KEY);
-    if (saved !== null) {
-      const cfg = record(JSON.parse(saved));
-      if (!cfg || typeof cfg.baseUrl !== 'string' || typeof cfg.apiKey !== 'string'
-        || (cfg.mode !== undefined && cfg.mode !== 'local' && cfg.mode !== 'kha')) {
-        throw new Error('已保存的 KHA 配置格式无效，请重新保存');
-      }
-      createKhaClient({ baseUrl: cfg.baseUrl, apiKey: cfg.apiKey });
-      baseUrl.value = cfg.baseUrl;
-      apiKey.value = cfg.apiKey;
-      mode.value = cfg.mode ?? (cfg.apiKey.trim() ? 'kha' : 'local');
-    }
+    const cfg = readKhaConfig();
+    createKhaClient(cfg);
+    baseUrl.value = cfg.baseUrl;
+    apiKey.value = cfg.apiKey;
+    mode.value = cfg.mode;
   } catch (reason) {
     error.value = errorText(reason);
   }
@@ -99,6 +95,8 @@ export function useKhaChat() {
   function startNewSession() {
     abortStream();
     sessionId.value = null;
+    sessionTitle.value = '';
+    lastUsage.value = null;
     lastEventId = undefined;
     sessionStatus.value = 'idle';
     messages.value = [];
@@ -109,19 +107,24 @@ export function useKhaChat() {
   watch(mode, () => {
     startNewSession();
     try {
-      localStorage.setItem(CONFIG_KEY, JSON.stringify({ baseUrl: baseUrl.value, apiKey: apiKey.value, mode: mode.value }));
+      localStorage.setItem(KHA_CONFIG_KEY, JSON.stringify({ baseUrl: baseUrl.value, apiKey: apiKey.value, mode: mode.value }));
     } catch (reason) {
       error.value = `无法保存 KHA 配置：${errorText(reason)}`;
     }
   }, { flush: 'sync' });
   watch(selectedAgentId, startNewSession, { flush: 'sync' });
+  watch(selectedEnvironmentId, startNewSession, { flush: 'sync' });
+
+  function selectAgent(agentId: string) {
+    selectedAgentId.value = agentId;
+  }
 
   function saveConfig(cfg: { baseUrl: string; apiKey: string }): boolean {
     try {
       const next = { baseUrl: cfg.baseUrl.trim() || KHA_DEFAULT_BASE_URL, apiKey: cfg.apiKey.trim() };
       createKhaClient(next);
       const nextMode = next.apiKey ? 'kha' : 'local';
-      localStorage.setItem(CONFIG_KEY, JSON.stringify({ ...next, mode: nextMode }));
+      localStorage.setItem(KHA_CONFIG_KEY, JSON.stringify({ ...next, mode: nextMode }));
       agentsController?.abort();
       agentsController = undefined;
       loadingAgents.value = false;
@@ -130,6 +133,8 @@ export function useKhaChat() {
       apiKey.value = next.apiKey;
       mode.value = nextMode;
       agents.value = [];
+      environments.value = [];
+      selectedEnvironmentId.value = KHA_DEFAULT_ENVIRONMENT_ID;
       selectedAgentId.value = '';
       return true;
     } catch (reason) {
@@ -149,9 +154,16 @@ export function useKhaChat() {
         baseUrl: baseUrl.value, apiKey: apiKey.value,
         fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
       });
-      const result = await client.listAgents();
+      const [result, availableEnvironments] = await Promise.all([client.listAgents(), client.listEnvironments()]);
       if (controller.signal.aborted) return;
       agents.value = result;
+      environments.value = availableEnvironments;
+      if (selectedEnvironmentId.value === KHA_DEFAULT_ENVIRONMENT_ID
+        || !availableEnvironments.some((environment) => environment.id === selectedEnvironmentId.value)) {
+        selectedEnvironmentId.value = availableEnvironments.find((environment) => environment.name.includes('20261101'))?.id
+          ?? availableEnvironments.find((environment) => environment.id === KHA_DEFAULT_ENVIRONMENT_ID)?.id
+          ?? KHA_DEFAULT_ENVIRONMENT_ID;
+      }
       if (!result.some((agent) => agent.id === selectedAgentId.value)) {
         selectedAgentId.value = result[0]?.id ?? '';
       }
@@ -178,6 +190,7 @@ export function useKhaChat() {
     activeController = controller;
     activeArtifactController = artifactController;
     sending.value = true;
+    lastUsage.value = null;
     error.value = '';
     messages.value.push({ id: uuid(), role: 'user', text: prompt, thinking: '', toolCalls: [], artifacts: [] });
     messages.value.push({ id: uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] });
@@ -199,7 +212,7 @@ export function useKhaChat() {
         ...config, fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
       });
       if (!sessionId.value) {
-        const session = await client.createSession({ agentId: selectedAgentId.value });
+        const session = await client.createSession({ agentId: selectedAgentId.value, environmentId: selectedEnvironmentId.value });
         if (turn !== generation) return;
         sessionId.value = session.id;
       }
@@ -244,7 +257,8 @@ export function useKhaChat() {
           if (submitted && status === 'running') observedActivity = true;
           if (submitted && (status === 'running' || status === 'error' || observedActivity)) {
             sessionStatus.value = status as typeof sessionStatus.value;
-            if (status === 'completed' || status === 'error' || status === 'idle') {
+            if (status === 'completed' || status === 'error'
+              || (status === 'idle' && record(data.stop_reason)?.type === 'end_turn')) {
               terminal = true;
               if (status === 'error') {
                 response.error = typeof data.message === 'string' ? data.message : 'KHA 会话执行失败';
@@ -253,6 +267,14 @@ export function useKhaChat() {
               controller.abort();
             }
           }
+        } else if (event.type === 'session.title_updated') {
+          if (typeof data.title !== 'string') throw new Error('KHA 会话标题格式无效');
+          sessionTitle.value = data.title;
+        } else if (event.type === 'session.usage') {
+          const usage = record(data.usage);
+          if (!usage || typeof usage.input_tokens !== 'number' || typeof usage.output_tokens !== 'number'
+            || typeof usage.total_tokens !== 'number') throw new Error('KHA 会话用量格式无效');
+          lastUsage.value = { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, total_tokens: usage.total_tokens };
         } else if (event.type === 'session.error') {
           const detail = record(data.error)?.message ?? data.message ?? data.error;
           response.error = typeof detail === 'string' ? detail : 'KHA 会话执行失败';
@@ -261,7 +283,7 @@ export function useKhaChat() {
           terminal = true;
           controller.abort();
         } else if (event.type === 'agent.thinking') {
-          response.thinking += eventText(data);
+          response.thinking += eventText(data, 'thinking');
         } else if (event.type === 'agent.message') {
           const textValue = eventText(data);
           if (typeof data.delta === 'string') response.text += textValue;
@@ -364,7 +386,7 @@ export function useKhaChat() {
   });
 
   return {
-    mode, baseUrl, apiKey, agents, selectedAgentId, sessionId, sessionStatus, messages, artifacts,
-    loadingAgents, sending, error, saveConfig, refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
+    mode, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, artifacts,
+    loadingAgents, sending, error, saveConfig, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
   };
 }

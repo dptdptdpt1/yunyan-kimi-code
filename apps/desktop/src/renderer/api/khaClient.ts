@@ -9,7 +9,55 @@ export interface KhaAgent {
   id: string;
   name: string;
   description?: string;
+  scope?: string;
+  model?: string | { id: string; provider?: string };
   tags?: string[];
+  plugins?: { plugin_id: string; version?: string }[];
+  skills?: { skill_id: string; version?: string }[];
+}
+
+export interface KhaEnvironment {
+  id: string;
+  name: string;
+  description?: string;
+  scope?: string;
+  build_status?: string;
+}
+
+export interface KhaPlugin {
+  id: string;
+  name: string;
+  display_name?: string;
+  icon_url?: string;
+  description?: string;
+  categories?: string[];
+  keywords?: string[];
+  version?: string;
+  scope?: string;
+  status?: string;
+}
+
+export interface KhaSkill {
+  id: string;
+  name: string;
+  display_name?: string;
+  icon_url?: string;
+  description?: string;
+  categories?: string[];
+  latest_version?: string;
+  scope?: string;
+  status?: string;
+}
+
+export interface KhaUsage {
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface KhaListParams {
+  limit?: number;
+  page_token?: string;
 }
 
 export interface KhaSession {
@@ -34,6 +82,29 @@ export interface KhaSseEvent {
 }
 
 export const KHA_DEFAULT_BASE_URL = 'https://api.moonshot.cn';
+export const KHA_DEFAULT_ENVIRONMENT_ID = 'env_01m8vh6s9qeq08b5ggbw05ws7c';
+export const KHA_CONFIG_KEY = 'yunyan.kha.config';
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function readKhaConfig(): { baseUrl: string; apiKey: string; mode: 'kha' | 'local' } {
+  const saved = localStorage.getItem(KHA_CONFIG_KEY);
+  const config: unknown = saved === null ? {} : JSON.parse(saved);
+  if (!isRecord(config)
+    || (config.baseUrl !== undefined && typeof config.baseUrl !== 'string')
+    || (config.apiKey !== undefined && typeof config.apiKey !== 'string')
+    || (config.mode !== undefined && config.mode !== 'local' && config.mode !== 'kha')) {
+    throw new Error('已保存的 KHA 配置格式无效，请重新保存');
+  }
+  const envKey: unknown = import.meta.env.VITE_KHA_API_KEY;
+  const envUrl: unknown = import.meta.env.VITE_KHA_BASE_URL;
+  const apiKey = (typeof config.apiKey === 'string' ? config.apiKey : typeof envKey === 'string' ? envKey : '').trim();
+  const baseUrl = (typeof config.baseUrl === 'string' ? config.baseUrl : typeof envUrl === 'string' ? envUrl : '').trim()
+    || KHA_DEFAULT_BASE_URL;
+  return { baseUrl, apiKey, mode: config.mode ?? (apiKey ? 'kha' : 'local') };
+}
 
 export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initialId?: string) {
   let line = '';
@@ -41,13 +112,16 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
   let eventType = '';
   let dataLines: string[] = [];
   let lastEventId = initialId;
+  let hasEventId = false;
 
   function consumeLine(value: string) {
     if (value === '') {
       const type = eventType;
       const lines = dataLines;
+      const explicitId = hasEventId;
       eventType = '';
       dataLines = [];
+      hasEventId = false;
       if (lines.length === 0) return;
       let data: unknown;
       try {
@@ -58,11 +132,12 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
       if (typeof data !== 'object' || data === null || Array.isArray(data)) {
         throw new Error('KHA SSE 事件数据必须是对象');
       }
-      const record = data as Record<string, unknown>;
+      const envelope = data as Record<string, unknown>;
+      if (!explicitId && typeof envelope.type === 'string' && typeof envelope.id === 'string' && !envelope.id.includes('\0')) lastEventId = envelope.id;
       onEvent({
         ...(lastEventId === undefined ? {} : { id: lastEventId }),
-        type: type || (typeof record.type === 'string' ? record.type : 'message'),
-        data: record,
+        type: type && type !== 'message' ? type : typeof envelope.type === 'string' ? envelope.type : 'message',
+        data: isRecord(envelope.data) ? envelope.data : envelope,
       });
       return;
     }
@@ -73,7 +148,10 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
     if (content.startsWith(' ')) content = content.slice(1);
     if (field === 'data') dataLines.push(content);
     else if (field === 'event') eventType = content;
-    else if (field === 'id' && !content.includes('\0')) lastEventId = content;
+    else if (field === 'id' && !content.includes('\0')) {
+      lastEventId = content;
+      hasEventId = true;
+    }
   }
 
   return {
@@ -119,25 +197,54 @@ export function createKhaClient(config: KhaClientConfig) {
     return response;
   }
 
-  return {
-    async listAgents(): Promise<KhaAgent[]> {
-      const response = await request('/v1/agents', { method: 'GET' });
+  async function list<T>(resource: string, label: string, params: KhaListParams = {}): Promise<T[]> {
+    const items: T[] = [];
+    let pageToken = params.page_token;
+    const seenTokens = new Set<string>();
+    while (true) {
+      if (pageToken !== undefined) seenTokens.add(pageToken);
+      const query = new URLSearchParams();
+      if (params.limit !== undefined) query.set('limit', String(params.limit));
+      if (pageToken !== undefined) query.set('page_token', pageToken);
+      const response = await request(`/v1/${resource}${query.size ? `?${query}` : ''}`, { method: 'GET' });
       const body: unknown = await response.json();
-      const list = Array.isArray(body) ? body : (body as { data?: unknown; agents?: unknown } | null)?.data
-        ?? (body as { agents?: unknown } | null)?.agents;
-      if (!Array.isArray(list) || !list.every((item: unknown) =>
-        typeof item === 'object' && item !== null && 'id' in item && typeof item.id === 'string'
-        && 'name' in item && typeof item.name === 'string')) {
-        throw new Error('KHA Agent 列表格式无效');
+      const entries: unknown = Array.isArray(body) ? body : isRecord(body) ? body.items ?? body.data ?? body[resource] ?? body.agents : undefined;
+      if (!Array.isArray(entries) || !entries.every((item: unknown) => isRecord(item) && typeof item.id === 'string'
+        && (resource === 'sessions' ? typeof item.agent_id === 'string' && typeof item.status === 'string' : typeof item.name === 'string'))) {
+        throw new Error(`KHA ${label} 列表格式无效`);
       }
-      return list as KhaAgent[];
+      items.push(...entries as T[]);
+      const next: unknown = isRecord(body) ? body.next_page_token : undefined;
+      if (next === undefined || next === '') return items;
+      if (typeof next !== 'string' || seenTokens.has(next)) throw new Error(`KHA ${label} 分页标记无效`);
+      pageToken = next;
+    }
+  }
+
+  return {
+    listAgents(params?: KhaListParams): Promise<KhaAgent[]> {
+      return list('agents', 'Agent', params);
+    },
+    listEnvironments(params?: KhaListParams): Promise<KhaEnvironment[]> {
+      return list('environments', 'Environment', params);
+    },
+    listPlugins(params?: KhaListParams): Promise<KhaPlugin[]> {
+      return list('plugins', 'Plugin', params);
+    },
+    listSkills(params?: KhaListParams): Promise<KhaSkill[]> {
+      return list('skills', 'Skill', params);
+    },
+    listSessions(params?: KhaListParams): Promise<KhaSession[]> {
+      return list('sessions', 'Session', params);
     },
 
-    async createSession(params: { agentId: string; vaultIds?: string[] }): Promise<KhaSession> {
+    async createSession(params: { agentId: string; environmentId: string; vaultIds?: string[] }): Promise<KhaSession> {
+      if (!params.environmentId.trim()) throw new Error('KHA 创建会话必须指定 environment_id');
       const response = await request('/v1/sessions', {
         method: 'POST',
         body: JSON.stringify({
           agent_id: params.agentId,
+          environment_id: params.environmentId,
           ...(params.vaultIds === undefined ? {} : {
             resources: params.vaultIds.slice(0, 16).map((vault_id) => ({ type: 'vault', vault_id })),
           }),
@@ -202,7 +309,7 @@ export function createKhaClient(config: KhaClientConfig) {
     async sendUserMessage(sessionId: string, text: string): Promise<void> {
       await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
         method: 'POST',
-        body: JSON.stringify({ type: 'user.message', content: [{ type: 'text', text }] }),
+        body: JSON.stringify({ events: [{ type: 'user.message', data: { content: [{ type: 'text', text }] } }] }),
       });
     },
 
