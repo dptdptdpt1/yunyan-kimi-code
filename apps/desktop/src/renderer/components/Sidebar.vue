@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useWorkMode } from '../yunyan/composables/useWorkMode';
-import { YUNYAN_NAV_TABS } from '../yunyan/config/brand';
+import { YUNYAN_WORK_SIDEBAR_TABS } from '../yunyan/config/brand';
 import YunyanBrandHeader from '../yunyan/components/YunyanBrandHeader.vue';
 
 import { computed, onMounted, ref, watch } from 'vue';
@@ -39,7 +39,7 @@ import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
-const { engineeringMode, navTab, setNavTab, toggleEngineeringMode } = useWorkMode();
+const { appMode, setAppMode, engineeringMode, navTab, setNavTab, toggleEngineeringMode } = useWorkMode();
 
 const { vibrancy } = useVibrancy();
 
@@ -139,6 +139,7 @@ function onSearchButtonClick(): void {
 const searchWorkspaces = computed(() => sessionViews.workspaceGroups.map((g) => g.workspace));
 
 function onSearchSelectSession(sessionId: string): void {
+  setNavTab('work');
   emit('select', { sessionId, source: 'search' });
   panelRef.value?.locateSession(sessionId);
 }
@@ -213,6 +214,7 @@ function selectSibling(delta: 1 | -1): void {
     idx === -1 ? (delta > 0 ? 0 : ids.length - 1) : (idx + delta + ids.length) % ids.length;
   const id = ids[nextIdx];
   if (id === undefined) return;
+  setNavTab('work');
   if (statusTab.value === 'workspaces') {
     panel.expandGroupIfCollapsed(null);
     emit('createInWorkspace', id);
@@ -224,6 +226,7 @@ function selectSibling(delta: 1 | -1): void {
 }
 
 function onSelectSession(sessionId: string): void {
+  setNavTab('work');
   emit('select', { sessionId, source: 'sidebar' });
 }
 
@@ -410,22 +413,26 @@ function onLogoClick(): void {
 
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
-      <nav class="yunyan-nav" aria-label="云研导航">
+      <div class="yunyan-mode" role="group" aria-label="工作模式">
+        <button type="button" :aria-pressed="appMode === 'work'" @click="setAppMode('work')">Work</button>
+        <button type="button" :aria-pressed="appMode === 'chat'" @click="setAppMode('chat')">Chat</button>
+      </div>
+      <nav v-if="appMode === 'work'" class="yunyan-nav" aria-label="云研导航">
         <button
-          v-for="tab in YUNYAN_NAV_TABS"
+          v-for="tab in YUNYAN_WORK_SIDEBAR_TABS"
           :key="tab.id"
           type="button"
           :aria-current="navTab === tab.id ? 'page' : undefined"
-          @click="setNavTab(tab.id)"
+          @click="setNavTab(navTab === tab.id ? 'work' : tab.id)"
         >
           <Icon :name="tab.icon" size="sm" />
           <span>{{ tab.label }}</span>
         </button>
       </nav>
       <div class="sidebar-actions">
-        <button class="btn-new-chat" type="button" @click.stop="emit('create')">
+        <button class="btn-new-chat" type="button" @click.stop="setNavTab('work'); emit('create')">
           <Icon name="chat-new" />
-          <span>{{ t('sidebar.newChat') }}</span>
+          <span>{{ engineeringMode ? t('sidebar.newChat') : '新建任务' }}</span>
           <Kbd :keys="newChatKeys" />
         </button>
         <button class="search" type="button" @click="onSearchButtonClick">
@@ -459,7 +466,7 @@ function onLogoClick(): void {
         @open-workspace-directory="onOpenWorkspaceDirectory"
         @update:status-tab="setStatusTab"
         @select="onSelectSession"
-        @create-in-workspace="(id) => emit('createInWorkspace', id)"
+        @create-in-workspace="(id) => { setNavTab('work'); emit('createInWorkspace', id); }"
         @add-workspace="emit('addWorkspace')"
         @edit-workspace="emit('editWorkspace', $event)"
         @generate-title="(id, done) => emit('generateTitle', id, done)"
@@ -540,9 +547,12 @@ function onLogoClick(): void {
 .side.macos-desktop .yunyan-sidebar-brand :deep(.mode-badge) { display: none; }
 .side.macos-desktop .yunyan-sidebar-brand :deep(.brand-mark) { width: 20px; height: 20px; }
 
-.yunyan-nav { display: grid; gap: var(--space-1); padding: var(--space-2) var(--space-3); }
+.yunyan-mode { display: flex; flex: none; gap: var(--space-1); margin: var(--space-2) var(--space-3); padding: var(--space-1); border-radius: var(--radius-full); background: var(--color-hover); }
+.yunyan-mode button { flex: 1; border: 0; border-radius: var(--radius-full); padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
+.yunyan-mode button[aria-pressed='true'] { background: var(--color-surface); color: var(--color-text); }
+.yunyan-nav { display: grid; flex: none; gap: var(--space-1); padding: var(--space-1) var(--space-3); }
 .yunyan-nav button, .engineering-toggle { border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
-.yunyan-nav button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-2) var(--space-3); text-align: left; }
+.yunyan-nav button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); text-align: left; white-space: nowrap; }
 .yunyan-nav button:hover, .engineering-toggle:hover { background: var(--color-hover); color: var(--color-text); }
 .yunyan-nav button[aria-current='page'] { background: var(--color-hover); color: var(--color-accent); }
 .engineering-toggle { flex: none; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); }

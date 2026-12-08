@@ -77,6 +77,8 @@ const props = defineProps<{
   rightPanelOpen?: boolean;
   artifactsOpen?: boolean;
   artifactsCount?: number;
+  enabledPluginLabels?: readonly string[];
+  khaConnected?: boolean;
   mainView?: 'chat' | 'sessionAdmin';
   panelTabs?: PanelTab[];
   availableTabs?: PanelLauncherItem[];
@@ -106,6 +108,7 @@ const emit = defineEmits<{
   showTabs: [];
   togglePin: [id: string];
   toggleArtifacts: [];
+  launchKhaAgent: [agentId: string, prompt?: string];
 }>();
 
 const screenshotSupported = (
@@ -919,6 +922,9 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
               :workspace-name="activeWorkspaceLabel"
               :workspace-root="panelRoots.root"
               :engineering-mode="engineeringMode"
+              :enabled-plugin-labels="enabledPluginLabels"
+              :kha-connected="khaConnected"
+              @launch-kha-agent="(agentId, prompt) => emit('launchKhaAgent', agentId, prompt)"
               @select-prompt="onSelectFinancePrompt"
               @switch-tab="setNavTab"
               @toggle-engineering="toggleEngineeringMode"

@@ -21,6 +21,10 @@ import { useI18n } from 'vue-i18n';
 import Sidebar from './components/Sidebar.vue';
 import { useWorkMode } from './yunyan/composables/useWorkMode';
 import { YUNYAN_BRAND } from './yunyan/config/brand';
+import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
+import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
+import PluginsHubView from './yunyan/components/PluginsHubView.vue';
+import SkillsHubView from './yunyan/components/SkillsHubView.vue';
 import { useDashboards } from './yunyan/composables/useDashboards';
 import ArtifactsDrawerPanel from './yunyan/components/ArtifactsDrawerPanel.vue';
 import YunyanChatView from './yunyan/components/YunyanChatView.vue';
@@ -155,6 +159,42 @@ useMenuDragRegions();
 const client = useKimiWebClient();
 const { engineeringMode, navTab, setNavTab } = useWorkMode();
 const dashboards = useDashboards();
+const catalog = useKhaCatalog();
+const { enabledPluginNames } = useEnabledPlugins();
+const pluginShortNames: Readonly<Record<string, string>> = {
+  'wind-allskill': 'Wind',
+  ifind: '同花顺 iFinD',
+  'gildata-aifinmarket': '恒生聚源',
+  'dongcai-mx-data': '东方财富',
+  tianyancha: '天眼查',
+  'caixin-data-agent': '财新数据',
+  'comein-agent': 'Comein',
+  'kimi-word': 'Word 文档',
+  'kimi-excel': 'Excel 建模',
+  'kimi-pdf': 'PDF 工具',
+};
+const enabledPluginLabels = computed(() => enabledPluginNames.value.map((name) => {
+  const plugin = catalog.plugins.value.find((item) => item.name === name);
+  return plugin?.display_name?.trim() || pluginShortNames[name] || plugin?.name || name;
+}));
+const pendingKhaAgentId = ref<string | undefined>(undefined);
+const pendingKhaPrompt = ref<string | undefined>(undefined);
+
+function handleLaunchKhaAgent(agentId: string, prompt?: string): void {
+  pendingKhaAgentId.value = agentId;
+  pendingKhaPrompt.value = prompt;
+  setNavTab('chat');
+}
+
+onMounted(() => {
+  if (catalog.connected.value) void catalog.loadCatalog();
+});
+watch(navTab, (tab) => {
+  if ((tab === 'plugins' && catalog.plugins.value.length === 0)
+    || (tab === 'skills' && catalog.skills.value.length === 0)) {
+    void catalog.loadCatalog();
+  }
+}, { immediate: true });
 const artifactsDrawerOpen = ref(false);
 const showArtifactsDrawer = computed(() => navTab.value === 'work' && !engineeringMode.value && artifactsDrawerOpen.value);
 const artifactsCount = computed(() => collectWorkspaceArtifacts(client.changes.value, client.status.value.cwd).length);
@@ -2626,6 +2666,9 @@ function openPr(url: string): void {
       :right-panel-open="showArtifactsDrawer || panel.panelVisible.value"
       :artifacts-open="showArtifactsDrawer"
       :artifacts-count="artifactsCount"
+      :enabled-plugin-labels="enabledPluginLabels"
+      :kha-connected="catalog.connected.value"
+      @launch-kha-agent="handleLaunchKhaAgent"
       @toggle-artifacts="artifactsDrawerOpen = !artifactsDrawerOpen"
       :main-view="mainView"
       :session-id="activeSessionId"
@@ -2665,10 +2708,34 @@ function openPr(url: string): void {
       <YunyanChatView
         v-if="navTab === 'chat'"
         class="yunyan-main"
+        :initial-agent-id="pendingKhaAgentId"
+        :initial-prompt="pendingKhaPrompt"
         @handoff-to-local-work="handleHandoffToWork"
         @preview-artifact="handlePreviewKhaArtifact"
       />
     </KeepAlive>
+    <PluginsHubView
+      v-if="navTab === 'plugins'"
+      class="yunyan-main"
+      :plugins="catalog.plugins.value"
+      :loading="catalog.loading.value"
+      :error="catalog.error.value"
+      :connected="catalog.connected.value"
+      @refresh="catalog.loadCatalog(true)"
+      @use-plugin-prompt="(prompt) => handleHandoffToWork(prompt)"
+      @open-kha-config="setNavTab('chat')"
+    />
+    <SkillsHubView
+      v-if="navTab === 'skills'"
+      class="yunyan-main"
+      :skills="catalog.skills.value"
+      :loading="catalog.loading.value"
+      :error="catalog.error.value"
+      :connected="catalog.connected.value"
+      @refresh="catalog.loadCatalog(true)"
+      @use-skill-prompt="(prompt) => handleHandoffToWork(prompt)"
+      @open-kha-config="setNavTab('chat')"
+    />
     <ResearchDashboardView
       v-if="navTab === 'dashboard'"
       class="yunyan-main"
