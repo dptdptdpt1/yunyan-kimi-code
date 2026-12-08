@@ -129,19 +129,35 @@ const backend = client.backend;
 const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
 const showSearch = ref(false);
+const cloudSearchOpen = ref(false);
+const cloudSearchQuery = ref('');
+const cloudSearchInput = ref<HTMLInputElement | null>(null);
+const visibleCloudSessions = computed(() => {
+  const query = cloudSearchQuery.value.trim().toLocaleLowerCase();
+  return khaChat.sessions.value.filter((session) => session.title.toLocaleLowerCase().includes(query));
+});
+watch(cloudSearchInput, (input) => input?.focus());
 const sessionSearchKeys = computed(() => resolvedBindingKeys('searchSessions'));
 const newChatKeys = computed(() => resolvedBindingKeys(engineeringMode.value ? 'newSession' : 'searchSessions'));
 const settingsTooltip = computed(() => shortcutTooltip(t('settings.title'), 'openSettings'));
 const collapseTooltip = computed(() => shortcutTooltip(t('sidebar.collapseSidebar'), 'toggleSidebar'));
 
 function openSearch(): void {
-  if (appMode.value !== 'work') return;
+  if (appMode.value === 'chat') {
+    cloudSearchOpen.value = true;
+    cloudSearchInput.value?.focus();
+    return;
+  }
   void client.loadAllSessions();
   showSearch.value = true;
 }
 
 function toggleSearch(): void {
-  if (appMode.value !== 'work') return;
+  if (appMode.value === 'chat') {
+    cloudSearchOpen.value = !cloudSearchOpen.value;
+    cloudSearchQuery.value = '';
+    return;
+  }
   if (showSearch.value) {
     showSearch.value = false;
   } else {
@@ -259,7 +275,7 @@ function revealPinnedSection(): void {
   panelRef.value?.revealPinnedSection();
 }
 
-defineExpose({ openSearch, toggleSearch, isSearchOpen: () => showSearch.value, setStatusTab, selectSibling, revealPinnedSection });
+defineExpose({ openSearch, toggleSearch, isSearchOpen: () => appMode.value === 'chat' ? cloudSearchOpen.value : showSearch.value, setStatusTab, selectSibling, revealPinnedSection });
 
 const folderDropDepth = ref(0);
 const folderDropActive = ref(false);
@@ -350,6 +366,7 @@ function onLogoClick(): void {
     class="side"
     :class="{
       'macos-desktop': isMacosDesktop,
+      'work-ui': !engineeringMode,
       'custom-titlebar': hasCustomTitleBar,
       vibrancy,
       collapsed,
@@ -366,6 +383,7 @@ function onLogoClick(): void {
       @drop="onFolderDrop"
     >
       <div v-if="!hasCustomTitleBar" class="ch">
+        <IconButton v-if="!engineeringMode" class="ch-search" size="sm" :label="t('sidebar.search')" @click="onSearchButtonClick"><Icon name="search" /></IconButton>
         <div class="ch-brand" :class="{ 'yunyan-sidebar-brand': !engineeringMode }">
           <YunyanBrandHeader v-if="!engineeringMode" :engineering-mode="engineeringMode" compact />
           <template v-else>
@@ -432,8 +450,8 @@ function onLogoClick(): void {
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
       <div class="yunyan-mode" role="group" aria-label="工作模式">
-        <button type="button" :aria-pressed="appMode === 'work'" @click="setAppMode('work')">Work</button>
-        <button type="button" :aria-pressed="appMode === 'chat'" @click="setAppMode('chat')">Chat</button>
+        <button type="button" :aria-pressed="appMode === 'work'" @click="setAppMode('work')"><Icon name="device-desktop" size="sm" />Work</button>
+        <button type="button" :aria-pressed="appMode === 'chat'" @click="setAppMode('chat')"><Icon name="side-chat" size="sm" />Chat</button>
       </div>
       <div class="sidebar-actions">
         <button v-if="appMode === 'work'" class="btn-new-chat" type="button" @click.stop="setNavTab('work'); emit('create')">
@@ -457,7 +475,7 @@ function onLogoClick(): void {
           <span>{{ tab.label }}</span>
         </button>
       </nav>
-      <div v-if="appMode === 'work'" class="sidebar-actions">
+      <div v-if="appMode === 'work' && (engineeringMode || hasCustomTitleBar)" class="sidebar-actions">
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
@@ -500,11 +518,13 @@ function onLogoClick(): void {
       <section v-else class="cloud-sessions" aria-label="云端对话" :aria-busy="khaChat.loadingSessions.value">
         <div class="cloud-sessions-heading">
           <span>对话</span>
+          <button v-if="hasCustomTitleBar" type="button" aria-label="搜索云端对话" @click="openSearch"><Icon name="search" size="sm" /></button>
           <button type="button" aria-label="刷新云端对话" :disabled="khaChat.loadingSessions.value || !khaChat.apiKey.value" @click="khaChat.refreshSessions"><Icon name="refresh" size="sm" /></button>
         </div>
         <p v-if="khaChat.sessionsError.value" class="cloud-sessions-error" role="alert">{{ khaChat.sessionsError.value }}</p>
+        <input v-if="cloudSearchOpen" ref="cloudSearchInput" v-model="cloudSearchQuery" class="cloud-search" type="search" placeholder="搜索对话" aria-label="搜索云端对话" @keydown.esc="cloudSearchOpen = false; cloudSearchQuery = ''">
         <button
-          v-for="session in khaChat.sessions.value"
+          v-for="session in visibleCloudSessions"
           :key="session.id"
           type="button"
           class="cloud-session"
@@ -513,6 +533,7 @@ function onLogoClick(): void {
           @click="selectCloudSession(session.id)"
         >{{ session.title }}</button>
         <p v-if="!khaChat.sessions.value.length && !khaChat.sessionsError.value" class="cloud-sessions-empty">{{ khaChat.loadingSessions.value ? '正在加载对话…' : '暂无云端对话' }}</p>
+        <p v-else-if="cloudSearchQuery.trim() && !visibleCloudSessions.length && !khaChat.sessionsError.value && !khaChat.loadingSessions.value" class="cloud-sessions-empty">没有匹配的对话</p>
       </section>
 
       <!-- Footer: account area (user menu) pinned under the session list, with
@@ -593,6 +614,8 @@ function onLogoClick(): void {
 .cloud-session:hover, .cloud-session[aria-current='page'] { background: var(--color-hover); }
 .cloud-sessions-empty, .cloud-sessions-error { font-size: 11px; color: var(--color-text-faint); overflow-wrap: anywhere; }
 .cloud-sessions-error { color: var(--color-danger); }
+.cloud-search { box-sizing: border-box; width: 100%; margin-bottom: 8px; padding: 8px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 14px; }
+.ch-search { flex: none; -webkit-app-region: no-drag; }
 .yunyan-mode { display: flex; flex: none; gap: 2px; margin: var(--space-2) var(--space-3); padding: 3px; border-radius: 9px; background: var(--color-hover); }
 .yunyan-mode button { flex: 1; border: 0; border-radius: 7px; padding: 4px var(--space-3); background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .yunyan-mode button[aria-pressed='true'] { background: var(--color-surface); color: var(--color-text); box-shadow: 0 1px 3px #0000000d; }
@@ -932,6 +955,18 @@ function onLogoClick(): void {
   font-family: var(--font-mono);
   color: var(--color-text-muted);
 }
+.side.work-ui, .side.work-ui.macos-desktop.vibrancy { background: light-dark(#fbfaf9, #181817); }
+.side.work-ui .col { border-right-color: color-mix(in srgb, var(--color-line) 50%, transparent); }
+.side.work-ui .ch { min-height: 44px; height: 44px; padding-top: 8px; padding-bottom: 8px; }
+.side.work-ui.macos-desktop .ch-search { position: absolute; left: 90px; top: 9px; }
+.side.work-ui .yunyan-mode { margin: 0 8px 12px; height: 36px; box-sizing: border-box; border-radius: 10px; }
+.side.work-ui .yunyan-mode button { display: flex; align-items: center; justify-content: center; gap: 6px; font-size: 14px; border-radius: 8px; }
+.side.work-ui .yunyan-nav { gap: 2px; padding: 0 8px 12px; }
+.side.work-ui .yunyan-nav button { min-height: 36px; padding: 8px; gap: 8px; font-size: 14px; color: var(--color-text); }
+.side.work-ui .yunyan-nav :deep(.kw-icon) { width: 18px; height: 18px; }
+.side.work-ui .sidebar-actions { background: transparent; }
+.side.work-ui .cloud-session { min-height: 36px; font-size: 14px; }
+.side.work-ui .cloud-sessions-heading { font-size: 12px; }
 </style>
 
 <style scoped src="@moonshot-ai/app-components/sidebar-row-button.css"></style>

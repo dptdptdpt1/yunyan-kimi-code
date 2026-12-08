@@ -419,6 +419,7 @@ export interface IAgentCronService {
   isDisabled(): boolean;
   addTask(init: CronTaskInit): CronTask;
   removeTasks(ids: readonly string[]): readonly string[];
+  removeTasksAndWait(ids: readonly string[]): Promise<readonly string[]>;
   getTask(id: string): CronTask | undefined;
   list(): readonly CronTask[];
   isStale(task: CronTask): boolean;
@@ -446,11 +447,11 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
   private readonly actor: AgentActorContext<CronModelState>;
 
   constructor(
-    @IEventDispatcher dispatcher: IEventDispatcher,
+    @IEventDispatcher private readonly cronDispatcher: IEventDispatcher,
     @IAgentScopeContext scopeContext: IAgentScopeContext,
     @IInstantiationService instantiation: IInstantiationService,
   ) {
-    super(dispatcher, scopeContext, instantiation);
+    super(cronDispatcher, scopeContext, instantiation);
     this.actor = this.attachActor(cronActorLogic, {
       id: 'cron',
       durable: {
@@ -516,6 +517,13 @@ export class AgentCronService extends AgentActorService<CronModelState> implemen
 
   removeTasks(ids: readonly string[]): readonly string[] {
     return removeTasks(this.actor, ids);
+  }
+
+  async removeTasksAndWait(ids: readonly string[]): Promise<readonly string[]> {
+    const removed = ids.filter((id) => this.actor.getState().tasks.has(id));
+    if (removed.length > 0) await this.actor.dispatch(new CronDelete({ ids: removed }));
+    await this.cronDispatcher.flush();
+    return removed;
   }
 
   getTask(id: string): CronTask | undefined {

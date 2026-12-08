@@ -51,6 +51,7 @@ export function registerMetaRoute(app: RouteHost, opts: MetaRouteOptions): void 
       fs_query: true as const,
       mcp: true as const,
       tasks: true as const,
+      cron_tasks: true as const,
       interactions_list: true as const,
       session_wait: true as const,
       agent_close: true as const,

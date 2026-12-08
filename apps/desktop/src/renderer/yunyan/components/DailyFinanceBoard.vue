@@ -199,9 +199,9 @@ const heatSelection = ref<string | null>(null);
 </template>
 
 <style scoped>
-.finance-board { container-type: inline-size; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(2, clamp(220px, 26.9cqw, 310px)) 310px auto; gap: 10px; color: #c9cdcb; font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; }
-.terminal { position: relative; min-width: 0; overflow: hidden; border: 1px solid #292c2c; border-radius: 14px; padding: 16px 14px 10px; background-color: #0b0d0e; background-image: linear-gradient(#191c1f88 1px, transparent 1px), linear-gradient(90deg, #191c1f88 1px, transparent 1px); background-size: 16px 16px; }
-.terminal-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 12px; color: #8c9191; font-size: 8px; font-weight: 400; letter-spacing: 1.5px; white-space: nowrap; }
+.finance-board { container-type: inline-size; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(2, max(260px, calc((100cqw - 32px) * 5 / 18))) max(360px, calc((100cqw - 16px) * 5 / 12)) auto; gap: 16px; color: #c9cdcb; font-family: 'SFMono-Regular', Consolas, 'Liberation Mono', monospace; }
+.terminal { position: relative; min-width: 0; overflow: hidden; border: 1px solid #292c2c; border-radius: 16px; padding: 24px 20px 16px; background-color: #0c0c0c; background-image: linear-gradient(#191c1f88 1px, transparent 1px), linear-gradient(90deg, #191c1f88 1px, transparent 1px); background-size: 28px 28px; }
+.terminal-title { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 16px; color: #8c9191; font-size: 12px; font-weight: 400; letter-spacing: 1.5px; white-space: nowrap; }
 .terminal-title > span { overflow: hidden; text-overflow: ellipsis; }
 i { display: inline-block; width: 5px; height: 5px; margin-right: 4px; background: #ef674f; vertical-align: middle; flex-shrink: 0; }
 .market-pulse { grid-column: 1 / 3; grid-row: 1; }
@@ -211,11 +211,11 @@ i { display: inline-block; width: 5px; height: 5px; margin-right: 4px; backgroun
 .activity { flex: 0 0 22%; display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; }
 .activity span { aspect-ratio: 1; background: #242727; transition: background .2s; }
 .activity span.lit { background: #7a7e79; }
-.date-line { color: #999f9d; font-size: 8px; letter-spacing: 1.7px; margin: 14px 0 20px; }
-.exchange-list { display: grid; gap: 18px; }
-.exchange-row { display: grid; grid-template-columns: 6px 44px 1fr 48px 32px; gap: 7px; align-items: center; font-size: 9px; letter-spacing: 1px; color: #777e7c; }
+.date-line { color: #999f9d; font-size: 12px; letter-spacing: 1.7px; margin: 16px 0; }
+.exchange-list { display: grid; gap: 0; }
+.exchange-row { display: grid; grid-template-columns: 8px 68px 1fr 72px 48px; gap: 10px; align-items: center; min-height: 50px; border-top: 1px solid #252525; font-size: 14px; letter-spacing: 1px; color: #777e7c; }
 .exchange-row b { color: #c9cdcb; font-weight: 400; }
-.exchange-row time { font-size: 8px; color: #656c6a; }
+.exchange-row time { font-size: 12px; color: #656c6a; }
 .exchange-open { color: #e3e7e2; }
 .status-dot { width: 6px; height: 6px; background: #414747; }
 .status-dot.open { background: #32bd78; box-shadow: 0 0 6px #32bd7833; }
@@ -237,20 +237,20 @@ i { display: inline-block; width: 5px; height: 5px; margin-right: 4px; backgroun
 .k-station > .terminal-title { padding-right: 112px; }
 .chart-controls { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 16px; }
 .stock-switcher, .timeframes { display: flex; gap: 3px; flex-wrap: wrap; }
-.stock-switcher button, .timeframes button { font: inherit; font-size: 8px; color: #727a78; border: 1px solid #262b2c; border-radius: 7px; padding: 7px 6px; background: transparent; cursor: pointer; white-space: nowrap; transition: color .15s, background .15s; }
+.stock-switcher button, .timeframes button { font: inherit; font-size: 12px; color: #727a78; border: 1px solid #262b2c; border-radius: 7px; padding: 10px 8px; background: transparent; cursor: pointer; white-space: nowrap; transition: color .15s, background .15s; }
 .stock-switcher button[aria-pressed=true] { background: #f1f3ef; color: #202623; border-color: #f1f3ef; }
 .stock-switcher button:hover { color: #eee; border-color: #777; }
 .stock-switcher button[aria-pressed=true]:hover { color: #202623; }
 .timeframes { flex-shrink: 0; }
-.timeframes button { border-color: transparent; font-size: 7px; letter-spacing: 1px; padding-inline: 5px; border-radius: 0; }
+.timeframes button { border-color: transparent; font-size: 11px; letter-spacing: 1px; padding-inline: 8px; border-radius: 0; }
 .timeframes button[aria-pressed=true] { color: #f0f0e9; border-bottom-color: #e4684b; }
-.ohlc { display: flex; gap: 9px; flex-wrap: wrap; color: #b3bab6; font-size: 7px; letter-spacing: .5px; margin: 12px 0 4px; min-height: 10px; }
+.ohlc { display: flex; gap: 9px; flex-wrap: wrap; color: #b3bab6; font-size: 11px; letter-spacing: .5px; margin: 14px 0 4px; min-height: 10px; }
 .candle-chart { animation: chart-appear .22s ease-out; flex: 1; width: 100%; min-height: 0; overflow: hidden; }
 .candle-chart:focus-visible { outline-offset: -2px; }
 .chart-axis line { stroke: #22292a; stroke-width: .5; }
 .chart-axis text, .chart-dates text { fill: #747b77; font-size: 7px; }
 .crosshair line { stroke: #b4b9af; stroke-width: .7; stroke-dasharray: 3 3; }
-.chart-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; padding-top: 9px; color: #737b77; font-size: 7px; letter-spacing: 1px; border-top: 1px solid #252b29; }
+.chart-footer { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 4px; padding-top: 9px; color: #737b77; font-size: 10px; letter-spacing: 1px; border-top: 1px solid #252b29; }
 .heat-wall { grid-column: 1 / 4; grid-row: 3; display: flex; flex-direction: column; }
 .heat-wall time { font-size: 7px; letter-spacing: 1px; }
 .heat-grid { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-template-rows: 1.25fr 1fr 1fr; flex: 1; gap: 1px; margin: 15px 0 9px; }

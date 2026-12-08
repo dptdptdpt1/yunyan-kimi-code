@@ -11,6 +11,7 @@ export const metaCapabilitiesSchema = z.object({
   fs_query: z.literal(true),
   mcp: z.literal(true),
   tasks: z.literal(true),
+  cron_tasks: z.literal(true).optional(),
   interactions_list: z.literal(true),
   session_wait: z.literal(true),
   agent_close: z.literal(true),

@@ -23,6 +23,10 @@ import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import { pluginErrorMessage } from './pluginErrorMessage';
 import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
 
+const emit = defineEmits<{
+  detailsChange: [name: string | undefined];
+}>();
+
 const { t, locale } = useI18n();
 const {
   state,
@@ -78,6 +82,7 @@ const selectedRow = computed(() =>
 );
 
 watch(selectedRow, () => {
+  emit('detailsChange', selectedRow.value?.displayName);
   if (selectedRowId.value !== null && selectedRow.value === undefined) {
     void closeDetails();
   }
@@ -147,6 +152,8 @@ async function closeDetails(): Promise<void> {
   (rowButton ?? selectedTab)?.focus();
   detailsReturnRowId = null;
 }
+
+defineExpose({ closeDetails });
 
 </script>
 

@@ -86,6 +86,8 @@ function emptyDaemon(): KimiWebApi {
     respondQuestion: () => notScripted('respondQuestion'),
     dismissQuestion: () => notScripted('dismissQuestion'),
     listSkills: async () => [],
+    listCronTasks: () => notScripted('listCronTasks'),
+    deleteCronTask: () => notScripted('deleteCronTask'),
     listSkillsForWorkspace: async () => [],
     activateSkill: () => notScripted('activateSkill'),
     listCapabilities: async () => [],

@@ -1013,6 +1013,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
               ref="emptyComposerRef"
               :interrupt-armed="escInterruptArmed"
               class="empty-composer"
+              :placeholder-text="engineeringMode ? undefined : '尽管问，或做个任务...'"
               hide-context
               :session-submit-blocked-reason="trustSubmitBlockedReason"
               :session-submit-blocked-tooltip="trustSubmitBlockedTooltip"
@@ -1336,17 +1337,17 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
   }
 }
 
-.office-home .content-wrap { max-width: 700px; }
+.office-home .content-wrap { max-width: 800px; padding-top: 40px; }
 .office-home .work-wordmark { order: 1; }
 .office-home .empty-composer { order: 2; }
-.office-home .ws-pill-row { order: 3; align-items: center; gap: 16px; height: 36px; margin: -8px 28px 0; padding: 8px 14px 0; border-radius: 0 0 18px 18px; background: var(--color-well); }
+.office-home .ws-pill-row { order: 3; align-items: center; gap: 16px; height: 48px; margin: -8px 36px 0; padding: 8px 14px 0; border-radius: 0 0 24px 24px; background: var(--color-well); }
 .office-home .finance-shortcuts { order: 4; }
 .office-home .empty-tail { order: 5; }
-.office-home .ws-pill-row .chip-trigger { height: 24px; margin: 0; padding: 0; border: 0; background: transparent; font-size: 11px; color: var(--color-text-muted); }
+.office-home .ws-pill-row .chip-trigger { height: 24px; margin: 0; padding: 0; border: 0; background: transparent; font-size: 12px; color: var(--color-text-muted); }
 .office-home .ws-chip-name { font-weight: 400; }
-.office-home .empty-composer :deep(.composer-card) { border-radius: 20px; box-shadow: 0 3px 12px #00000008; }
+.office-home .empty-composer :deep(.composer-card) { border-radius: 24px; box-shadow: 0 3px 12px #00000008; }
 .office-home .empty-composer:not(.expanded) :deep(.ph) { min-height: 2lh; }
-.work-plugin-tray { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; cursor: pointer; }
+.work-plugin-tray { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .empty-spacer { flex: 1; }
 .empty-tail {
   min-height: 0;

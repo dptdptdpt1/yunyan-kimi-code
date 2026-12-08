@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Badge, Button, Icon, Input, Spinner, Switch } from '@moonshot-ai/app-ui';
+import { useWorkMode } from '../composables/useWorkMode';
+import { Badge, Button, Icon, IconButton, Input, Spinner, Switch } from '@moonshot-ai/app-ui';
 import { useEnabledPlugins, type HubPluginItem } from '../composables/useEnabledPlugins';
+
+const { navTab, setNavTab } = useWorkMode();
 
 const props = withDefaults(defineProps<{
   plugins: readonly HubPluginItem[];
@@ -42,9 +45,11 @@ function displayName(plugin: HubPluginItem): string {
 
 <template>
   <section class="plugins-hub" aria-label="插件中心" :aria-busy="loading">
+    <header class="catalog-bar"><nav aria-label="插件与技能"><button type="button" :aria-current="navTab === 'plugins' ? 'page' : undefined" @click="setNavTab('plugins')">插件</button><button type="button" :aria-current="navTab === 'skills' ? 'page' : undefined" @click="setNavTab('skills')">技能</button></nav><IconButton size="sm" label="关闭目录" @click="setNavTab('chat')"><Icon name="close" /></IconButton></header>
+    <div class="catalog-scroll"><div class="catalog-content">
     <header class="hub-heading">
       <div class="heading-copy">
-        <div class="title-line"><h1>插件中心</h1><Badge>已启用 {{ enabledCount }}</Badge></div>
+        <div class="title-line"><h1>插件</h1><Badge>已启用 {{ enabledCount }}</Badge></div>
         <p>{{ connected ? '已直连 KHA 云端金融数据库与通用办公插件 · 按需启停' : '连接 KHA 云端金融数据库与通用办公插件 · 按需启停' }}</p>
       </div>
       <div class="heading-actions">
@@ -99,6 +104,7 @@ function displayName(plugin: HubPluginItem): string {
       <h2>{{ search.trim() ? '未找到匹配的插件' : '当前分类暂无插件' }}</h2><p>试试其他关键词，或查看全部插件。</p>
       <Button variant="secondary" size="sm" @click="search = ''; category = 'all'">查看全部插件</Button>
     </div>
+    </div></div>
   </section>
 </template>
 
@@ -146,3 +152,5 @@ h1 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.02em; }
   .plugin-card { padding: var(--space-4); }
 }
 </style>
+
+<style scoped src="./catalog-layout.css"></style>

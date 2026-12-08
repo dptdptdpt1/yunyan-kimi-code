@@ -1099,6 +1099,23 @@ export interface EditableTextFile {
   revision: string | null;
 }
 
+export interface AppCronTask {
+  id: string;
+  cron: string;
+  prompt: string;
+  recurring: boolean;
+  createdAt: string;
+  lastFiredAt: string | null;
+  nextFireAt: string | null;
+  stale: boolean;
+}
+
+export interface AppCronTaskList {
+  schedulerEnabled: boolean;
+  timezone: string;
+  tasks: AppCronTask[];
+}
+
 export interface AppSkill {
   name: string;
   description: string;
@@ -1427,6 +1444,8 @@ export interface KimiWebApi {
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
+  listCronTasks(sessionId: string, options?: ReadRequestOptions): Promise<AppCronTaskList>;
+  deleteCronTask(sessionId: string, taskId: string): Promise<{ deleted: boolean }>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   listSkillsForWorkspace(workspaceId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;
   activateSkill(sessionId: string, skillName: string, args?: string, attachments?: AppSkillAttachment[], options?: AppSkillActivationOptions): Promise<{ activated: true; skillName: string }>;

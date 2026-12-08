@@ -13,18 +13,20 @@ const CONVERSATION_MIN = 320;
 
 export interface UseSidebarLayoutOptions {
   previewOpen?: MaybeRefOrGetter<boolean>;
+  defaultWidth?: number;
 }
 
-function readStoredWidth(): number {
+function readStoredWidth(defaultWidth: number): number {
   const raw = safeGetString(SIDEBAR_WIDTH_KEY);
-  if (raw === null) return SIDEBAR_DEFAULT;
+  if (raw === null) return defaultWidth;
   const n = Number(raw);
-  return Number.isFinite(n) ? n : SIDEBAR_DEFAULT;
+  return Number.isFinite(n) ? n : defaultWidth;
 }
 
 export function useSidebarLayout(options: UseSidebarLayoutOptions = {}) {
   const { viewportWidth } = useViewportWidth();
-  const sessionColWidth = ref(readStoredWidth());
+  const defaultWidth = options.defaultWidth ?? SIDEBAR_DEFAULT;
+  const sessionColWidth = ref(readStoredWidth(defaultWidth));
   const sidebarCollapsed = ref(safeGetString(SIDEBAR_COLLAPSED_KEY) === 'true');
   const sidebarDragging = ref(false);
 
@@ -52,7 +54,7 @@ export function useSidebarLayout(options: UseSidebarLayoutOptions = {}) {
 
   return {
     SIDEBAR_WIDTH_KEY,
-    SIDEBAR_DEFAULT,
+    SIDEBAR_DEFAULT: defaultWidth,
     SIDEBAR_MIN,
     sidebarMax,
     sessionColWidth,

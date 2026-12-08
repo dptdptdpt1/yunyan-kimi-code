@@ -149,6 +149,8 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | Method & Path | Gate | Summary |
 | --- | --- | --- |
 | `GET /api/v1/healthz` / `GET /api/v1/meta` | `baseline` | Liveness probe (`{ ok: true }`) and server metadata / `product` / `capabilities` / `home_dir` (the Kimi Code data directory) |
+| `GET /api/v1/sessions/{session_id}/cron-tasks` | `cron_tasks` | Main-agent scheduled tasks in this live session, scheduler state, server timezone and approximate next-fire times. Does not resume inactive sessions (`40401`); open the session first. |
+| `DELETE /api/v1/sessions/{session_id}/cron-tasks/{task_id}` | `cron_tasks` | Cancel a scheduled task and persist the deletion before returning `{ deleted }`. An absent task returns `false`; an inactive session returns `40401`. Does not interrupt a run already dispatched. |
 | `POST /api/v1/feedback` and its update and attachment endpoints | `feedback` | Submit global feedback or rate a reply. Older hosts omit this capability. |
 | `GET /api/v1/kap.md` / `GET /openapi.json` / `GET /asyncapi.json` | `baseline` | Built-in runtime guide (`text/markdown`), REST OpenAPI 3.0 schema, and WS AsyncAPI 3.1 schema |
 | `GET /api/v1/workspaces` | `baseline` | List workspaces (`{ items: [{ id, root, name, kind: "managed" \| "implicit" }] }`) |

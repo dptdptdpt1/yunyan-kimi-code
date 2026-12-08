@@ -297,6 +297,34 @@ function toggleWidgetSpan(id: string): void {
   if (item) item.span = item.span === 2 ? 1 : 2;
 }
 
+function renameBoard(id: string, title: string): void {
+  const board = boardTabs.value.find((item) => item.id === id);
+  if (!board) throw new Error('看板不存在');
+  if (builtInBoards.some((item) => item.id === id)) throw new Error('内置看板不能重命名');
+  const name = title.trim();
+  if (!name) throw new Error('看板名称不能为空');
+  if (board.name === name) return;
+  if (boards.value.includes(name)) throw new Error('看板名称已存在');
+  const oldName = board.name;
+  const custom = customBoards.value.find((item) => item.id === id);
+  if (custom) custom.name = name;
+  else customBoards.value.push({ id, name });
+  for (const item of dashboards.value) {
+    if ((item.boardName ?? defaultBoardName) === oldName) item.boardName = name;
+  }
+  if (activeBoardName.value === oldName) activeBoardName.value = name;
+}
+
+function removeBoard(id: string): void {
+  const board = boardTabs.value.find((item) => item.id === id);
+  if (!board) return;
+  if (builtInBoards.some((item) => item.id === id)) throw new Error('内置看板不能删除');
+  const name = board.name;
+  dashboards.value = dashboards.value.filter((item) => (item.boardName ?? defaultBoardName) !== name);
+  customBoards.value = customBoards.value.filter((item) => item.id !== id);
+  if (activeBoardName.value === name) setActiveBoard('onboarding');
+}
+
 function refreshAllOnBoard(): void {
   const now = new Date().toISOString();
   for (const item of visibleDashboards.value) item.lastRefreshedAt = now;
@@ -330,6 +358,8 @@ export function useDashboards() {
     boardTabs,
     activeBoardId,
     addBoard,
+    renameBoard,
+    removeBoard,
     activeBoardName,
     setActiveBoard,
     visibleDashboards,

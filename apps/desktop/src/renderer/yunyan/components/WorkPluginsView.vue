@@ -1,13 +1,26 @@
 <script setup lang="ts">
-import { onMounted } from 'vue';
+import { nextTick, onMounted, ref } from 'vue';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
 import { PluginsPanel } from '@moonshot-ai/app-components';
+import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { useWorkMode } from '../composables/useWorkMode';
 
 defineEmits<{
   switchToCloudPlugins: [];
 }>();
 
 const { probeSupport } = usePlugins();
+const { setNavTab } = useWorkMode();
+const panel = ref<InstanceType<typeof PluginsPanel>>();
+const backButton = ref<HTMLButtonElement>();
+const detailName = ref<string>();
+async function onDetailsChange(name: string | undefined): Promise<void> {
+  detailName.value = name;
+  if (name !== undefined) {
+    await nextTick();
+    backButton.value?.focus();
+  }
+}
 onMounted(() => {
   void probeSupport();
 });
@@ -15,21 +28,74 @@ onMounted(() => {
 
 <template>
   <section class="work-plugins" aria-label="本地插件市场">
-    <header class="work-plugins-heading">
-      <h1>插件市场</h1>
+    <header class="work-plugins-bar">
+      <nav v-if="detailName !== undefined" class="detail-breadcrumb" aria-label="插件详情导航">
+        <button ref="backButton" type="button" @click="panel?.closeDetails()">插件</button>
+        <Icon name="chevron-right" size="sm" />
+        <span>{{ detailName }}</span>
+      </nav>
+      <span v-else class="current-tab">插件</span>
+      <IconButton size="sm" label="关闭插件" @click="setNavTab('work')"><Icon name="close" /></IconButton>
     </header>
     <div class="work-plugins-body">
-      <PluginsPanel />
+      <div class="work-plugins-content">
+        <header v-if="detailName === undefined" class="work-plugins-heading"><h1>插件</h1><p>为云研装上你常用的工具</p></header>
+        <PluginsPanel ref="panel" @details-change="onDetailsChange" />
+      </div>
     </div>
   </section>
 </template>
 
 <style scoped>
-.work-plugins { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-width: 0; min-height: 0; overflow: hidden; background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); }
-.work-plugins-heading { flex-shrink: 0; padding: var(--space-6); border-bottom: 1px solid var(--color-line); }
-h1 { margin: 0; font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.02em; }
-.work-plugins-body { flex: 1; min-height: 0; overflow: auto; padding: var(--space-6); }
-@media (max-width: 720px) {
-  .work-plugins-heading, .work-plugins-body { padding: var(--space-4); }
+.work-plugins { display: flex; flex-direction: column; box-sizing: border-box; height: 100%; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; background: light-dark(#fff, var(--color-surface)); color: var(--color-text); font-family: var(--font-ui); }
+.work-plugins-bar { display: flex; flex: none; align-items: center; justify-content: space-between; height: 44px; padding: 0 12px; border-bottom: .5px solid var(--color-line); -webkit-app-region: drag; }
+.work-plugins-bar :deep(button) { -webkit-app-region: no-drag; }
+.current-tab { display: flex; align-items: center; align-self: stretch; border-bottom: 2px solid var(--color-text); font-size: 14px; }
+.detail-breadcrumb { display: flex; align-items: center; gap: 12px; min-width: 0; font-size: 16px; }
+.detail-breadcrumb button { padding: 6px; border: 0; border-radius: 8px; color: var(--color-text-muted); background: transparent; font: inherit; cursor: pointer; }
+.detail-breadcrumb button:hover { background: var(--color-hover); }
+.detail-breadcrumb span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.work-plugins-content :deep(.plugin-details__header) { display: none; }
+.work-plugins-content :deep(.plugin-details) { gap: 24px; }
+.work-plugins-content :deep(.plugin-details__hero) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 16px 24px; }
+.work-plugins-content :deep(.plugin-details__hero > .plugin-icon) { grid-column: 1 / -1; width: 56px; height: 56px; border-radius: 12px; }
+.work-plugins-content :deep(.plugin-details__name) { font-size: 20px; font-weight: 500; line-height: 28px; }
+.work-plugins-content :deep(.plugin-details__tagline) { font-size: 14px; line-height: 20px; color: var(--color-text-faint); }
+.work-plugins-content :deep(.plugin-details__content) { gap: 24px; }
+.work-plugins-content :deep(.plugin-details__section) { gap: 8px; }
+.work-plugins-content :deep(.plugin-details__description) { font-size: 14px; line-height: 20px; }
+.work-plugins-heading { margin-bottom: 24px; }
+h1 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
+.work-plugins-heading p { margin: 8px 0 0; color: var(--color-text-muted); font-size: 14px; }
+.work-plugins-body { flex: 1; min-height: 0; overflow: auto; padding: 56px 32px 32px; }
+.work-plugins-content { position: relative; max-width: 800px; margin: 0 auto; }
+.work-plugins-content :deep(.pp-panel-title) { display: none; }
+.work-plugins-content :deep(.pp-toolbar) { align-items: flex-start; gap: 16px; }
+.work-plugins-content :deep(.pp-toolbar > .ui-seg) { gap: 8px; padding: 0; border: 0; background: transparent; }
+.work-plugins-content :deep(.pp-toolbar .ui-seg__item) { height: 36px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 400; }
+.work-plugins-content :deep(.pp-toolbar .ui-seg__item.is-on) { background: var(--color-well); box-shadow: none; }
+.work-plugins-content :deep(.pp-tools) { position: absolute; top: 8px; right: 0; max-width: 60%; }
+.work-plugins-content :deep(.pp-tools > .ui-button) { border-radius: 999px; background: var(--color-text); color: var(--color-surface); }
+.work-plugins-content :deep(.pp-search) { width: 32px; transition: width 0.15s ease; }
+.work-plugins-content :deep(.pp-search:focus-within), .work-plugins-content :deep(.pp-search:has(input:not(:placeholder-shown))) { width: 200px; }
+.work-plugins-content :deep(.pp-search .ui-input) { padding-right: 0; border-color: transparent; border-radius: 999px; background: var(--color-well); }
+.work-plugins-content :deep(.pp-search:not(:focus-within) .ui-input::placeholder) { color: transparent; }
+.work-plugins-content :deep(.pp-section > .settings-group) { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+.work-plugins-content :deep(.settings-group .plugin-row) { min-width: 0; border: .5px solid var(--color-line); border-radius: 16px; }
+.work-plugins-content :deep(.plugin-actions) { padding: 12px 16px 12px 0; }
+.work-plugins-content :deep(.plugin-actions > .ui-button) { border: 0; background: var(--color-well); color: var(--color-text); box-shadow: none; }
+.work-plugins-content :deep(.plugin-details .plugin-actions > .ui-button--primary) { height: 32px; border-radius: 8px; background: var(--color-text); color: var(--color-surface); }
+.work-plugins-content :deep(.plugin-row__summary) { min-height: 76px; align-items: center; gap: 0; }
+.work-plugins-content :deep(.plugin-row__main) { align-items: center; gap: 10px; padding: 16px; border-radius: 16px; }
+.work-plugins-content :deep(.plugin-row__title) { align-items: center; line-height: 24px; }
+.work-plugins-content :deep(.plugin-row__name) { font-size: 16px; font-weight: 500; }
+.work-plugins-content :deep(.plugin-row__version) { display: none; }
+.work-plugins-content :deep(.plugin-row__description) { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; line-height: 20px; color: var(--color-text-faint); }
+.work-plugins-content :deep(.plugin-icon--md) { box-sizing: border-box; width: 44px; height: 44px; border-radius: 12px; }
+.work-plugins-content :deep(.sec-title) { font-size: 14px; font-weight: 400; color: var(--color-text-muted); }
+@container (max-width: 720px) {
+  .work-plugins-body { padding: 32px 16px; }
+  .work-plugins-content :deep(.pp-tools) { position: static; max-width: 100%; }
+  .work-plugins-content :deep(.pp-section > .settings-group) { grid-template-columns: minmax(0, 1fr); }
 }
 </style>

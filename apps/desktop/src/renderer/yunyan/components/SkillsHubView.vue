@@ -1,7 +1,10 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { Badge, Button, Icon, Input, Spinner } from '@moonshot-ai/app-ui';
+import { useWorkMode } from '../composables/useWorkMode';
+import { Badge, Button, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
 import type { HubSkillItem } from '../composables/useEnabledPlugins';
+
+const { navTab, setNavTab } = useWorkMode();
 
 const props = withDefaults(defineProps<{
   skills: readonly HubSkillItem[];
@@ -47,9 +50,11 @@ function categoryLabel(skill: HubSkillItem): string {
 
 <template>
   <section class="skills-hub" aria-label="技能库" :aria-busy="loading">
+    <header class="catalog-bar"><nav aria-label="插件与技能"><button type="button" :aria-current="navTab === 'plugins' ? 'page' : undefined" @click="setNavTab('plugins')">插件</button><button type="button" :aria-current="navTab === 'skills' ? 'page' : undefined" @click="setNavTab('skills')">技能</button></nav><IconButton size="sm" label="关闭目录" @click="setNavTab('chat')"><Icon name="close" /></IconButton></header>
+    <div class="catalog-scroll"><div class="catalog-content">
     <header class="hub-heading">
       <div class="heading-copy">
-        <div class="title-line"><h1>技能库</h1><Badge variant="soft">KHA 官方技能</Badge></div>
+        <div class="title-line"><h1>技能</h1><Badge variant="soft">KHA 官方技能</Badge></div>
         <p>从深度研究到办公提效，让专业方法成为你的日常能力</p>
       </div>
       <div class="heading-actions">
@@ -93,6 +98,7 @@ function categoryLabel(skill: HubSkillItem): string {
       <span class="state-icon"><Icon name="search" size="lg" /></span><h2>{{ search.trim() ? '未找到匹配的技能' : '当前分类暂无技能' }}</h2><p>试试其他关键词，或查看全部技能。</p>
       <Button variant="secondary" size="sm" @click="search = ''; category = 'all'">查看全部技能</Button>
     </div>
+    </div></div>
   </section>
 </template>
 
@@ -139,3 +145,5 @@ h1 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.02em; }
   .skill-card { padding: var(--space-4); }
 }
 </style>
+
+<style scoped src="./catalog-layout.css"></style>

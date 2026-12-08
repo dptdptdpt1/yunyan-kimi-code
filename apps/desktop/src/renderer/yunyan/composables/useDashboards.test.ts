@@ -27,6 +27,29 @@ afterEach(() => {
 });
 
 describe('useDashboards', () => {
+  it('renames and deletes a custom board without changing other boards or source files', () => {
+    const state = useDashboards();
+    const board = state.addBoard('研究计划');
+    const widget = state.addDashboard({ title: '财报', sourcePath: '/research/report.html', boardName: board.name });
+    const other = state.addBoard('另一看板');
+    state.setActiveBoard(board.id);
+    expect(() => state.renameBoard(board.id, other.name)).toThrow('看板名称已存在');
+    expect(() => state.renameBoard(board.id, ' ')).toThrow('看板名称不能为空');
+    expect(() => state.removeBoard('daily-finance')).toThrow('内置看板不能删除');
+    state.renameBoard(board.id, '季度研究');
+    expect(state.activeBoardId.value).toBe(board.id);
+    expect(state.activeBoardName.value).toBe('季度研究');
+    expect(state.visibleDashboards.value[0]).toMatchObject({ id: widget.id, sourcePath: '/research/report.html', boardName: '季度研究' });
+    resetDashboardsForTest();
+    const restored = useDashboards();
+    expect(restored.activeBoardId.value).toBe(board.id);
+    restored.removeBoard(board.id);
+    expect(restored.activeBoardId.value).toBe('onboarding');
+    expect(restored.boardTabs.value.some((entry) => entry.id === other.id)).toBe(true);
+    expect(restored.dashboards.value.some((entry) => entry.id === widget.id)).toBe(false);
+    resetDashboardsForTest();
+    expect(useDashboards().boardTabs.value.some((entry) => entry.id === board.id)).toBe(false);
+  });
   it('seeds three cohesive offline financial widgets and shares state between consumers', () => {
     const first = useDashboards();
     const second = useDashboards();

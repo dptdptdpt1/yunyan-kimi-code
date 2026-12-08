@@ -46,6 +46,7 @@ import type {
   SessionContextItemsResponse,
   SessionContextSummary,
   AppSkill,
+  AppCronTaskList,
   AppSkillAttachment,
   AppSkillActivationOptions,
   AppSshConfigHosts,
@@ -1117,6 +1118,29 @@ export class DaemonKimiWebApi implements KimiWebApi {
       body,
     );
     return { outcome: data.outcome, endedAt: data.ended_at };
+  }
+
+  async listCronTasks(sessionId: string, options?: ReadRequestOptions): Promise<AppCronTaskList> {
+    const data = await this.http.get<{
+      scheduler_enabled: boolean;
+      timezone: string;
+      tasks: {
+        id: string; cron: string; prompt: string; recurring: boolean;
+        created_at: string; last_fired_at: string | null; next_fire_at: string | null; stale: boolean;
+      }[];
+    }>(`/sessions/${encodeURIComponent(sessionId)}/cron-tasks`, undefined, options);
+    return {
+      schedulerEnabled: data.scheduler_enabled,
+      timezone: data.timezone,
+      tasks: data.tasks.map((task) => ({
+        id: task.id, cron: task.cron, prompt: task.prompt, recurring: task.recurring,
+        createdAt: task.created_at, lastFiredAt: task.last_fired_at, nextFireAt: task.next_fire_at, stale: task.stale,
+      })),
+    };
+  }
+
+  async deleteCronTask(sessionId: string, taskId: string): Promise<{ deleted: boolean }> {
+    return this.http.delete(`/sessions/${encodeURIComponent(sessionId)}/cron-tasks/${encodeURIComponent(taskId)}`);
   }
 
   async listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]> {

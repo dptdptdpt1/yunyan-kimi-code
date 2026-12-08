@@ -68,6 +68,8 @@ const ROUTES = {
   respondQuestion: 'session',
   dismissQuestion: 'session',
   listSkills: 'session',
+  listCronTasks: 'session',
+  deleteCronTask: 'session',
   listSkillsForWorkspace: 'workspace',
   activateSkill: 'session',
   listCapabilities: 'local',

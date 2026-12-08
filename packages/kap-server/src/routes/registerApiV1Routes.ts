@@ -40,6 +40,7 @@ import { registerImportProvidersRoute } from '../services/hosts/hostProviders';
 import { registerHostsRoutes } from './hosts';
 import { registerShutdownRoutes } from './shutdown';
 import { registerSkillsRoutes } from './skills';
+import { registerCronRoutes } from './cron';
 import { registerToolsRoutes } from './tools';
 import { registerUiPreferencesRoutes } from './uiPreferences';
 import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
@@ -205,6 +206,7 @@ export async function registerApiV1Routes(
         { hostIdentity: opts.hostIdentity },
       );
       registerSkillsRoutes(apiV1 as unknown as Parameters<typeof registerSkillsRoutes>[0], core);
+      registerCronRoutes(apiV1 as unknown as Parameters<typeof registerCronRoutes>[0], core);
       registerCapabilitiesRoutes(
         apiV1 as unknown as Parameters<typeof registerCapabilitiesRoutes>[0],
         core,

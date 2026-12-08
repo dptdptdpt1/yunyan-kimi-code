@@ -782,6 +782,21 @@ describe('DaemonKimiWebApi.generateSessionTitle', () => {
   });
 });
 
+describe('DaemonKimiWebApi cron tasks', () => {
+  it('maps scheduled tasks and encodes both session and task identifiers', async () => {
+    const request = vi.fn()
+      .mockResolvedValueOnce(envelope({ scheduler_enabled: true, timezone: 'Asia/Shanghai', tasks: [{ id: 'job/1', cron: '0 9 * * *', prompt: 'research', recurring: true, created_at: '2026-01-01T00:00:00.000Z', last_fired_at: null, next_fire_at: '2026-01-02T01:00:00.000Z', stale: false }] }))
+      .mockResolvedValueOnce(envelope({ deleted: true }));
+    vi.stubGlobal('fetch', request);
+    const api = createApi();
+    expect(await api.listCronTasks('session/1')).toEqual({ schedulerEnabled: true, timezone: 'Asia/Shanghai', tasks: [{ id: 'job/1', cron: '0 9 * * *', prompt: 'research', recurring: true, createdAt: '2026-01-01T00:00:00.000Z', lastFiredAt: null, nextFireAt: '2026-01-02T01:00:00.000Z', stale: false }] });
+    expect(await api.deleteCronTask('session/1', 'job/1')).toEqual({ deleted: true });
+    expect(String(request.mock.calls[0]?.[0])).toContain('/sessions/session%2F1/cron-tasks');
+    expect(String(request.mock.calls[1]?.[0])).toContain('/sessions/session%2F1/cron-tasks/job%2F1');
+    expect(request.mock.calls[1]?.[1]).toMatchObject({ method: 'DELETE' });
+  });
+});
+
 describe('DaemonKimiWebApi.listSkills', () => {
   beforeEach(() => {
     vi.stubGlobal('fetch', vi.fn());

@@ -39,11 +39,11 @@ const presentationPrompt = '请基于当前工作区的研报、公告与财务�
 
 <style scoped>
 .finance-home { flex: none; color: var(--color-text); font-family: var(--font-ui); }
-.work-wordmark { display: flex; align-items: center; justify-content: center; gap: 10px; height: 56px; margin: 0 0 24px; }
-h1 { margin: 0; font-size: 44px; font-weight: 850; line-height: 1; letter-spacing: -0.06em; }
+.work-wordmark { display: flex; align-items: center; justify-content: center; gap: 10px; height: 56px; margin: 0 0 32px; }
+h1 { margin: 0; font-size: 52px; font-weight: 850; line-height: 1; letter-spacing: -0.06em; }
 .work-wordmark > span { align-self: flex-start; margin-top: 13px; padding: 3px 6px; border-radius: 999px; background: var(--color-text); color: var(--color-surface); font-size: 9px; font-weight: 700; line-height: 1; }
-.finance-shortcuts { display: flex; justify-content: safe center; gap: 8px; margin: 20px 16px 0; overflow-x: auto; padding: 2px; scrollbar-width: thin; }
-.scenario-chip { display: inline-flex; align-items: center; flex: none; gap: 5px; padding: 6px 10px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.finance-shortcuts { display: flex; justify-content: safe center; gap: 12px; margin: 32px 16px 0; overflow-x: auto; padding: 2px; scrollbar-width: thin; }
+.scenario-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
 .scenario-chip:hover { background: var(--color-hover); color: var(--color-text); }
 .scenario-chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 </style>

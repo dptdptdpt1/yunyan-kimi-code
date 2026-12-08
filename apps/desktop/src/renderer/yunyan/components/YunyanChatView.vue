@@ -235,7 +235,7 @@ watch(configRevision, () => {
 </template>
 
 <style scoped>
-.kha-chat { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
+.kha-chat { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: light-dark(#fff, var(--color-surface)); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
 .chat-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 20px; }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 button:disabled { opacity: 0.5; cursor: default; }
@@ -243,15 +243,15 @@ button:disabled { opacity: 0.5; cursor: default; }
 .agent-picker :deep(.ui-select) { width: auto; }
 .agent-picker :deep(.ui-select__trigger) { border-color: transparent; border-radius: 999px; padding: 0 8px; font-size: 11px; }
 .message-list { flex: 1; min-height: 0; overflow: auto; padding: 16px max(24px, calc((100% - 780px) / 2)); scrollbar-gutter: stable; }
-.chat-wordmark { flex: none; margin: 0 0 24px; height: 56px; color: var(--color-text); font-size: 44px; font-weight: 850; line-height: 56px; letter-spacing: -0.06em; text-align: center; }
+.chat-wordmark { flex: none; margin: 0 0 32px; height: 56px; color: var(--color-text); font-size: 52px; font-weight: 850; line-height: 56px; letter-spacing: -0.06em; text-align: center; }
 .chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0; }
 .chat-home > * { flex-shrink: 0; }
-.chat-home .composer { width: min(640px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }
-.chat-home .connection-notice, .chat-home .error-banner { order: 1; width: min(640px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
-.plugin-tray { display: flex; align-items: center; gap: 9px; width: min(608px, calc(100% - 64px)); margin: -8px auto 0; padding: 15px 16px 9px; border: 0; border-radius: 0 0 18px 18px; background: var(--color-well); color: var(--color-text-muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.chat-home .composer { width: min(768px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }
+.chat-home .connection-notice, .chat-home .error-banner { order: 1; width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
+.plugin-tray { display: flex; align-items: center; gap: 9px; width: min(744px, calc(100% - 64px)); margin: -8px auto 0; padding: 15px 16px 9px; border: 0; border-radius: 0 0 18px 18px; background: var(--color-well); color: var(--color-text-muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
 .plugin-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
-.expert-shortcuts { display: flex; justify-content: safe center; gap: 8px; max-width: calc(100% - 40px); margin: 24px auto 0; padding: 2px; overflow-x: auto; }
-.expert-chip { display: inline-flex; align-items: center; flex: none; gap: 5px; padding: 6px 10px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.expert-shortcuts { display: flex; justify-content: safe center; gap: 12px; max-width: calc(100% - 40px); margin: 32px auto 0; padding: 2px; overflow-x: auto; }
+.expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
 .expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
 .history-notice { color: var(--color-text-faint); font-size: 12px; }
 .message { margin: 0 0 28px; overflow-wrap: anywhere; line-height: 1.7; }

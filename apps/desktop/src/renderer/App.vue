@@ -842,7 +842,7 @@ const {
   sideWidth,
   sidebarOccupiedWidth,
   toggleSidebarCollapse,
-} = useSidebarLayout({ previewOpen: () => panel.panelVisible.value });
+} = useSidebarLayout({ previewOpen: () => panel.panelVisible.value, defaultWidth: engineeringMode.value ? undefined : 240 });
 
 const panelContextSwitching = useContextSwitchFrame(() => client.activeSessionId.value ?? client.activeWorkspaceId.value);
 
@@ -2631,6 +2631,7 @@ function openPr(url: string): void {
         mobile: isMobile,
         'sidebar-collapsed': sidebarCollapsed && !isMobile,
         'macos-desktop': isMacosDesktop,
+        'work-ui': !engineeringMode,
         'windows-desktop': isWindowsDesktop,
         'custom-titlebar': hasCustomTitleBar,
         vibrancy: isMacosDesktop && vibrancy,
@@ -2787,7 +2788,9 @@ function openPr(url: string): void {
     <TaskCenterView
       v-if="navTab === 'tasks'"
       class="yunyan-main"
-      :tasks="activeTasks"
+      :tasks="appMode === 'work' ? activeTasks : []"
+      :cloud="appMode === 'chat'"
+      :session-id="appMode === 'work' ? sessionsStore().activeSessionId : undefined"
       :cancelling-ids="cancellingTaskIds"
       @cancel="handleCancelTask"
       @inspect="handleInspectTask"
@@ -3181,6 +3184,17 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
+.app.work-ui {
+  --color-surface: light-dark(#fff, #121212);
+  --color-surface-raised: light-dark(#fff, #292929);
+  --color-well: light-dark(#f5f5f5, #1f1f1f);
+  --color-hover: light-dark(#00000008, #ffffff0d);
+  --color-line: light-dark(#00000021, #ffffff1f);
+  --color-text: light-dark(#000000e6, #ffffffd6);
+  --color-text-muted: light-dark(#0009, #ffffff8f);
+  --color-text-faint: light-dark(#00000073, #ffffff6b);
+  --color-sidebar-bg: light-dark(#fbfaf9, #181817);
+}
 .yunyan-main { grid-column: 3 / -1; grid-row: 1 / -1; box-sizing: border-box; }
 .app > .yunyan-artifacts { grid-column: 4; grid-row: 1 / -1; width: min(340px, 40vw); border-left: var(--p-hairline) solid var(--color-line); }
 .app.mobile > .yunyan-main { grid-column: 1; grid-row: 2; }
@@ -3292,6 +3306,10 @@ function openPr(url: string): void {
 .app.macos-desktop .sidebar-toggle-btn {
   left: 84px;
   animation: none;
+}
+.app.work-ui.macos-desktop:not(.sidebar-collapsed):not(.fullscreen) .sidebar-toggle-btn {
+  top: 9px;
+  left: 116px;
 }
 .app.macos-desktop.fullscreen .sidebar-toggle-btn {
   left: 16px;

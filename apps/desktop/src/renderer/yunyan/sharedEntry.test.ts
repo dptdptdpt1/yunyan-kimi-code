@@ -454,6 +454,23 @@ describe('shared research entry integration', () => {
     await vi.waitFor(() => expect(host.querySelector('.cloud-session')?.textContent).toBe('云端研究'));
     expect(host.querySelector('.test-session')).toBeNull();
     expect(host.querySelector('.test-workspace')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.ch-search')!.click();
+    await nextTick();
+    const search = host.querySelector<HTMLInputElement>('[aria-label="搜索云端对话"]')!;
+    expect(document.activeElement).toBe(search);
+    search.value = '不存在的标题';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(host.querySelector('.cloud-session')).toBeNull();
+    expect(host.querySelector('.cloud-sessions-empty')?.textContent).toBe('没有匹配的对话');
+    search.value = ' 云端 ';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(host.querySelector('.cloud-session')?.textContent).toBe('云端研究');
+    search.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(host.querySelector('.cloud-search')).toBeNull();
+    expect(useWorkMode().appMode.value).toBe('chat');
     host.querySelector<HTMLButtonElement>('.cloud-session')!.click();
     await nextTick();
     expect(useKhaChat().sessionId.value).toBe('cloud-session');
@@ -518,12 +535,17 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(host.querySelector('.work-plugins')).not.toBeNull();
     expect(host.querySelector('.plugins-hub')).toBeNull();
-    expect(host.querySelector('.work-plugins-heading')?.textContent?.trim()).toBe('插件市场');
-    expect(host.querySelectorAll('.work-plugins-heading > *')).toHaveLength(1);
-    expect(host.querySelector('.work-plugins-heading > h1')?.textContent).toBe('插件市场');
+    expect(host.querySelector('.work-plugins-heading > h1')?.textContent).toBe('插件');
+    expect(host.querySelector('.work-plugins-heading > p')?.textContent).toBe('为云研装上你常用的工具');
+    expect(host.querySelector('.work-plugins-bar .current-tab')?.textContent).toBe('插件');
     expect(host.textContent).not.toContain('Work · 本地底座');
     expect(host.textContent).not.toContain('来自 KCD 官方插件市场与自定义/企业受管源');
     expect(host.querySelector('.cloud-plugins-button')).toBeNull();
+    host.querySelector<HTMLButtonElement>('[aria-label="关闭插件"]')!.click();
+    await nextTick();
+    expect(mode.navTab.value).toBe('work');
+    expect(mode.appMode.value).toBe('work');
+    expect(host.querySelector('.work-plugins')).toBeNull();
     mode.setAppMode('chat');
     mode.setNavTab('plugins');
     await nextTick();
@@ -553,7 +575,7 @@ describe('shared research entry integration', () => {
     const routes = defineComponent({
       components: { PluginsHubView, SkillsHubView, TaskCenterView },
       setup: () => ({
-        ...mode, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff,
+        ...mode, sessionsStore, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff,
         khaChat: useKhaChat(), activeTasks: [], cancellingTaskIds: new Set(), handleCancelTask: vi.fn(), handleInspectTask: vi.fn(),
       }),
       render: compile(templates!.join('\n')),
@@ -627,6 +649,8 @@ describe('shared research entry integration', () => {
     ['plugins', '插件', '[aria-label="立即调用 Wind 数据"]', 'Wind 数据'],
     ['skills', '技能', '[aria-label="使用此技能：估值分析"]', '请使用「估值分析」技能帮我完成：'],
     ['tasks', '任务中心', '.quick-actions button', '每日盘前公告监控任务'],
+    ['tasks', '任务中心', '.heading button', '请帮我创建一个任务。'],
+    ['tasks', '任务中心', '.empty-state button', '请帮我创建一个任务。'],
   ] as const)('hands %s prompts to cloud Chat through the App route without entering Work', async (tab, label, selector, prompt) => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
@@ -640,7 +664,7 @@ describe('shared research entry integration', () => {
     const routes = defineComponent({
       components: { Sidebar, PluginsHubView, SkillsHubView, TaskCenterView, YunyanChatView },
       setup: () => ({
-        ...mode, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
+        ...mode, sessionsStore, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
         handleHandoffToWork: handoff, showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
         handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), handlePreviewKhaArtifact: vi.fn(),
         pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [],
@@ -669,6 +693,41 @@ describe('shared research entry integration', () => {
       expect(host.querySelector('.test-session')).toBeNull();
       expect(handoff).not.toHaveBeenCalled();
     }
+  });
+
+  it('isolates local tasks from Chat and restores their actions in Work', async () => {
+    const mode = useWorkMode();
+    mode.setAppMode('chat');
+    mode.setNavTab('tasks');
+    const localTask = { id: 'local-task', name: '本地研究任务', kind: 'tool', state: 'run', timing: '' };
+    const cancel = vi.fn();
+    const inspect = vi.fn();
+    const template = appSource.match(/<TaskCenterView\b[\s\S]*?\/>/)![0];
+    app = createApp({
+      components: { TaskCenterView },
+      setup: () => ({
+        ...mode, sessionsStore, activeTasks: [localTask], cancellingTaskIds: new Set(),
+        handleCancelTask: cancel, handleInspectTask: inspect,
+        handleHandoffToWork: vi.fn(), khaChat: useKhaChat(),
+      }),
+      render: compile(template),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.textContent).not.toContain(localTask.name);
+    expect(host.querySelector('.metrics')).toBeNull();
+    expect(host.querySelector('.empty-state h2')?.textContent).toBe('在对话中查看云端任务');
+    mode.setAppMode('work');
+    mode.setNavTab('tasks');
+    await nextTick();
+    host.querySelectorAll<HTMLButtonElement>('.categories button')[1]!.click();
+    await nextTick();
+    expect(host.querySelector('.task-title')?.textContent).toContain(localTask.name);
+    const actions = host.querySelectorAll<HTMLButtonElement>('.task-actions button');
+    actions[0]!.click();
+    actions[1]!.click();
+    expect(cancel).toHaveBeenCalledWith(localTask.id);
+    expect(inspect).toHaveBeenCalledWith(localTask);
   });
 
   it('wires catalog loading, plugin labels and the home-to-Chat launch in the shared App entry', () => {

@@ -3574,6 +3574,62 @@ describe('server-v2 /api/v1/sessions', () => {
     expect(resumed!.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)).toBeDefined();
   });
 
+  it('lists and durably cancels cron tasks only in the requested live session', async () => {
+    const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const parentId = parent.body.data.id;
+    const other = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const session = getLiveSessionById((server as RunningServer).core.accessor, parentId)!;
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const cron = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!.accessor.get(IAgentCronService);
+    const task = cron.addTask({ cron: '0 9 * * *', prompt: 'scheduled research', recurring: true });
+    const kept = cron.addTask({ cron: '0 10 * * *', prompt: 'keep this task', recurring: false });
+    const path = `/api/v1/sessions/${parentId}/cron-tasks`;
+    const listed = await getJson<{ scheduler_enabled: boolean; timezone: string; tasks: { id: string; prompt: string; recurring: boolean; created_at: string; next_fire_at: string | null }[] }>(path);
+    expect(listed.body.code).toBe(0);
+    expect(listed.body.data.timezone).toBe(Intl.DateTimeFormat().resolvedOptions().timeZone);
+    expect(listed.body.data.tasks).toEqual([
+      expect.objectContaining({ id: task.id, prompt: task.prompt, recurring: true, created_at: new Date(task.createdAt).toISOString() }),
+      expect.objectContaining({ id: kept.id, prompt: kept.prompt, recurring: false }),
+    ]);
+    const foreignDelete = await deleteJson<{ deleted: boolean }>(`/api/v1/sessions/${other.body.data.id}/cron-tasks/${task.id}`);
+    expect(foreignDelete.body.data.deleted).toBe(false);
+    expect(cron.getTask(task.id)).toBeDefined();
+    const removed = await deleteJson<{ deleted: boolean }>(`${path}/${task.id}`);
+    expect(removed.body).toMatchObject({ code: 0, data: { deleted: true } });
+    expect((await deleteJson<{ deleted: boolean }>(`${path}/${task.id}`)).body.data.deleted).toBe(false);
+    expect((await getJson<{ tasks: { id: string }[] }>(path)).body.data.tasks.map((item) => item.id)).toEqual([kept.id]);
+    await (server as RunningServer).close();
+    server = await startServer({ hostIdentity: TEST_HOST_IDENTITY, host: '127.0.0.1', port: 0, homeDir: home, logLevel: 'silent', debugEndpoints: true });
+    base = `http://127.0.0.1:${server.port}`;
+    expect((await getJson(path)).body.code).toBe(40401);
+    expect(getLiveSessionById(server.core.accessor, parentId)).toBeUndefined();
+    await server.core.accessor.get(ISessionManager).resume(parentId);
+    const restored = await getJson<{ tasks: { id: string }[] }>(path);
+    expect(restored.body.code).toBe(0);
+    expect(restored.body.data.tasks.map((item) => item.id)).toEqual([kept.id]);
+  });
+
+  it.each(['occupied', 'stale'] as const)('refuses cron cancellation when the session is %s', async (condition) => {
+    const created = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd: home as string } });
+    const sessionId = created.body.data.id;
+    const session = getLiveSessionById((server as RunningServer).core.accessor, sessionId)!;
+    await session.accessor.get(IAgentLifecycleService).create({ agentId: MAIN_AGENT_ID });
+    const main = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID)!;
+    const cron = main.accessor.get(IAgentCronService);
+    const task = cron.addTask({ cron: '0 9 * * *', prompt: 'must remain', recurring: true });
+    await main.accessor.get(IWireService).flush();
+    const guard = condition === 'occupied'
+      ? vi.spyOn((server as RunningServer).core.accessor.get(ISessionLockService), 'hold').mockImplementation(() => { throw new Error2(ErrorCodes.SESSION_OCCUPIED, 'occupied'); })
+      : vi.spyOn(main.accessor.get(IWireService), 'externallyModified').mockReturnValue(true);
+    try {
+      const result = await deleteJson(`/api/v1/sessions/${sessionId}/cron-tasks/${task.id}`);
+      expect(result.body.code).toBe(condition === 'occupied' ? 40931 : 40932);
+      expect(cron.getTask(task.id)).toMatchObject({ prompt: 'must remain' });
+    } finally {
+      guard.mockRestore();
+    }
+  });
+
   it('keeps cron tasks across a server restart through the wire', async () => {
     const cwd = home as string;
     const parent = await postJson<SessionWire>('/api/v1/sessions', { metadata: { cwd } });

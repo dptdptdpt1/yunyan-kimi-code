@@ -23,6 +23,7 @@ const fakes = vi.hoisted(() => ({
   isMacosDesktop: false,
   track: vi.fn(),
   toast: vi.fn(),
+  detailsChange: vi.fn(),
 }));
 
 vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
@@ -212,6 +213,7 @@ beforeEach(() => {
   fakes.isMacosDesktop = false;
   fakes.track.mockReset();
   fakes.toast.mockReset();
+  fakes.detailsChange.mockReset();
   localStorage.clear();
 });
 
@@ -244,7 +246,7 @@ async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.authorization = authorization;
-  app = createApp({ render: () => h(PluginsPanel) });
+  app = createApp({ render: () => h(PluginsPanel, { onDetailsChange: fakes.detailsChange }) });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -395,6 +397,7 @@ describe('PluginsPanel', () => {
     expect(document.activeElement).toBe(backButton);
     expect(host.querySelector('.plugin-details__tagline')?.textContent).toBe('Short text');
     expect(host.querySelector('.plugin-details__description')?.textContent).toBe('Long plugin introduction');
+    expect(fakes.detailsChange).toHaveBeenLastCalledWith(rowData[0]!.displayName);
     expect(host.querySelector('.plugin-details')?.textContent).toContain('Official');
     expect(host.querySelector('.plugin-details')?.textContent).not.toContain('MCP server');
 
@@ -404,6 +407,7 @@ describe('PluginsPanel', () => {
     expect(host.querySelector('.plugin-row')).not.toBeNull();
     expect(document.activeElement).toBe(host.querySelector('.plugin-row__main'));
     expect((document.activeElement as HTMLElement).dataset.pluginRow).toBe('vercel');
+    expect(fakes.detailsChange).toHaveBeenLastCalledWith(undefined);
   });
 
   it('silences manifest diagnostics without hiding operation errors', async () => {
