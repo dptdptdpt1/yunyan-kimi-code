@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
+import { KimiCodeWordmark } from '@moonshot-ai/app-components';
 import { Button, Icon, Select, useImeComposition } from '@moonshot-ai/app-ui';
 import type { KhaArtifact } from '../../api/khaClient';
 import { useKhaChat } from '../composables/useKhaChat';
@@ -133,12 +134,12 @@ watch(configRevision, () => {
 </script>
 
 <template>
-  <section class="kha-chat" :class="{ 'chat-home': !hasConversation }" aria-label="云研对话">
+  <section class="kha-chat" :class="{ 'chat-home': !hasConversation }" aria-label="Kimi 对话">
     <header v-if="hasConversation" class="chat-toolbar">
       <span>{{ agentOptions.find((agent) => agent.value === selectedAgentId)?.label || '云端对话' }}</span>
       <Button variant="ghost" size="sm" icon="plus" @click="startNewSession">新会话</Button>
     </header>
-    <h1 v-else class="chat-wordmark">云研</h1>
+    <h1 v-else class="chat-wordmark" aria-label="Kimi"><KimiCodeWordmark brand-only /></h1>
 
     <div v-if="hasConversation" ref="messageList" class="message-list" role="log" aria-label="对话消息" @scroll="onScroll">
       <p v-if="loadingHistory" class="history-notice" role="status">正在加载云端会话历史…</p>
@@ -243,7 +244,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .agent-picker :deep(.ui-select) { width: auto; }
 .agent-picker :deep(.ui-select__trigger) { border-color: transparent; border-radius: 999px; padding: 0 8px; font-size: 11px; }
 .message-list { flex: 1; min-height: 0; overflow: auto; padding: 16px max(24px, calc((100% - 780px) / 2)); scrollbar-gutter: stable; }
-.chat-wordmark { flex: none; margin: 0 0 32px; height: 56px; color: var(--color-text); font-size: 52px; font-weight: 850; line-height: 56px; letter-spacing: -0.06em; text-align: center; }
+.chat-wordmark { display: flex; align-items: center; flex: none; margin: 0 auto 32px; width: 160px; height: 56px; color: var(--color-text); }
 .chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0; }
 .chat-home > * { flex-shrink: 0; }
 .chat-home .composer { width: min(768px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }

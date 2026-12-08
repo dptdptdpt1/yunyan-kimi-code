@@ -2,7 +2,11 @@
 import { computed, ref } from 'vue';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import { formatDuration } from '@moonshot-ai/app-core/lib';
-import { Button, Icon, StatusDot } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, Menu, MenuItem, StatusDot, focusMenuContainerItem } from '@moonshot-ai/app-ui';
+import { useIsDark } from '@moonshot-ai/app-core/composables';
+import { useAnchoredMenu } from '@moonshot-ai/app-components';
+import emptyTasks from '../assets/scheduled-tasks-empty.svg';
+import emptyTasksDark from '../assets/scheduled-tasks-empty-dark.svg';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { useScheduledTasks } from '../composables/useScheduledTasks';
 
@@ -15,6 +19,28 @@ const props = defineProps<{
 const category = ref<'scheduled' | 'activity'>(props.tasks.length ? 'activity' : 'scheduled');
 const { result: scheduled, supported, loading, error, cancelling, refresh, cancel } = useScheduledTasks(() => props.sessionId, () => !props.cloud);
 const { confirm } = useConfirmDialog();
+const isDark = useIsDark();
+const createMenu = ref<InstanceType<typeof Menu> | null>(null);
+const { open: createMenuOpen, menuStyle: createMenuStyle, toggleAnchored: toggleCreateMenu, close: closeCreateMenu } = useAnchoredMenu(createMenu);
+const hasTasks = computed(() => props.tasks.length > 0 || Boolean(scheduled.value?.tasks.length));
+const activeCategory = computed(() => hasTasks.value ? category.value : 'scheduled');
+let createTrigger: HTMLElement | null = null;
+async function openCreateMenu(event: MouseEvent): Promise<void> {
+  createTrigger = event.currentTarget as HTMLElement;
+  await toggleCreateMenu(event, 'right');
+  createMenu.value?.el?.querySelector<HTMLButtonElement>('button')?.focus();
+}
+function onCreateMenuKeydown(event: KeyboardEvent): void {
+  if (event.isComposing) return;
+  if (event.key === 'Escape') {
+    event.preventDefault();
+    event.stopPropagation();
+    closeCreateMenu();
+    createTrigger?.focus();
+  } else if (createMenu.value?.el && focusMenuContainerItem(createMenu.value.el, event.key, event.shiftKey)) {
+    event.preventDefault();
+  }
+}
 async function cancelScheduledTask(id: string): Promise<void> {
   const sessionId = props.sessionId;
   const approved = await confirm({ title: '取消定时任务？', message: '取消后不会再定时执行，已经开始的执行不受影响。', confirmLabel: '取消任务', cancelLabel: '保留任务', variant: 'danger' });
@@ -69,9 +95,10 @@ function durationLabel(task: TaskItem): string {
 
 <template>
   <section class="task-center" aria-label="投研任务中心">
-    <header class="heading"><div><h1>任务中心</h1><p>{{ cloud ? '通过对话发起云端任务，跟踪执行结果' : '跟踪当前会话的任务进度，查看结果与异常' }}</p></div><Button variant="primary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">通过会话创建</Button></header>
-    <nav v-if="!cloud" class="categories" aria-label="任务类型"><button type="button" :aria-pressed="category === 'scheduled'" @click="category = 'scheduled'">定时任务</button><button type="button" :aria-pressed="category === 'activity'" @click="category = 'activity'">会话任务<span v-if="tasks.length">{{ tasks.length }}</span></button><Button v-if="category === 'scheduled' && sessionId" variant="ghost" size="sm" icon="refresh" :disabled="loading || cancelling.size > 0" @click="refresh">刷新</Button></nav>
-    <template v-if="!cloud && category === 'scheduled'">
+    <header class="heading"><div><h1>任务中心</h1><p>{{ cloud ? '通过对话发起云端任务，跟踪执行结果' : '跟踪当前会话的任务进度，查看结果与异常' }}</p></div><div class="create-actions"><Button variant="primary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">会话创建</Button><IconButton v-if="!cloud" class="create-presets" size="sm" label="常用研究任务" :aria-expanded="createMenuOpen" aria-haspopup="menu" @click="openCreateMenu"><Icon name="chevron-down" /></IconButton></div></header>
+    <Teleport to="body"><Menu v-if="createMenuOpen" ref="createMenu" class="task-create-menu" :style="createMenuStyle" aria-label="常用研究任务" @keydown="onCreateMenuKeydown"><MenuItem v-for="task in quickTasks" :key="task.title" @click="closeCreateMenu(); emit('createTaskPrompt', task.prompt)"><template #icon><Icon name="calendar-schedule" /></template>{{ task.title }}</MenuItem><MenuItem v-if="sessionId" separator /><MenuItem v-if="sessionId" :disabled="loading || cancelling.size > 0" @click="closeCreateMenu(); refresh()"><template #icon><Icon name="refresh" /></template>刷新定时任务</MenuItem></Menu></Teleport>
+    <nav v-if="!cloud && hasTasks" class="categories" aria-label="任务类型"><button type="button" :aria-pressed="activeCategory === 'scheduled'" @click="category = 'scheduled'">定时任务</button><button type="button" :aria-pressed="activeCategory === 'activity'" @click="category = 'activity'">会话任务<span v-if="tasks.length">{{ tasks.length }}</span></button><Button v-if="activeCategory === 'scheduled' && sessionId" variant="ghost" size="sm" icon="refresh" :disabled="loading || cancelling.size > 0" @click="refresh">刷新</Button></nav>
+    <template v-if="!cloud && activeCategory === 'scheduled'">
       <p v-if="error" class="task-error" role="alert">{{ error }}</p>
       <p v-if="loading" class="loading-state" role="status">正在读取定时任务…</p>
       <ul v-if="scheduled?.tasks.length" class="scheduled-list">
@@ -81,7 +108,7 @@ function durationLabel(task: TaskItem): string {
           <footer><code>{{ task.cron }}</code><span>{{ scheduled.timezone }}</span><span v-if="task.nextFireAt">下次预计 {{ new Date(task.nextFireAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-else>暂无下次执行时间</span><span v-if="task.stale">已到期，按引擎规则清理</span></footer>
         </li>
       </ul>
-      <div v-else-if="!loading && !error" class="empty-state"><Icon name="clock" size="lg" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前服务未提供定时任务管理' : '当前会话暂无定时任务' }}</h2><p>通过会话说明任务内容与执行时间。</p><Button variant="secondary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">通过会话创建</Button></div>
+      <div v-else-if="!loading && !error" class="empty-state scheduled-empty"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前服务未提供定时任务管理' : '当前会话暂无定时任务' }}</h2><button type="button" class="empty-create" @click="emit('createTaskPrompt', createTaskPrompt)">通过会话创建</button></div>
       <p v-if="scheduled?.tasks.length" class="schedule-note">{{ scheduled.schedulerEnabled ? '当前会话的定时调度已启用' : '当前会话的定时调度未启用' }}。本地服务需保持运行；时间为预计值，实际执行受忙碌状态和调度规则影响。</p>
     </template>
     <template v-else>
@@ -104,12 +131,12 @@ function durationLabel(task: TaskItem): string {
     </ul>
     <div v-else class="empty-state"><Icon name="clock" size="lg" /><h2>{{ cloud ? '在对话中查看云端任务' : tasks.length ? '该状态下暂无任务' : '当前会话暂无任务' }}</h2><p>{{ cloud ? '当前任务中心仅展示本地任务，云端任务请在对应对话中查看。' : tasks.length ? '切换筛选条件查看其他任务，或发起新的研究。' : '通过会话告诉云研你想完成什么。' }}</p><Button v-if="tasks.length" variant="secondary" size="sm" @click="filter = 'all'">查看全部任务</Button><Button v-else variant="secondary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">通过会话创建</Button></div>
     </template>
-    <section class="quick-start" aria-label="发起研究任务"><h2>常用研究任务</h2><div class="quick-actions"><Button v-for="task in quickTasks" :key="task.title" variant="secondary" size="sm" icon="clock" @click="emit('createTaskPrompt', task.prompt)">{{ task.title }}</Button></div><p>发送需求后确认执行计划；可用能力以当前工作区为准。</p></section>
+    <section v-if="cloud" class="quick-start" aria-label="发起研究任务"><h2>常用研究任务</h2><div class="quick-actions"><Button v-for="task in quickTasks" :key="task.title" variant="secondary" size="sm" icon="clock" @click="emit('createTaskPrompt', task.prompt)">{{ task.title }}</Button></div><p>发送需求后确认执行计划；可用能力以当前工作区为准。</p></section>
   </section>
 </template>
 
 <style scoped>
-.task-center { box-sizing: border-box; display: flex; flex-direction: column; gap: 24px; height: 100%; min-height: 0; overflow: auto; padding: 100px max(24px, calc((100% - 856px) / 2)) 32px; background: light-dark(#fff, var(--color-surface)); color: var(--color-text); font-family: var(--font-ui); }
+.task-center { box-sizing: border-box; display: flex; flex-direction: column; gap: 24px; height: 100%; min-height: 0; overflow: auto; padding: 100px max(56px, calc((100% - 800px) / 2)) 32px; scrollbar-gutter: stable both-edges; background: light-dark(#fff, var(--color-surface)); color: var(--color-text); font-family: var(--font-ui); }
 h1, h2, p, dl, dd { margin: 0; }
 h1 { font-size: 20px; font-weight: 500; line-height: 28px; }
 .categories { display: flex; align-items: center; gap: 8px; }
@@ -128,8 +155,12 @@ h1 { font-size: 20px; font-weight: 500; line-height: 28px; }
 @media (max-width: 760px) { .scheduled-list { grid-template-columns: minmax(0, 1fr); } }
 h2 { font-size: var(--text-base); }
 .heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
-.heading p { margin-top: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); }
-.heading :deep(button) { flex: none; border-radius: 999px; background: var(--color-text); color: var(--color-surface); }
+.heading p { margin-top: 8px; color: var(--color-text-muted); font-size: 14px; line-height: 20px; }
+.heading .create-actions { position: relative; flex: none; }
+.heading .create-actions > :deep(.ui-button) { height: 32px; padding: 6px 12px; border: 0; border-radius: 10px; background: var(--color-text); color: var(--color-surface); font-size: 14px; font-weight: 400; line-height: 20px; }
+.heading .create-presets { position: absolute; left: calc(100% + 4px); top: 2px; opacity: 0; color: var(--color-text-muted); }
+.heading .create-actions:hover .create-presets, .heading .create-actions:focus-within .create-presets { opacity: 1; }
+.task-create-menu { z-index: 100; font-family: var(--font-work-ui); font-size: 14px; }
 .metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
 .metrics > div { background: var(--color-surface-raised); border: 1px solid var(--color-line); border-radius: var(--radius-lg); padding: var(--space-4); }
 dt { font-size: var(--text-sm); color: var(--color-text-muted); }
@@ -154,5 +185,11 @@ dd { margin-top: var(--space-3); font-size: var(--text-2xl); font-variant-numeri
 .empty-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); min-height: 200px; padding: var(--space-6); text-align: center; color: var(--color-text-muted); }
 .empty-state p, .quick-start p { font-size: var(--text-sm); color: var(--color-text-muted); }
 .quick-start { display: grid; gap: var(--space-3); padding-top: var(--space-5); border-top: 1px solid var(--color-line); }
+.scheduled-empty { flex: none; min-height: 0; padding: 64px 0 0; gap: 4px; color: var(--color-text-faint); }
+.scheduled-empty img { flex: none; width: 120px; height: 120px; margin-bottom: 4px; user-select: none; }
+.scheduled-empty h2 { font-size: 14px; font-weight: 400; line-height: 20px; }
+.empty-create { border: 0; padding: 0; background: transparent; color: var(--color-accent); font: inherit; font-size: 14px; line-height: 20px; cursor: pointer; }
+.empty-create:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+
 @media (max-width: 640px) { .task-center { padding: var(--space-4); } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .task-row { flex-wrap: wrap; } .task-body { flex-basis: 60%; } .task-actions { margin-left: auto; } }
 </style>

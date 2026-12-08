@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { Icon } from '@moonshot-ai/app-ui';
+import { KimiCodeWordmark } from '@moonshot-ai/app-components';
 import { FINANCE_P0_SCENARIOS } from '../config/brand';
 import type { YunyanNavTab } from '../composables/useWorkMode';
 
@@ -20,8 +21,8 @@ const presentationPrompt = '请基于当前工作区的研报、公告与财务�
 </script>
 
 <template>
-  <header v-if="section !== 'shortcuts'" class="finance-home work-wordmark" aria-label="云研 Work">
-    <h1>云研</h1><span>WORK</span>
+  <header v-if="section !== 'shortcuts'" class="finance-home work-wordmark" aria-label="Kimi Work">
+    <h1 aria-label="Kimi"><KimiCodeWordmark brand-only /></h1><span>WORK</span>
   </header>
   <nav v-else class="finance-home finance-shortcuts" aria-label="金融研究场景">
     <button
@@ -33,17 +34,17 @@ const presentationPrompt = '请基于当前工作区的研报、公告与财务�
       @click="emit('selectPrompt', scenario.prompt, scenario.id)"
     ><Icon :name="scenario.icon" size="sm" />{{ labels[scenario.id] }}</button>
     <button type="button" class="scenario-chip" @click="emit('selectPrompt', presentationPrompt, 'research-ppt')"><Icon name="file-text" size="sm" />投研 PPT</button>
-    <button type="button" class="scenario-chip" @click="emit('switchTab', 'dashboard')"><Icon name="histogram" size="sm" />金融看板</button>
+    <button type="button" class="scenario-chip" @click="emit('switchTab', 'dashboard')"><Icon name="board" size="sm" />金融看板</button>
   </nav>
 </template>
 
 <style scoped>
 .finance-home { flex: none; color: var(--color-text); font-family: var(--font-ui); }
 .work-wordmark { display: flex; align-items: center; justify-content: center; gap: 10px; height: 56px; margin: 0 0 32px; }
-h1 { margin: 0; font-size: 52px; font-weight: 850; line-height: 1; letter-spacing: -0.06em; }
+h1 { align-self: flex-end; margin: 0; width: 160px; line-height: 1; }
 .work-wordmark > span { align-self: flex-start; margin-top: 13px; padding: 3px 6px; border-radius: 999px; background: var(--color-text); color: var(--color-surface); font-size: 9px; font-weight: 700; line-height: 1; }
 .finance-shortcuts { display: flex; justify-content: safe center; gap: 12px; margin: 32px 16px 0; overflow-x: auto; padding: 2px; scrollbar-width: thin; }
-.scenario-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.scenario-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: .5px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .scenario-chip:hover { background: var(--color-hover); color: var(--color-text); }
 .scenario-chip:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
 </style>

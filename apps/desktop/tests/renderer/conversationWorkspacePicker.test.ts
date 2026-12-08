@@ -8,6 +8,7 @@ import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { hostsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { useNewSessionEnvironment } from '@moonshot-ai/app-client/composables';
+import { resetWorkModeForTest, useWorkMode } from '../../src/renderer/yunyan/composables/useWorkMode';
 import { initClientApi } from '../../../../packages/app-client/src/client/api';
 import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 
@@ -122,6 +123,7 @@ beforeEach(() => {
 
 afterEach(() => {
   app?.unmount();
+  resetWorkModeForTest();
   host?.remove();
   app = undefined;
   host = undefined;
@@ -268,6 +270,7 @@ describe.each([['desktop', DesktopConversationPane]])('%s ConversationPane proje
 
 describe('desktop ConversationPane worktree create flow', () => {
   it('places the Environment button right of the project selector and the branch button after it', async () => {
+    useWorkMode().setEngineeringMode(true);
     showLocalProject();
     const store = useNewSessionEnvironment();
     store.branchesByWorkspace = { 'ws-local': { status: 'ready', info: repo } };

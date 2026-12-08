@@ -14,6 +14,10 @@ import { SIZE_PX, type IconSize } from '../iconResolver';
 
 
 import KimiAdd from '~icons/kimi/add';
+import KimiBoard from '~icons/kimi/board';
+import RawKimiBoard from '~icons/kimi/board?raw';
+import KimiAlarmCheck from '~icons/kimi/alarm-check';
+import RawKimiAlarmCheck from '~icons/kimi/alarm-check?raw';
 import KimiAddConversation from '~icons/kimi/add-conversation';
 import KimiArchive from '~icons/kimi/archive';
 import KimiBrowser from '~icons/kimi/browser';
@@ -500,6 +504,8 @@ import RawFtVitest from '~icons/material-icon-theme/vitest?raw';
 import RawFtWebpack from '~icons/material-icon-theme/webpack?raw';
 
 export type IconName =
+  | 'board'
+  | 'alarm-check'
   | 'volume-off'
   | 'volume'
   | 'plus'
@@ -757,6 +763,8 @@ function entry(component: Component, svg: string): IconEntry {
 }
 
 export const ICONS: Record<IconName, IconEntry> = {
+  board: entry(KimiBoard, RawKimiBoard),
+  'alarm-check': entry(KimiAlarmCheck, RawKimiAlarmCheck),
   'volume-off': entry(RiVolumeMuteLine, RawVolumeMuteLine),
   volume: entry(RiVolumeUpLine, RawVolumeUpLine),
   plus: entry(KimiAdd, RawKimiAdd),

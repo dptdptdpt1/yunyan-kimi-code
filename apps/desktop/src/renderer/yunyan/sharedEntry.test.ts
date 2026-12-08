@@ -115,6 +115,7 @@ beforeEach(() => {
   khaConnected.value = false;
   vi.clearAllMocks();
   vi.stubGlobal('WebSocket', undefined);
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   setProductTracker(noopProductTracker);
   sessionsStore().setActiveSessionId(undefined);
@@ -181,7 +182,8 @@ describe('shared research entry integration', () => {
     expect(host.querySelectorAll('.expert-chip')).toHaveLength(6);
     expect(host.querySelector('.chat-toolbar')).toBeNull();
     expect(host.querySelector('.composer .agent-select')).not.toBeNull();
-    expect(host.querySelector('.chat-wordmark')?.textContent).toBe('云研');
+    expect(host.querySelector('.chat-wordmark')?.getAttribute('aria-label')).toBe('Kimi');
+    expect(host.querySelector('.chat-wordmark svg')?.getAttribute('aria-label')).toBe('Kimi');
     expect(host.querySelector('.mode-pill')).toBeNull();
     expect(host.querySelector('.config-panel')).toBeNull();
     expect(host.textContent).not.toContain('转到本地');
@@ -255,7 +257,9 @@ describe('shared research entry integration', () => {
 
   it('keeps the empty Work home minimal and restores engineering controls from Settings', async () => {
     mountPane();
-    expect(host.querySelector('.work-wordmark')?.textContent).toContain('云研WORK');
+    expect(host.querySelector('.work-wordmark')?.getAttribute('aria-label')).toBe('Kimi Work');
+    expect(host.querySelector('.work-wordmark svg')?.getAttribute('aria-label')).toBe('Kimi');
+    expect(host.querySelector('.work-wordmark')?.textContent).toContain('WORK');
     expect(host.querySelectorAll('.scenario-chip')).toHaveLength(6);
     expect(host.querySelector('[data-testid="mascot"]')).toBeNull();
     expect(host.querySelector('.ch-artifacts')).toBeNull();
@@ -612,7 +616,9 @@ describe('shared research entry integration', () => {
     mode.setAppMode('work');
     mode.setNavTab('tasks');
     await nextTick();
-    host.querySelector<HTMLButtonElement>('.quick-actions button')!.click();
+    host.querySelector<HTMLButtonElement>('[aria-label="常用研究任务"]')!.click();
+    await nextTick();
+    document.querySelector<HTMLButtonElement>('[role="menu"][aria-label="常用研究任务"] button')!.click();
     await handoff.mock.results.at(-1)!.value;
     await nextTick();
     expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('每日盘前公告监控任务'));
@@ -693,6 +699,32 @@ describe('shared research entry integration', () => {
       expect(host.querySelector('.test-session')).toBeNull();
       expect(handoff).not.toHaveBeenCalled();
     }
+  });
+
+  it('keeps Work task presets reachable from the compact creation menu with keyboard navigation', async () => {
+    const createTaskPrompt = vi.fn();
+    app = createApp(TaskCenterView, { tasks: [], onCreateTaskPrompt: createTaskPrompt });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelector('.quick-start')).toBeNull();
+    const trigger = host.querySelector<HTMLButtonElement>('[aria-label="常用研究任务"]')!;
+    trigger.click();
+    await nextTick();
+    const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="常用研究任务"]')!;
+    const choices = [...menu.querySelectorAll<HTMLButtonElement>('button')];
+    await vi.waitFor(() => expect(document.activeElement).toBe(choices[0]));
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(choices[1]);
+    menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await nextTick();
+    expect(document.querySelector('[role="menu"][aria-label="常用研究任务"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    await nextTick();
+    document.querySelector<HTMLButtonElement>('[role="menu"][aria-label="常用研究任务"] button')!.click();
+    await nextTick();
+    expect(createTaskPrompt).toHaveBeenCalledWith(expect.stringContaining('每日盘前公告监控任务'));
+    expect(document.querySelector('[role="menu"][aria-label="常用研究任务"]')).toBeNull();
   });
 
   it('isolates local tasks from Chat and restores their actions in Work', async () => {

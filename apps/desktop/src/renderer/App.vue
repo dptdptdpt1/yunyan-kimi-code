@@ -3184,7 +3184,12 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
+:global(:root) {
+  --font-work-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Arial, "PingFang SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+}
 .app.work-ui {
+  --font-ui: var(--font-work-ui);
+  font-family: var(--font-ui);
   --color-surface: light-dark(#fff, #121212);
   --color-surface-raised: light-dark(#fff, #292929);
   --color-well: light-dark(#f5f5f5, #1f1f1f);

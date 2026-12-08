@@ -451,7 +451,7 @@ function onLogoClick(): void {
            sibling controls. The optional workspace action occupies column 2. -->
       <div class="yunyan-mode" role="group" aria-label="工作模式">
         <button type="button" :aria-pressed="appMode === 'work'" @click="setAppMode('work')"><Icon name="device-desktop" size="sm" />Work</button>
-        <button type="button" :aria-pressed="appMode === 'chat'" @click="setAppMode('chat')"><Icon name="side-chat" size="sm" />Chat</button>
+        <button type="button" :aria-pressed="appMode === 'chat'" @click="setAppMode('chat')"><Icon name="message" size="sm" />Chat</button>
       </div>
       <div class="sidebar-actions">
         <button v-if="appMode === 'work'" class="btn-new-chat" type="button" @click.stop="setNavTab('work'); emit('create')">
@@ -965,6 +965,10 @@ function onLogoClick(): void {
 .side.work-ui .yunyan-nav button { min-height: 36px; padding: 8px; gap: 8px; font-size: 14px; color: var(--color-text); }
 .side.work-ui .yunyan-nav :deep(.kw-icon) { width: 18px; height: 18px; }
 .side.work-ui .sidebar-actions { background: transparent; }
+.side.work-ui .btn-new-chat { min-height: 36px; padding: 8px; border-radius: 10px; font-size: 14px; font-weight: 400; line-height: 20px; }
+.side.work-ui .btn-new-chat :deep(.ui-kbd) { opacity: 1; }
+.side.work-ui .yunyan-nav button { height: 36px; line-height: 20px; }
+.side.work-ui .yunyan-mode button :deep(.kw-icon) { width: 16px; height: 16px; }
 .side.work-ui .cloud-session { min-height: 36px; font-size: 14px; }
 .side.work-ui .cloud-sessions-heading { font-size: 12px; }
 </style>

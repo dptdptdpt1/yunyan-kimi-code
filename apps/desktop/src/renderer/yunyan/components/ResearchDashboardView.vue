@@ -6,6 +6,9 @@ import { useAnchoredMenu } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import DailyFinanceBoard from './DailyFinanceBoard.vue';
 import DashboardOnboardingView from './DashboardOnboardingView.vue';
+import { useIsDark } from '@moonshot-ai/app-core/composables';
+import emptyBoard from '../assets/board-empty.svg';
+import emptyBoardDark from '../assets/board-empty-dark.svg';
 
 const props = defineProps<{
   loadFileHtml?: (path: string) => Promise<string | null>;
@@ -26,6 +29,7 @@ interface WidgetView {
   version: number;
 }
 const views = ref(new Map<string, WidgetView>());
+const isDark = useIsDark();
 const widgetMenu = ref<InstanceType<typeof Menu> | null>(null);
 const { open: widgetMenuOpen, menuStyle: widgetMenuStyle, toggleAnchored: toggleWidgetMenu, close: closeWidgetMenu } = useAnchoredMenu(widgetMenu);
 const menuWidgetId = ref<string>();
@@ -222,7 +226,7 @@ onBeforeUnmount(() => {
 <template>
   <section class="research-dashboard" :class="{ 'board-expanded': expandedBoard }" aria-label="投研看板" @keydown.esc="expandedBoard = false; showPresets = false">
     <nav class="board-tabs" aria-label="选择看板" role="tablist">
-      <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" @click="setActiveBoard(board.id)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="2" /><path d="M6 2v12M9 5h3M9 8h3" /></svg>{{ board.name }}</button>
+      <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" @click="setActiveBoard(board.id)"><Icon name="board" />{{ board.name }}</button>
       <button type="button" class="add-board" aria-label="新建看板" title="新建看板" @click="createBoard"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
     </nav>
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
@@ -245,7 +249,7 @@ onBeforeUnmount(() => {
       </article>
     </div>
       <div v-if="activeBoardId !== 'onboarding' && activeBoardId !== 'daily-finance' && !visibleDashboards.length" class="empty-state">
-        <svg class="empty-icon" viewBox="0 0 72 64" fill="none" aria-hidden="true"><rect x="7" y="8" width="48" height="40" rx="6" transform="rotate(-7 7 8)" /><rect x="12" y="12" width="48" height="40" rx="6" transform="rotate(-3 12 12)" /><rect class="front-sheet" x="18" y="16" width="48" height="40" rx="6" /><rect x="24" y="23" width="13" height="15" rx="3" /><rect x="41" y="23" width="18" height="15" rx="3" /><rect x="24" y="42" width="35" height="7" rx="2" /></svg>
+        <img class="empty-icon" :src="isDark ? emptyBoardDark : emptyBoard" width="120" height="120" alt="" />
         <p>看板是展示小组件的地方<br>描述一个小组件让 Kimi 做出来放这</p>
       </div>
     </div>
@@ -280,16 +284,16 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.research-dashboard { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; color: #242629; background: #fff; font-family: var(--font-ui); container-type: inline-size; }
+.research-dashboard { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; color: var(--color-text); background: var(--color-surface); font-family: var(--font-ui); container-type: inline-size; }
 .research-dashboard.board-expanded { position: fixed; inset: 0; z-index: 100; }
 .board-tabs { display: flex; align-items: center; box-sizing: border-box; flex: 0 0 44px; gap: 4px; padding: 6px 16px 6px 10px; border-bottom: .5px solid var(--color-line); -webkit-app-region: drag; overflow-x: auto; scrollbar-width: none; }
 .board-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 6px; background: transparent; border: 0; border-radius: 8px; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; -webkit-app-region: no-drag; cursor: pointer; white-space: nowrap; }
-.board-tabs button[aria-selected=true] { color: #333; background: #efefef; }
+.board-tabs button[aria-selected=true] { color: var(--color-text); background: var(--color-hover); }
 .board-tabs svg { width: 16px; height: 16px; }.board-tabs .add-board { width: 32px; padding: 0; }.board-tabs .add-board svg { width: 20px; height: 20px; }
 .board-content { flex: 1; min-height: 0; position: relative; overflow: auto; padding: 16px 16px 88px; scrollbar-width: thin; }
 .board-content.show-grid { background-image: radial-gradient(#c8ced4 1px, transparent 1px); background-size: 20px 20px; }
 .empty-state { position: absolute; inset: 0 0 45px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; pointer-events: none; }
-.empty-icon { width: 56px; height: 48px; stroke: #c8cacb; stroke-width: .8; }.empty-icon .front-sheet { fill: #fcfcfc; }
+.empty-icon { width: 120px; height: 120px; user-select: none; }
 .empty-state p { text-align: center; font-size: 14px; line-height: 20px; color: var(--color-text-muted); }
 .floating-controls { position: absolute; z-index: 5; bottom: 20px; left: 50%; display: flex; flex-direction: column; align-items: center; gap: 20px; transform: translateX(-50%); max-width: calc(100% - 24px); }
 .floating-controls.with-prompt { bottom: 20px; }

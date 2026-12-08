@@ -9,6 +9,7 @@ import { resetDashboardsForTest, useDashboards } from './composables/useDashboar
 let app: App;
 let host: HTMLDivElement;
 beforeEach(() => {
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   resetDashboardsForTest();
   localStorage.clear();
   host = document.createElement('div');
@@ -18,6 +19,7 @@ afterEach(() => {
   app.unmount();
   host.remove();
   resetDashboardsForTest();
+  vi.unstubAllGlobals();
 });
 
 it('creates a board with an unsent draft, then renames and removes it from the board menu', async () => {
