@@ -547,14 +547,14 @@ function onLogoClick(): void {
 .side.macos-desktop .yunyan-sidebar-brand :deep(.mode-badge) { display: none; }
 .side.macos-desktop .yunyan-sidebar-brand :deep(.brand-mark) { width: 20px; height: 20px; }
 
-.yunyan-mode { display: flex; flex: none; gap: var(--space-1); margin: var(--space-2) var(--space-3); padding: var(--space-1); border-radius: var(--radius-full); background: var(--color-hover); }
-.yunyan-mode button { flex: 1; border: 0; border-radius: var(--radius-full); padding: var(--space-1) var(--space-3); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
-.yunyan-mode button[aria-pressed='true'] { background: var(--color-surface); color: var(--color-text); }
+.yunyan-mode { display: flex; flex: none; gap: 2px; margin: var(--space-2) var(--space-3); padding: 3px; border-radius: 9px; background: var(--color-hover); }
+.yunyan-mode button { flex: 1; border: 0; border-radius: 7px; padding: 4px var(--space-3); background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
+.yunyan-mode button[aria-pressed='true'] { background: var(--color-surface); color: var(--color-text); box-shadow: 0 1px 3px #0000000d; }
 .yunyan-nav { display: grid; flex: none; gap: var(--space-1); padding: var(--space-1) var(--space-3); }
 .yunyan-nav button, .engineering-toggle { border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
 .yunyan-nav button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); text-align: left; white-space: nowrap; }
 .yunyan-nav button:hover, .engineering-toggle:hover { background: var(--color-hover); color: var(--color-text); }
-.yunyan-nav button[aria-current='page'] { background: var(--color-hover); color: var(--color-accent); }
+.yunyan-nav button[aria-current='page'] { background: var(--color-hover); color: var(--color-text); }
 .engineering-toggle { flex: none; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); }
 
 .side {

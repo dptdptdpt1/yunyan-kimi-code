@@ -22,10 +22,16 @@ const defaultBoardName = '核心投研看板';
 const storageKey = 'yunyan.research-dashboards.v1';
 const dashboards: Ref<ResearchDashboardItem[]> = ref([]);
 const activeDashboardId = ref<string | null>(null);
-const activeBoardName = ref(defaultBoardName);
+const builtInBoards = [{ id: 'onboarding', name: '看板入门' }, { id: 'daily-finance', name: '每日财经' }];
+const customBoards = ref<{ id: string; name: string }[]>([]);
+const activeBoardName = ref('看板入门');
 const boards: ComputedRef<string[]> = computed(() =>
-  [...new Set(dashboards.value.map((item) => item.boardName ?? defaultBoardName))],
+  [...new Set([...builtInBoards.map((board) => board.name), ...customBoards.value.map((board) => board.name), ...dashboards.value.map((item) => item.boardName ?? defaultBoardName)])],
 );
+const boardTabs = computed(() => boards.value.map((name) =>
+  builtInBoards.find((board) => board.name === name) ?? customBoards.value.find((board) => board.name === name) ?? { id: `board:${name}`, name },
+));
+const activeBoardId = computed(() => boardTabs.value.find((board) => board.name === activeBoardName.value)?.id ?? null);
 const visibleDashboards: ComputedRef<ResearchDashboardItem[]> = computed(() =>
   dashboards.value.filter((item) => (item.boardName ?? defaultBoardName) === activeBoardName.value),
 );
@@ -94,7 +100,7 @@ function seedDashboards(): ResearchDashboardItem[] {
   return widgets.map((widget) => ({
     ...widget,
     subtitle: '离线演示 · 全部为虚构数据',
-    boardName: defaultBoardName,
+    boardName: '每日财经',
     dataSource: '离线演示',
     refreshSeconds: 0,
     lastRefreshedAt: now,
@@ -129,6 +135,7 @@ function persist(): void {
       dashboards: dashboards.value,
       activeDashboardId: activeDashboardId.value,
       activeBoardName: activeBoardName.value,
+      customBoards: customBoards.value,
     }));
     storageError.value = null;
   } catch (error) {
@@ -136,13 +143,14 @@ function persist(): void {
   }
 }
 
-watch([dashboards, activeDashboardId, activeBoardName], persist, { deep: true, flush: 'sync' });
+watch([dashboards, activeDashboardId, activeBoardName, customBoards], persist, { deep: true, flush: 'sync' });
 
 function initialize(): void {
   if (initialized) return;
   let items = seedDashboards();
-  let boardName = defaultBoardName;
-  let selectedId: string | null = items[0]!.id;
+  let boardName = '看板入门';
+  let selectedId: string | null = null;
+  let savedBoards: { id: string; name: string }[] = [];
   let shouldPersist = false;
   try {
     const storage = globalThis.localStorage;
@@ -159,20 +167,35 @@ function initialize(): void {
         || (state.activeBoardName !== undefined && (typeof state.activeBoardName !== 'string' || !state.activeBoardName.trim()))) {
         throw new Error('看板存储字段无效');
       }
+      if (state.customBoards !== undefined) {
+        if (!Array.isArray(state.customBoards) || !state.customBoards.every((board: unknown) => {
+          if (typeof board !== 'object' || board === null) return false;
+          const entry = board as Record<string, unknown>;
+          return typeof entry.id === 'string' && Boolean(entry.id.trim())
+            && typeof entry.name === 'string' && Boolean(entry.name.trim())
+            && !builtInBoards.some((builtin) => builtin.id === entry.id || builtin.name === entry.name);
+        })) throw new Error('自定义看板存储字段无效');
+        const validatedBoards = state.customBoards as { id: string; name: string }[];
+        if (new Set(validatedBoards.map((board) => board.id)).size !== validatedBoards.length
+          || new Set(validatedBoards.map((board) => board.name)).size !== validatedBoards.length) throw new Error('自定义看板重复');
+        savedBoards = validatedBoards;
+      }
       items = state.dashboards.map((item) => ({
         ...item,
         span: item.span ?? 1,
         boardName: item.boardName?.trim() ?? defaultBoardName,
       }));
       const selected = items.find((item) => item.id === state.activeDashboardId) ?? items[0];
-      boardName = typeof state.activeBoardName === 'string' && items.some((item) => item.boardName === state.activeBoardName)
-        ? state.activeBoardName : selected?.boardName ?? defaultBoardName;
+      boardName = typeof state.activeBoardName === 'string' && (items.some((item) => item.boardName === state.activeBoardName)
+        || [...builtInBoards, ...savedBoards].some((board) => board.name === state.activeBoardName))
+        ? state.activeBoardName : selected?.boardName ?? '看板入门';
       selectedId = selected?.boardName === boardName ? selected.id
         : items.find((item) => item.boardName === boardName)?.id ?? null;
     }
   } catch (error) {
     storageError.value = `无法读取已保存的看板，已载入离线示例：${String(error)}`;
   }
+  customBoards.value = savedBoards;
   dashboards.value = items;
   activeDashboardId.value = selectedId;
   activeBoardName.value = boardName;
@@ -199,7 +222,10 @@ function addDashboard(input: {
   }
   const title = input.title.trim();
   if (!title) throw new Error('看板标题不能为空');
-  const boardName = input.boardName?.trim() ?? defaultBoardName;
+  const pinTarget = activeBoardId.value === 'daily-finance'
+    || customBoards.value.some((board) => board.name === activeBoardName.value)
+    ? activeBoardName.value : defaultBoardName;
+  const boardName = input.boardName?.trim() ?? pinTarget;
   if (!boardName) throw new Error('看板名称不能为空');
   if (input.span !== undefined && input.span !== 1 && input.span !== 2) throw new Error('不支持的小组件列宽');
   const now = new Date().toISOString();
@@ -221,15 +247,22 @@ function addDashboard(input: {
 }
 
 function removeDashboard(id: string): void {
+  if (!dashboards.value.some((item) => item.id === id)) return;
   dashboards.value = dashboards.value.filter((item) => item.id !== id);
   if (activeDashboardId.value === id || !visibleDashboards.value.length) {
-    const next = visibleDashboards.value[0] ?? dashboards.value[0];
+    const keepBoard = [...builtInBoards, ...customBoards.value].some((board) => board.name === activeBoardName.value);
+    const next = visibleDashboards.value[0] ?? (keepBoard ? undefined : dashboards.value[0]);
     activeDashboardId.value = next?.id ?? null;
-    activeBoardName.value = next?.boardName ?? defaultBoardName;
+    if (next) activeBoardName.value = next.boardName ?? defaultBoardName;
+    else if (!keepBoard) activeBoardName.value = '看板入门';
   }
 }
 
 function selectDashboard(id: string): void {
+  if (boardTabs.value.some((board) => board.id === id)) {
+    setActiveBoard(id);
+    return;
+  }
   const item = dashboards.value.find((dashboard) => dashboard.id === id);
   if (item) {
     activeDashboardId.value = id;
@@ -238,11 +271,25 @@ function selectDashboard(id: string): void {
 }
 
 function setActiveBoard(name: string): void {
-  if (!boards.value.includes(name)) return;
-  activeBoardName.value = name;
+  const board = boardTabs.value.find((item) => item.id === name || item.name === name);
+  if (!board) return;
+  activeBoardName.value = board.name;
   if (!visibleDashboards.value.some((item) => item.id === activeDashboardId.value)) {
     activeDashboardId.value = visibleDashboards.value[0]?.id ?? null;
   }
+}
+
+function addBoard(title = '未命名看板'): { id: string; name: string } {
+  initialize();
+  const base = title.trim();
+  if (!base) throw new Error('看板名称不能为空');
+  let name = base;
+  let suffix = 2;
+  while (boards.value.includes(name)) name = `${base} ${suffix++}`;
+  const board = { id: uuid(), name };
+  customBoards.value.push(board);
+  setActiveBoard(board.id);
+  return board;
 }
 
 function toggleWidgetSpan(id: string): void {
@@ -270,7 +317,8 @@ export function resetDashboardsForTest(): void {
   initialized = false;
   dashboards.value = [];
   activeDashboardId.value = null;
-  activeBoardName.value = defaultBoardName;
+  activeBoardName.value = '看板入门';
+  customBoards.value = [];
   storageError.value = null;
 }
 
@@ -279,6 +327,9 @@ export function useDashboards() {
   return {
     dashboards,
     boards,
+    boardTabs,
+    activeBoardId,
+    addBoard,
     activeBoardName,
     setActiveBoard,
     visibleDashboards,

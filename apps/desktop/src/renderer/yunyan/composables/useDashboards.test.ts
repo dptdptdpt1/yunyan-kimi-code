@@ -33,12 +33,16 @@ describe('useDashboards', () => {
     expect(first.dashboards).toBe(second.dashboards);
     expect(first.activeDashboardId).toBe(second.activeDashboardId);
     expect(first.activeBoardName).toBe(second.activeBoardName);
-    expect(first.boards.value).toEqual(['核心投研看板']);
+    expect(first.boardTabs.value).toEqual([{ id: 'onboarding', name: '看板入门' }, { id: 'daily-finance', name: '每日财经' }]);
+    expect(first.activeBoardId.value).toBe('onboarding');
+    expect(first.visibleDashboards.value).toEqual([]);
+    expect(first.activeDashboard.value).toBeNull();
+    first.setActiveBoard('daily-finance');
     expect(first.visibleDashboards.value).toEqual(first.dashboards.value);
     expect(first.dashboards.value.map(({ id, span, boardName, dataSource }) => ({ id, span, boardName, dataSource }))).toEqual([
-      { id: 'demo-market-pulse', span: 1, boardName: '核心投研看板', dataSource: '离线演示' },
-      { id: 'demo-macro-liquidity', span: 1, boardName: '核心投研看板', dataSource: '离线演示' },
-      { id: 'demo-q3-earnings', span: 2, boardName: '核心投研看板', dataSource: '离线演示' },
+      { id: 'demo-market-pulse', span: 1, boardName: '每日财经', dataSource: '离线演示' },
+      { id: 'demo-macro-liquidity', span: 1, boardName: '每日财经', dataSource: '离线演示' },
+      { id: 'demo-q3-earnings', span: 2, boardName: '每日财经', dataSource: '离线演示' },
     ]);
     expect(storage.length).toBe(1);
     expect(first.activeDashboard.value).toMatchObject({ id: 'demo-market-pulse', refreshSeconds: 0 });
@@ -57,6 +61,104 @@ describe('useDashboards', () => {
     for (const label of ['<table>', 'PE / TTM', 'PB / MRQ', 'ROE', '三表已核对', '资产负债表', '利润表', '现金流量表']) {
       expect(earnings).toContain(label);
     }
+  });
+
+  it('creates distinct empty custom boards through the add action and restores their tabs after reload', () => {
+    const state = useDashboards();
+    const first = state.addBoard();
+    const second = state.addBoard();
+    expect(first.name).toBe('未命名看板');
+    expect(second.name).toBe('未命名看板 2');
+    expect(first.id).not.toBe(second.id);
+    expect(state.activeBoardId.value).toBe(second.id);
+    expect(state.activeDashboard.value).toBeNull();
+    expect(state.visibleDashboards.value).toEqual([]);
+    expect(state.boardTabs.value.slice(2)).toEqual([first, second]);
+    resetDashboardsForTest();
+    const restored = useDashboards();
+    expect(restored.boardTabs.value.slice(2)).toEqual([first, second]);
+    expect(restored.activeBoardId.value).toBe(second.id);
+    restored.setActiveBoard(first.id);
+    expect(restored.activeBoardName.value).toBe(first.name);
+    expect(restored.visibleDashboards.value).toEqual([]);
+    expect(() => restored.addBoard(' ')).toThrow('看板名称不能为空');
+  });
+
+  it('pins generated HTML into the selected new board without changing the legacy default target', () => {
+    const state = useDashboards();
+    const original = state.addDashboard({ title: '旧调用' });
+    expect(original.boardName).toBe('核心投研看板');
+    const board = state.addBoard();
+    const generated = state.addDashboard({ title: '生成的小组件', sourcePath: '/research/generated.html', htmlContent: '<p>已生成</p>' });
+    expect(generated.boardName).toBe(board.name);
+    expect(state.visibleDashboards.value).toEqual([generated]);
+    state.setActiveBoard('daily-finance');
+    const finance = state.addDashboard({ title: '财经补充' });
+    expect(finance.boardName).toBe('每日财经');
+    state.setActiveBoard('onboarding');
+    const duplicate = state.addDashboard({ title: '重复固定', sourcePath: generated.sourcePath });
+    expect(duplicate).toBe(generated);
+    expect(state.activeBoardId.value).toBe(board.id);
+    resetDashboardsForTest();
+    expect(useDashboards().activeDashboard.value).toEqual(generated);
+  });
+
+  it('keeps empty custom boards selected after their last widget is removed', () => {
+    const state = useDashboards();
+    const board = state.addBoard();
+    const item = state.addDashboard({ title: '自定义组件', boardName: board.name, htmlContent: '<p>原有内容</p>' });
+    expect(state.visibleDashboards.value).toEqual([item]);
+    state.setRefreshInterval(item.id, 60);
+    state.toggleWidgetSpan(item.id);
+    expect(item).toMatchObject({ refreshSeconds: 60, span: 2 });
+    state.removeDashboard(item.id);
+    state.removeDashboard('missing');
+    expect(state.activeBoardId.value).toBe(board.id);
+    expect(state.activeDashboard.value).toBeNull();
+    resetDashboardsForTest();
+    expect(useDashboards().activeBoardId.value).toBe(board.id);
+  });
+
+  it.each([['onboarding', 0], ['daily-finance', 3]] as const)('selects and persists the built-in %s tab through the existing selection API', (id, widgetCount) => {
+    const state = useDashboards();
+    state.addBoard();
+    state.selectDashboard(id);
+    expect(state.activeBoardId.value).toBe(id);
+    expect(state.visibleDashboards.value).toHaveLength(widgetCount);
+    resetDashboardsForTest();
+    expect(useDashboards().activeBoardId.value).toBe(id);
+  });
+
+  it('preserves named legacy boards, selected widgets and HTML when adding the built-in tabs', () => {
+    const state = useDashboards();
+    const item = state.addDashboard({ title: '原有研究', boardName: '核心投研看板', htmlContent: '<h1>不可覆盖</h1>' });
+    storage.setItem(storage.key(0)!, JSON.stringify({ dashboards: [item], activeDashboardId: item.id, activeBoardName: '核心投研看板' }));
+    resetDashboardsForTest();
+    const restored = useDashboards();
+    expect(restored.boards.value).toEqual(['看板入门', '每日财经', '核心投研看板']);
+    expect(restored.activeBoardName.value).toBe('核心投研看板');
+    expect(restored.activeDashboard.value).toEqual(item);
+    restored.setActiveBoard('daily-finance');
+    expect(restored.visibleDashboards.value).toEqual([]);
+    restored.selectDashboard(item.id);
+    expect(restored.activeDashboard.value?.htmlContent).toBe('<h1>不可覆盖</h1>');
+  });
+
+  it.each([
+    [{ id: 'onboarding', name: '自定义' }],
+    [{ id: 'a', name: '每日财经' }],
+    [{ id: 'a', name: '' }],
+    [{ id: 'a', name: '看板' }, { id: 'a', name: '看板 2' }],
+    [{ id: 'a', name: '看板' }, { id: 'b', name: '看板' }],
+  ])('reports invalid custom-board metadata without overwriting the stored data (%j)', (...customBoards) => {
+    const state = useDashboards();
+    const key = storage.key(0)!;
+    const raw = JSON.stringify({ dashboards: state.dashboards.value, activeDashboardId: null, customBoards });
+    storage.setItem(key, raw);
+    resetDashboardsForTest();
+    expect(useDashboards().storageError.value).not.toBeNull();
+    expect(useDashboards().boardTabs.value.map((board) => board.id)).toEqual(['onboarding', 'daily-finance']);
+    expect(storage.getItem(key)).toBe(raw);
   });
 
   it('adds a dashboard, copies tags and selects the pinned source on duplicate adds', () => {
@@ -133,10 +235,10 @@ describe('useDashboards', () => {
     const state = useDashboards();
     const risk = state.addDashboard({ title: '持仓风险', boardName: ' 持仓与风险监控 ', sourcePath: '/research/risk.html', span: 2, dataSource: '本地财报模型' });
     const exposure = state.addDashboard({ title: '行业敞口', boardName: '持仓与风险监控' });
-    expect(state.boards.value).toEqual(['核心投研看板', '持仓与风险监控']);
+    expect(state.boards.value).toEqual(['看板入门', '每日财经', '持仓与风险监控']);
     expect(state.activeBoardName.value).toBe('持仓与风险监控');
     expect(state.visibleDashboards.value.map((item) => item.id)).toEqual([risk.id, exposure.id]);
-    state.setActiveBoard('核心投研看板');
+    state.setActiveBoard('daily-finance');
     expect(state.visibleDashboards.value).toHaveLength(3);
     expect(state.activeDashboardId.value).toBe('demo-market-pulse');
     const duplicate = state.addDashboard({ title: '重复收藏', sourcePath: '/research/risk.html' });
@@ -147,8 +249,8 @@ describe('useDashboards', () => {
     state.removeDashboard(risk.id);
     expect(state.activeDashboard.value).toBe(exposure);
     state.removeDashboard(exposure.id);
-    expect(state.activeBoardName.value).toBe('核心投研看板');
-    expect(state.boards.value).toEqual(['核心投研看板']);
+    expect(state.activeBoardName.value).toBe('每日财经');
+    expect(state.boards.value).toEqual(['看板入门', '每日财经']);
   });
 
   it('toggles widget widths independently and defaults old callers to the core board', () => {
@@ -178,18 +280,33 @@ describe('useDashboards', () => {
     expect(risk.lastRefreshedAt).toBe('2026-01-02T00:00:00.000Z');
     expect(exposure.lastRefreshedAt).toBe(risk.lastRefreshedAt);
     expect(risk.pinnedAt).toBe('2026-01-01T00:00:00.000Z');
-    for (const widget of state.dashboards.value.filter((item) => item.boardName === '核心投研看板')) {
+    for (const widget of state.dashboards.value.filter((item) => item.boardName === '每日财经')) {
       expect(widget.lastRefreshedAt).toBe('2026-01-01T00:00:00.000Z');
     }
     resetDashboardsForTest();
     const restored = useDashboards();
-    expect(restored.boards.value).toEqual(['核心投研看板', '持仓与风险监控']);
+    expect(restored.boards.value).toEqual(['看板入门', '每日财经', '持仓与风险监控']);
     expect(restored.activeBoardName.value).toBe('持仓与风险监控');
     expect(restored.activeDashboard.value).toEqual(risk);
     expect(restored.visibleDashboards.value).toEqual([risk, exposure]);
-    restored.setActiveBoard('核心投研看板');
+    restored.setActiveBoard('daily-finance');
     resetDashboardsForTest();
-    expect(useDashboards().activeBoardName.value).toBe('核心投研看板');
+    expect(useDashboards().activeBoardName.value).toBe('每日财经');
+  });
+
+  it('opens onboarding for an empty legacy store and after the last legacy widget is removed', () => {
+    useDashboards();
+    storage.setItem(storage.key(0)!, JSON.stringify({ dashboards: [], activeDashboardId: null, activeBoardName: '核心投研看板' }));
+    resetDashboardsForTest();
+    const state = useDashboards();
+    expect(state.activeBoardId.value).toBe('onboarding');
+    expect(state.activeDashboard.value).toBeNull();
+    const legacy = state.addDashboard({ title: '最后一个旧组件' });
+    state.removeDashboard(legacy.id);
+    expect(state.activeBoardId.value).toBe('onboarding');
+    expect(state.boards.value).toEqual(['看板入门', '每日财经']);
+    resetDashboardsForTest();
+    expect(useDashboards().activeBoardId.value).toBe('onboarding');
   });
 
   it('restores the previous storage format without replacing saved widgets or content', () => {
@@ -223,6 +340,7 @@ describe('useDashboards', () => {
 
   it('ignores operations on missing IDs without disrupting the active dashboard', () => {
     const state = useDashboards();
+    state.setActiveBoard('daily-finance');
     const before = JSON.stringify(state.dashboards.value);
     state.selectDashboard('missing');
     state.setRefreshInterval('missing', 900);
@@ -232,7 +350,7 @@ describe('useDashboards', () => {
     state.setActiveBoard('不存在的看板');
     expect(JSON.stringify(state.dashboards.value)).toBe(before);
     expect(state.activeDashboardId.value).toBe('demo-market-pulse');
-    expect(state.activeBoardName.value).toBe('核心投研看板');
+    expect(state.activeBoardName.value).toBe('每日财经');
   });
 
   it('keeps working in memory when browser storage is unavailable', () => {
@@ -256,7 +374,7 @@ describe('useDashboards', () => {
       const key = storage.key(0)!;
       storage.setItem(key, raw);
       resetDashboardsForTest();
-      expect(useDashboards().activeDashboardId.value).toBe('demo-market-pulse');
+      expect(useDashboards().activeDashboardId.value).toBeNull();
       expect(useDashboards().storageError.value).toContain('无法读取已保存的看板');
       expect(storage.getItem(key)).toBe(raw);
     },
