@@ -1,9 +1,11 @@
 import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from 'vue';
 
-export type YunyanNavTab = 'work' | 'chat' | 'dashboard' | 'tasks';
+export type YunyanNavTab = 'work' | 'chat' | 'dashboard' | 'plugins' | 'skills' | 'tasks';
 
 interface WorkMode {
   navTab: Ref<YunyanNavTab>;
+  appMode: ComputedRef<'work' | 'chat'>;
+  setAppMode: (mode: 'work' | 'chat') => void;
   engineeringMode: Ref<boolean>;
   isOfficeMode: ComputedRef<boolean>;
   setNavTab: (tab: YunyanNavTab) => void;
@@ -22,7 +24,8 @@ function loadWorkMode(): { navTab: YunyanNavTab; engineeringMode: boolean } {
     if (typeof stored !== 'object' || stored === null || Array.isArray(stored)) return defaults;
     const navTab = 'navTab' in stored ? stored.navTab : undefined;
     return {
-      navTab: navTab === 'work' || navTab === 'chat' || navTab === 'dashboard' || navTab === 'tasks'
+      navTab: navTab === 'work' || navTab === 'chat' || navTab === 'dashboard'
+        || navTab === 'plugins' || navTab === 'skills' || navTab === 'tasks'
         ? navTab
         : 'work',
       engineeringMode: 'engineeringMode' in stored && stored.engineeringMode === true,
@@ -36,6 +39,7 @@ export function useWorkMode(): WorkMode {
   if (singleton) return singleton;
   const stored = loadWorkMode();
   const navTab = ref<YunyanNavTab>(stored.navTab);
+  const appMode = computed(() => navTab.value === 'chat' ? 'chat' : 'work');
   const engineeringMode = ref(stored.engineeringMode);
   const isOfficeMode = computed(() => !engineeringMode.value);
 
@@ -55,6 +59,10 @@ export function useWorkMode(): WorkMode {
 
   singleton = {
     navTab,
+    appMode,
+    setAppMode(mode) {
+      navTab.value = mode;
+    },
     engineeringMode,
     isOfficeMode,
     setNavTab(tab) {

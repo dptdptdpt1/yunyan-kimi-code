@@ -33,11 +33,40 @@ describe('useWorkMode', () => {
     const first = useWorkMode();
     const second = useWorkMode();
     expect(second).toBe(first);
-    for (const tab of ['chat', 'dashboard', 'tasks', 'work'] as const) {
+    for (const tab of ['chat', 'dashboard', 'plugins', 'skills', 'tasks', 'work'] as const) {
       first.setNavTab(tab);
       expect(second.navTab.value).toBe(tab);
+      expect(second.appMode.value).toBe(tab === 'chat' ? 'chat' : 'work');
     }
   });
+
+  it.each(['work', 'chat', 'dashboard', 'plugins', 'skills', 'tasks'] as const)(
+    'restores the %s tab and derives its app mode', (tab) => {
+      useWorkMode().setNavTab(tab);
+      resetWorkModeForTest();
+      const restored = useWorkMode();
+      expect(restored.navTab.value).toBe(tab);
+      expect(restored.appMode.value).toBe(tab === 'chat' ? 'chat' : 'work');
+    },
+  );
+
+  it.each(['work', 'chat', 'dashboard', 'plugins', 'skills', 'tasks'] as const)(
+    'switches from %s through Chat and Work without changing engineering mode', (tab) => {
+      const first = useWorkMode();
+      const second = useWorkMode();
+      first.setNavTab(tab);
+      first.setEngineeringMode(true);
+      first.setAppMode('chat');
+      expect(second.navTab.value).toBe('chat');
+      expect(second.appMode.value).toBe('chat');
+      first.setAppMode('work');
+      expect(second.navTab.value).toBe('work');
+      expect(second.appMode.value).toBe('work');
+      expect(second.engineeringMode.value).toBe(true);
+      resetWorkModeForTest();
+      expect(useWorkMode().navTab.value).toBe('work');
+    },
+  );
 
   it('sets and toggles engineering mode while updating office mode', () => {
     const mode = useWorkMode();

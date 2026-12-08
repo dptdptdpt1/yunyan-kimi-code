@@ -24,7 +24,7 @@ export const FINANCE_P0_SCENARIOS: readonly FinanceScenarioTemplate[] = [
   {
     id: 'earnings-report',
     title: '研究报告与财报分析',
-    subtitle: '读懂长篇研报与财报，对比核心财务指标，把关键发现整理为可追溯的交互看板。',
+    subtitle: '速读财报、对比指标，关键结论可溯源',
     category: '深度研究',
     icon: 'file-text',
     badge: '证据可追溯',
@@ -34,7 +34,7 @@ export const FINANCE_P0_SCENARIOS: readonly FinanceScenarioTemplate[] = [
   {
     id: 'financial-modeling',
     title: '财务建模与估值分析',
-    subtitle: '从历史财务数据到盈利预测与 DCF 估值，交付可复核的 Excel 模型及三表勾稽结果。',
+    subtitle: '盈利预测与 DCF 估值，三表自动勾稽',
     category: '模型与估值',
     icon: 'histogram',
     badge: '自动勾稽',
@@ -44,7 +44,7 @@ export const FINANCE_P0_SCENARIOS: readonly FinanceScenarioTemplate[] = [
   {
     id: 'industry-graph',
     title: '产业链图谱问答',
-    subtitle: '沿上下游供应链探索产业关系，梳理核心受益标的，并保留每条图路径的证据。',
+    subtitle: '梳理上下游关系，发现核心受益标的',
     category: '产业洞察',
     icon: 'tree-view',
     badge: '只读查询',
@@ -54,7 +54,7 @@ export const FINANCE_P0_SCENARIOS: readonly FinanceScenarioTemplate[] = [
   {
     id: 'research-kb',
     title: '投研知识库问答',
-    subtitle: '围绕本地研报与公告持续追问，让每个关键回答都能回到原文页码与段落。',
+    subtitle: '追问研报与公告，回答直达原文证据',
     category: '知识检索',
     icon: 'search',
     badge: '原文溯源',
@@ -66,6 +66,45 @@ export const FINANCE_P0_SCENARIOS: readonly FinanceScenarioTemplate[] = [
 export const YUNYAN_NAV_TABS = [
   { id: 'work', label: '投研工作台', icon: 'folder' },
   { id: 'chat', label: 'Chat 模式', icon: 'side-chat' },
-  { id: 'dashboard', label: '投研看板', icon: 'histogram' },
-  { id: 'tasks', label: '任务中心', icon: 'check-list' },
+  { id: 'dashboard', label: '金融看板', icon: 'histogram' },
+  { id: 'plugins', label: '插件中心', icon: 'plugin' },
+  { id: 'skills', label: '技能库', icon: 'skill' },
+  { id: 'tasks', label: '定时任务', icon: 'clock' },
 ] as const satisfies readonly { id: YunyanNavTab; label: string; icon: IconName }[];
+
+export const YUNYAN_WORK_SIDEBAR_TABS = YUNYAN_NAV_TABS.filter(
+  (tab) => tab.id !== 'work' && tab.id !== 'chat',
+);
+
+export const KHA_FEATURED_FINANCE_AGENTS = [
+  {
+    id: 'agent_01m34x68nge6d8t2kcmethdmtp',
+    name: '金融深度研究助手',
+    description: 'Word 深度研报 + 投研 PPT',
+    icon: 'microscope',
+  },
+  {
+    id: 'agent_01m34x5ygre7gbx8da8tws9yve',
+    name: '金融投研建模助手',
+    description: '可编辑 Excel 财务模型',
+    icon: 'histogram',
+  },
+  {
+    id: 'agent_01m1bdeqtgf8wscmw8vtsra3te',
+    name: '金融投资分析助手',
+    description: 'A/港/美股估值与组合风控',
+    icon: 'target',
+  },
+  {
+    id: 'agent_01m34x6haxed0ay43sbkwbsb6e',
+    name: '金融晨报监控助手',
+    description: '持仓早报与财报点评',
+    icon: 'clock',
+  },
+  {
+    id: 'agent_01kzb7rbrbe4gtq3rpa86m97rp',
+    name: 'PPT 助手',
+    description: '高保真可编辑 .pptx',
+    icon: 'file-text',
+  },
+] as const satisfies readonly { id: string; name: string; description: string; icon: IconName }[];
