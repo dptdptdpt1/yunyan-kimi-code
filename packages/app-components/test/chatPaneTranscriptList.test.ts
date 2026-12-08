@@ -55,6 +55,7 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ChatTurn } from '@moonshot-ai/app-core/client/types';
 import { useTranscriptScroll, useTurnFolding, type TranscriptScroll } from '@moonshot-ai/app-client/composables';
 import ChatPane from '../src/chat/ChatPane.vue';
+import KimiMascot from '../src/KimiMascot.vue';
 
 const turns = [
   { id: 'u1', role: 'user', no: 1, text: 'Question' },
@@ -69,12 +70,12 @@ let app: App | null = null;
 let host: HTMLDivElement;
 let scroll: TranscriptScroll;
 
-function mount(windowed: boolean): void {
+function mount(windowed: boolean, withLeading = false): void {
   app = createApp({
     setup() {
       if (windowed) scroll = useTranscriptScroll({ sessionId: () => 's1' });
       return () => h('div', { ref: (el: unknown) => windowed && scroll.bindScroller(el as HTMLElement | null) }, [
-        h('div', [h(ChatPane, { turns, sessionId: 's1', windowHistory: true, historyState: new Map() })]),
+        h('div', [h(ChatPane, { turns, sessionId: 's1', windowHistory: true, historyState: new Map() }, withLeading ? { 'assistant-leading': () => h(KimiMascot, { animated: false }) } : {})]),
       ]);
     },
   });
@@ -101,6 +102,17 @@ afterEach(() => {
 });
 
 describe('ChatPane with the transcript list', () => {
+  it('renders the optional assistant identity without creating an animation canvas or replacing message content', async () => {
+    mount(true, true);
+    await nextTick();
+    expect(host.querySelectorAll('.a-leading')).toHaveLength(1);
+    expect(host.querySelector('.a-leading svg')).not.toBeNull();
+    expect(host.querySelector('.a-leading canvas')).toBeNull();
+    expect(host.querySelector('.u-turn .a-leading')).toBeNull();
+    expect(host.querySelector('[data-turn-id="a1"]')?.textContent).toContain('Final answer');
+    expect(host.querySelector('[data-turn-id="u1"]')?.textContent).toContain('Question');
+  });
+
   it('renders one virtual list with static block lists and row and block keys', async () => {
     mount(true);
     await nextTick();

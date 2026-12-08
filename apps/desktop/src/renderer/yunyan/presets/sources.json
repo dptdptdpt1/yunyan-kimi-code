@@ -1,0 +1,83 @@
+{
+  "application": "Kimi",
+  "version": "3.2.31",
+  "build": "3.2.31.39",
+  "widgets": {
+    "onboarding/tools-tile": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/tools-tile.html",
+      "sha256": "e01d43ff87e7a067800a71e3cf797dc060ac7ccfaf5e2d2391f36d5fedb360da"
+    },
+    "onboarding/starter-banner": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/starter-banner.html",
+      "sha256": "8578b898041fea78ac367231af1633bad709def95d063654b29a3c6dccbb7ea7"
+    },
+    "onboarding/template-finance": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/template-finance.html",
+      "sha256": "92e8c413e565ffd28ad6170acac27f492009330502f0167701ebc386ef6cce02"
+    },
+    "onboarding/template-efficiency": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/template-efficiency.html",
+      "sha256": "ce957246d4bffeb2f38de88ffc383d2be809546714255d2cb27d41a006006773"
+    },
+    "onboarding/template-cool": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/template-cool.html",
+      "sha256": "142099bf3a547bccd51dc85a40aeeef3fdbcda4a9b0584e427c4ed00870045cc"
+    },
+    "onboarding/clone-prompt": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/clone-prompt.html",
+      "sha256": "fcccc73f1ddd40d4965db0418742eb72770206ae506671eead6e0282a3ff288e"
+    },
+    "onboarding/compose-tile": {
+      "source": "dashboard-tutorial@2/zh-CN/widgets/compose-tile.html",
+      "sha256": "9c4ed118889328a79624e64a09ef9950a8954c57e02f3c7b62d1ae68adaa9430"
+    },
+    "daily-finance/market-pulse": {
+      "source": "user-starter-canvas@2/zh-CN/widgets/market-pulse.html",
+      "sha256": "731b45e35cb4afa12ca7c881e1633cf9d501a4e38422b741496afc23c4ff830b"
+    },
+    "daily-finance/market-sentiment": {
+      "source": "user-starter-canvas@2/zh-CN/widgets/market-sentiment.html",
+      "sha256": "e3643b7b144b88fa08ed7d2496a720b67b4d4d70ea83919bc3572b24432ce800"
+    },
+    "daily-finance/k-station": {
+      "source": "user-starter-canvas@2/zh-CN/widgets/k-station.html",
+      "sha256": "7600e1750b22a1f21aa178d248e45692c952ea8a89d2488a6ffe667c8861fb3d"
+    },
+    "daily-finance/heat-wall": {
+      "source": "user-starter-canvas@2/zh-CN/widgets/heat-wall.html",
+      "sha256": "cbb2beee2870a34662a85aa03c2e2166e3a32fd9e9d07b75df36c898fb1a0b44"
+    },
+    "daily-finance/index-tape": {
+      "source": "user-starter-canvas@2/zh-CN/widgets/index-tape.html",
+      "sha256": "fe6d6628bc2cd7eff09c0ab39dac04280288e28762a4f020432750d27e32a169"
+    },
+    "productivity/todo-habits": {
+      "source": "personal-efficiency-canvas@2/zh-CN/widgets/todo-habits.html",
+      "sha256": "7b00e609a1c1342eb7d46f3734d2f4b9bbd4ba93244bd72835c2fef32a378ce7"
+    },
+    "productivity/pomodoro": {
+      "source": "personal-efficiency-canvas@2/zh-CN/widgets/pomodoro.html",
+      "sha256": "1cd2e6f4ce8dd8c825837ffa271607179fe0922aa0d181b67897f13ea0272391"
+    },
+    "productivity/storage": {
+      "source": "personal-efficiency-canvas@2/zh-CN/widgets/storage.html",
+      "sha256": "a7effd7e003abf0847b5fdeb67e759338511cb432ab09a2603c3d5d3934ecfa3"
+    },
+    "productivity/run-health": {
+      "source": "personal-efficiency-canvas@2/zh-CN/widgets/run-health.html",
+      "sha256": "6910865e03672b70e5bdd6b3aaecf448de162f9b6b8aa36505bbfc5d170f52e5"
+    },
+    "cool-stuff/music-player": {
+      "source": "cool-stuff-canvas@2/zh-CN/widgets/music-player.html",
+      "sha256": "b42d80985434e5df7bc2f2d247d79779cb793c4bfb63f52a2bfce878ab31ae1b"
+    },
+    "cool-stuff/history-today": {
+      "source": "cool-stuff-canvas@2/zh-CN/widgets/history-today.html",
+      "sha256": "ddd70da1f6169f04775dc4e18e412635b6febfeb44c491bd9774d257c5a31c98"
+    },
+    "cool-stuff/beetbox": {
+      "source": "cool-stuff-canvas@2/zh-CN/widgets/beetbox.html",
+      "sha256": "a6dc5cc0c3085930823cd804a7bb0ddf34eea3298c7a35aa1fd9877aba8bc4ca"
+    }
+  }
+}

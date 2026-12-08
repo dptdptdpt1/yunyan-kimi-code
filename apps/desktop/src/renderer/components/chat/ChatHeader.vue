@@ -315,11 +315,11 @@ const isDev = import.meta.env.DEV;
 </script>
 
 <template>
-  <header class="chat-header" :class="{ 'macos-desktop': isMacosDesktop }">
-    <div class="ch-id">
-      <span v-if="isDev" class="ch-dev" :title="t('header.devBadge')">DEV</span>
-      <span v-if="workspaceName" class="ch-ws">{{ workspaceName }}</span>
-      <span v-if="workspaceName && sessionTitle" class="ch-sep">/</span>
+  <header class="chat-header" :class="{ 'macos-desktop': isMacosDesktop, 'office-header': !engineeringMode }">
+    <div v-if="engineeringMode || renaming" class="ch-id">
+      <span v-if="engineeringMode && isDev" class="ch-dev" :title="t('header.devBadge')">DEV</span>
+      <span v-if="engineeringMode && workspaceName" class="ch-ws">{{ workspaceName }}</span>
+      <span v-if="engineeringMode && workspaceName && sessionTitle" class="ch-sep">/</span>
       <input
         v-if="renaming"
         ref="renameInputRef"
@@ -339,16 +339,18 @@ const isDev = import.meta.env.DEV;
     </div>
 
     <IconButton
+      v-if="engineeringMode || !renaming"
       ref="kebabRef"
       class="ch-act-more"
-      :class="{ open: menuOpen }"
-      :label="t('header.options')"
+      :class="{ open: menuOpen, 'ch-title-trigger': !engineeringMode }"
+      :label="!engineeringMode && sessionTitle ? sessionTitle : t('header.options')"
       :tooltip="t('header.options')"
       :aria-expanded="menuOpen"
       aria-haspopup="menu"
       @click.stop="toggleMenu($event)"
     >
-      <Icon name="dots-horizontal" size="sm" />
+      <span v-if="!engineeringMode" class="ch-ses">{{ sessionTitle }}</span>
+      <Icon :name="engineeringMode ? 'dots-horizontal' : 'chevron-down'" size="sm" />
     </IconButton>
 
     <Transition name="ui-menu-pop">
@@ -415,16 +417,15 @@ const isDev = import.meta.env.DEV;
 
     <div class="ch-spacer" />
 
-    <button v-if="!engineeringMode" class="ch-artifacts" type="button" :aria-expanded="artifactsOpen" @click="emit('toggleArtifacts')">
+    <IconButton v-if="!engineeringMode" class="ch-artifacts" label="产物" tooltip="产物" :aria-expanded="artifactsOpen" @click="emit('toggleArtifacts')">
       <Icon name="file" size="sm" />
-      产物
       <span v-if="artifactsCount && artifactsCount > 0" class="ch-artifacts-count">{{ artifactsCount }}</span>
-    </button>
+    </IconButton>
 
     <!-- Open workspace in editor/terminal; the pill self-hides on an empty
          service catalog (the no-bridge degradation). -->
     <OpenInMenu
-      v-if="panelRoot && workspacesStore().isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
+      v-if="engineeringMode && panelRoot && workspacesStore().isLocalWorkspace && client.activeSessionEnvironment.value !== 'invalid'"
       :work-dir="panelRoot"
     />
 
@@ -446,6 +447,12 @@ const isDev = import.meta.env.DEV;
 </template>
 
 <style scoped>
+.chat-header.office-header { height: 44px; gap: 2px; padding: 2px 8px; border-bottom-color: transparent; background: var(--color-surface); }
+.chat-header.office-header .ch-title-trigger { width: auto; max-width: min(60%, 480px); height: 28px; padding: 4px 6px; gap: 4px; border-radius: 8px; }
+.chat-header.office-header .ch-title-trigger .ch-ses { font-size: 14px; line-height: 20px; font-weight: 400; }
+.chat-header.office-header .ch-title-trigger :deep(svg) { width: 12px; height: 12px; color: var(--color-text-faint); }
+.chat-header.office-header .ch-artifacts, .chat-header.office-header .ch-session-info { position: relative; width: 26px; height: 26px; padding: 0; border-radius: 6px; }
+.chat-header.office-header .ch-artifacts-count { position: absolute; top: -4px; right: -4px; font-size: 9px; }
 .ch-artifacts { display: inline-flex; align-items: center; gap: var(--space-1); flex: none; padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); cursor: pointer; -webkit-app-region: no-drag; }
 .ch-artifacts:hover, .ch-artifacts[aria-expanded='true'] { background: var(--color-hover); color: var(--color-accent); }
 .ch-artifacts-count { padding: 0 var(--space-1); border-radius: var(--radius-full); background: var(--color-hover); font-size: var(--text-xs); }

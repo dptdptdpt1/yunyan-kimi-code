@@ -33,8 +33,20 @@ export function useSessionInfoLayout(input: {
   activeSessionId: Ref<string | undefined>;
   rightPanelOpen: Ref<boolean>;
   eligible: Ref<boolean>;
+  engineeringMode?: Readonly<Ref<boolean>>;
 }) {
-  const enabled = ref(loadSessionInfoPanelEnabled());
+  const storedEnabled = ref(loadSessionInfoPanelEnabled());
+  const officeEnabled = ref(false);
+  const enabled = computed({
+    get: () => input.engineeringMode?.value === false ? officeEnabled.value : storedEnabled.value,
+    set: (value: boolean) => {
+      if (input.engineeringMode?.value === false) officeEnabled.value = value;
+      else {
+        storedEnabled.value = value;
+        saveSessionInfoPanelEnabled(value);
+      }
+    },
+  });
   const rightPanelCollapsed = ref(false);
   const floatingExpanded = ref(false);
   const switching = useContextSwitchFrame(input.activeSessionId);
@@ -77,6 +89,10 @@ export function useSessionInfoLayout(input: {
   watch(mode, () => {
     floatingExpanded.value = false;
   }, { flush: 'sync' });
+  watch(() => input.engineeringMode?.value, () => {
+    floatingExpanded.value = false;
+    rightPanelCollapsed.value = input.rightPanelOpen.value;
+  }, { flush: 'sync' });
 
   const visible = computed(() => sessionInfoPanelVisible({
     enabled: mode.value === 'sidebar' ? enabled.value : floatingExpanded.value,
@@ -87,13 +103,11 @@ export function useSessionInfoLayout(input: {
   function toggle(): void {
     if (!input.rightPanelOpen.value && mode.value === 'sidebar') {
       enabled.value = !enabled.value;
-      saveSessionInfoPanelEnabled(enabled.value);
       return;
     }
     if (input.rightPanelOpen.value) {
       if (!enabled.value) {
         enabled.value = true;
-        saveSessionInfoPanelEnabled(true);
       }
       if (mode.value === 'floating') {
         const expand = rightPanelCollapsed.value || !floatingExpanded.value;

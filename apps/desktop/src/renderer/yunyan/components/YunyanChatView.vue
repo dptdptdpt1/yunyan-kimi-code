@@ -2,7 +2,7 @@
 import { computed, nextTick, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { KimiCodeWordmark } from '@moonshot-ai/app-components';
-import { Button, Icon, Select, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, Select, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
 import type { KhaArtifact } from '../../api/khaClient';
 import { useKhaChat } from '../composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
@@ -27,7 +27,7 @@ const {
 const { setNavTab } = useWorkMode();
 const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-const composerInput = ref<HTMLTextAreaElement>();
+const composerInput = ref<InstanceType<typeof Textarea>>();
 const messageList = ref<HTMLElement>();
 const followLatest = ref(true);
 const busyArtifacts = ref(new Set<string>());
@@ -188,10 +188,12 @@ watch(configRevision, () => {
     </div>
 
     <form class="composer" @submit.prevent="submit">
-      <textarea
+      <Textarea
         ref="composerInput"
         v-model="draft"
-        rows="2"
+        :rows="1"
+        autosize
+        :resize="false"
         aria-label="研究任务"
         placeholder="输入研究问题，或选择下方金融专家…"
         @keydown="onKeydown"
@@ -242,17 +244,17 @@ button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-ac
 button:disabled { opacity: 0.5; cursor: default; }
 .agent-picker { flex: 0 1 auto; max-width: calc(100% - 90px); min-width: 0; margin-right: auto; }
 .agent-picker :deep(.ui-select) { width: auto; }
-.agent-picker :deep(.ui-select__trigger) { border-color: transparent; border-radius: 999px; padding: 0 8px; font-size: 11px; }
+.agent-picker :deep(.ui-select__trigger) { border-color: transparent; border-radius: 999px; padding: 0 8px; font-size: 14px; line-height: 20px; }
 .message-list { flex: 1; min-height: 0; overflow: auto; padding: 16px max(24px, calc((100% - 780px) / 2)); scrollbar-gutter: stable; }
 .chat-wordmark { display: flex; align-items: center; flex: none; margin: 0 auto 32px; width: 160px; height: 56px; color: var(--color-text); }
-.chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0; }
+.chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0 60px; }
 .chat-home > * { flex-shrink: 0; }
 .chat-home .composer { width: min(768px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }
 .chat-home .connection-notice, .chat-home .error-banner { order: 1; width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
-.plugin-tray { display: flex; align-items: center; gap: 9px; width: min(744px, calc(100% - 64px)); margin: -8px auto 0; padding: 15px 16px 9px; border: 0; border-radius: 0 0 18px 18px; background: var(--color-well); color: var(--color-text-muted); font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
-.plugin-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.plugin-tray { display: flex; align-items: center; gap: 9px; width: min(744px, calc(100% - 64px)); min-height: 56px; margin: -8px auto 0; padding: 16px 16px 8px; border: 0; border-radius: 0 0 18px 18px; background: var(--color-well); color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
+.plugin-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
 .expert-shortcuts { display: flex; justify-content: safe center; gap: 12px; max-width: calc(100% - 40px); margin: 32px auto 0; padding: 2px; overflow-x: auto; }
-.expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: .5px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
 .history-notice { color: var(--color-text-faint); font-size: 12px; }
 .message { margin: 0 0 28px; overflow-wrap: anywhere; line-height: 1.7; }
@@ -278,9 +280,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .error-banner span { flex: 1; min-width: 0; }
 .composer { flex: none; margin: 8px max(20px, calc((100% - 800px) / 2)) 20px; border: 1px solid var(--color-line); border-radius: 20px; background: var(--color-surface-raised); box-shadow: 0 4px 20px rgb(0 0 0 / 3%); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--color-text-faint) 50%, var(--color-line)); }
-.composer textarea { display: block; box-sizing: border-box; width: 100%; max-height: 200px; resize: vertical; border: none; border-radius: 20px; padding: 16px; background: transparent; color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 1.6; }
-.composer textarea::placeholder { color: var(--color-text-faint); }
-.composer-actions { display: flex; align-items: center; gap: 8px; padding: 6px 12px 12px; }
+.composer :deep(textarea) { display: block; box-sizing: border-box; width: 100%; min-height: 64px; max-height: 200px; overflow-y: auto; resize: none; border: none; border-radius: 20px; padding: 16px; background: transparent; color: var(--color-text); font: inherit; font-size: 14px; line-height: 20px; box-shadow: none; }
+.composer :deep(textarea:focus) { outline: none; box-shadow: none; }
+.composer :deep(textarea::placeholder) { color: var(--color-text-faint); }
+.composer-actions { display: flex; align-items: center; gap: 8px; padding: 4px 8px 8px; }
 .send-button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--color-text); color: var(--color-surface); cursor: pointer; }
 @container (max-width: 440px) {
   .message-list { padding: 12px; }

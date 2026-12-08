@@ -13,6 +13,7 @@ import { initClientApi, resetClientApi } from '../../../../packages/app-client/s
 import { createFakeKimiWebApi } from '../../../../packages/app-client/src/testing/fakeKimiWebApi';
 import ChatHeader from '../../src/renderer/components/chat/ChatHeader.vue';
 import ConversationPane from '../../src/renderer/components/chat/ConversationPane.vue';
+import { resetWorkModeForTest, useWorkMode } from '../../src/renderer/yunyan/composables/useWorkMode';
 import { panelTabProps, type PanelAdapterCtx } from '../../src/renderer/components/panel/panelAdapters';
 
 const mocks = vi.hoisted(() => ({
@@ -247,6 +248,7 @@ beforeAll(() => {
 });
 
 beforeEach(() => {
+  useWorkMode().setEngineeringMode(true);
   vi.stubGlobal('WebSocket', undefined);
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   initClientApi(createFakeKimiWebApi());
@@ -272,9 +274,33 @@ afterEach(() => {
   workspacesStore().storedActiveWorkspaceId = null;
   filesStore().fileTreeRootByWorkspace = {};
   resetClientApi();
+  resetWorkModeForTest();
+  localStorage.removeItem('yunyan.work-mode');
 });
 
 describe('session panel roots', () => {
+  it('uses the task title as the Work menu trigger and restores engineering controls when switching modes', async () => {
+    sessionsStore().setActiveSessionId('wt');
+    useWorkMode().setEngineeringMode(false);
+    mountHeader();
+    await nextTick();
+    const trigger = host.querySelector<HTMLButtonElement>('.ch-title-trigger')!;
+    expect(trigger.textContent).toContain('wt');
+    expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
+    expect(host.querySelector('.ch-dev')).toBeNull();
+    expect(host.querySelector('.ch-ws')).toBeNull();
+    expect(host.querySelector('.open-in')).toBeNull();
+    expect(host.querySelector('.ch-artifacts')).not.toBeNull();
+    trigger.click();
+    await nextTick();
+    expect(trigger.getAttribute('aria-expanded')).toBe('true');
+    useWorkMode().setEngineeringMode(true);
+    await nextTick();
+    expect(host.querySelector('.ch-title-trigger')).toBeNull();
+    expect(host.querySelector('.ch-ws')?.textContent).toBe('repo');
+    expect(host.querySelector('.open-in')?.getAttribute('data-work-dir')).toBe('/repo-wt');
+  });
+
   it('gives the file tree, diff picker, terminal and Open In the same root for each session', async () => {
     sessionsStore().setActiveSessionId('wt');
     mountHeader();

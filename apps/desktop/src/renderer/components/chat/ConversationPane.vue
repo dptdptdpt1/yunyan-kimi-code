@@ -25,7 +25,7 @@ import WorkspaceHome from './WorkspaceHome.vue';
 import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
 import TranscriptSearch from './TranscriptSearch.vue';
-import { KimiCodeWordmark, KimiMascotPeek } from '@moonshot-ai/app-components';
+import { KimiCodeWordmark, KimiMascot, KimiMascotPeek } from '@moonshot-ai/app-components';
 import { CreateEnvironmentPicker, CreateSourceBranchPicker } from '@moonshot-ai/app-components';
 import { Icon, Menu, MenuItem, MenuSearch, menuNavigationIndex, Spinner, Tooltip, useImeComposition } from '@moonshot-ai/app-ui';
 import { filterWorkspaces } from '@moonshot-ai/app-core/lib';
@@ -99,7 +99,7 @@ const emit = defineEmits<{
   editMessage: [payload: { text: string; attachments?: TurnAttachment[]; snapshot?: ComposerDocumentSnapshot; turnId: string }];
   quoteAction: [payload: SelectionActionPayload];
   screenshot: [];
-  selectWorkspace: [workspaceId: string];
+  selectWorkspace: [workspaceId: string | null];
   addWorkspace: [];
   openPr: [url: string];
   openDiff: [root: string];
@@ -204,6 +204,7 @@ const {
   activeSessionId: computed(() => props.sessionId),
   rightPanelOpen: computed(() => props.rightPanelOpen === true),
   eligible: sessionInfoEligible,
+  engineeringMode,
 });
 
 function onRejectTrust(): void {
@@ -868,7 +869,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile, 'office-home': !engineeringMode && turns.length === 0 && !sessionLoading }">
+  <section ref="conversationRootRef" class="con" :class="{ mobile, 'office-conversation': !engineeringMode, 'office-home': !engineeringMode && turns.length === 0 && !sessionLoading }">
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :artifacts-open="artifactsOpen"
@@ -945,7 +946,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
                     @click.stop="toggleWsPick"
                   >
                     <WorkspaceIcon :host-id="activeHostId" status="all" />
-                    <span class="ws-chip-name">{{ engineeringMode ? activeWorkspaceLabel : '选择项目' }}</span>
+                    <span class="ws-chip-name">{{ activeWorkspaceLabel || '选择项目' }}</span>
                     <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
@@ -971,6 +972,10 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
                     @keydown.stop
                   />
                   <div class="ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
+                    <MenuItem v-if="!engineeringMode" class="ws-row ws-unscoped" role="option" :selected="activeWorkspaceId === null" description="使用独立任务目录，无需关联已有项目" @click.stop="closeWsPick(); emit('selectWorkspace', null)">
+                      <template #icon><Icon name="message" size="sm" /></template>
+                      不使用项目
+                    </MenuItem>
                     <MenuItem
                       v-for="w in filteredWorkspaces"
                       :key="w.id"
@@ -1087,6 +1092,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
               @reorder-queue="handleReorderQueue"
               @steer-queued="emit('steerQueued', $event)"
             >
+              <template v-if="!engineeringMode" #assistant-leading><KimiMascot class="work-message-avatar" :animated="false" /></template>
               <template v-if="supportsReplyFeedback" #assistant-reply-actions="{ turn }">
                 <TurnFeedbackActions :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
@@ -1102,6 +1108,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
         v-if="!(turns.length === 0 && !sessionLoading)"
         :ref="bindChatDock"
         :interrupt-armed="escInterruptArmed"
+        :placeholder-text="engineeringMode ? undefined : '尽管问，或做个任务...'"
         :style="chatDockStyle"
         :session-plans="sessionPlans"
         :dock-panel="dockPanel"
@@ -1139,6 +1146,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
         <template #notice>
           <HostNotice class="dock-host-notice" :host-id="activeHostId" />
         </template>
+        <template v-if="!engineeringMode" #footer><p class="work-composer-footer">内容由AI生成，请仔细甄别</p></template>
       </ChatDock>
       <JumpToBottomPill
         :show="showPill && turns.length > 0"
@@ -1193,6 +1201,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
 </template>
 
 <style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
+<style scoped src="../../yunyan/components/work-conversation.css"></style>
 <style scoped>
 .con {
   --read-max: 760px;

@@ -6,6 +6,7 @@ import {
   Dialog,
   EmptyState,
   Icon,
+  IconButton,
   Input,
   SegmentedControl,
   Spinner,
@@ -22,6 +23,9 @@ import PluginRow from './PluginRow.vue';
 import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import { pluginErrorMessage } from './pluginErrorMessage';
 import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
+
+const props = withDefaults(defineProps<{ presentation?: 'settings' | 'work'; customInstallLabel?: string }>(), { presentation: 'settings' });
+const isWork = computed(() => props.presentation === 'work');
 
 const emit = defineEmits<{
   detailsChange: [name: string | undefined];
@@ -65,6 +69,7 @@ type PluginView = 'marketplace' | 'installed';
 const activeView = ref<PluginView>('marketplace');
 const selectedRowId = ref<string | null>(null);
 const search = ref('');
+const searchInput = ref<InstanceType<typeof Input>>();
 const customOpen = ref(false);
 const customSource = ref('');
 const panelRef = ref<HTMLElement | null>(null);
@@ -115,6 +120,16 @@ const installedSections = computed(() => [
   { key: 'marketplace', title: t('settings.plugins.marketplaceGroup'), rows: installedGroups.value.marketplace },
 ]);
 
+const workSections = computed(() => [
+  { key: 'installed', title: t('settings.plugins.installed'), rows: installedRows.value.filter(matchesSearch), view: 'installed' as const },
+  ...marketplaceSections.value.map((section) => ({ ...section, view: 'marketplace' as const })),
+]);
+const workCategory = ref('installed');
+function selectWorkCategory(key: string): void {
+  workCategory.value = key;
+  panelRef.value?.querySelector<HTMLElement>(`[data-category="${key}"]`)?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
 const customBusy = computed(() => state.busy[busyKey(CUSTOM_INSTALL_ROW_ID, 'install')] === true);
 const customError = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INSTALL_ROW_ID], t));
 
@@ -130,7 +145,8 @@ async function submitCustom(): Promise<void> {
   }
 }
 
-async function openDetails(row: PluginViewModel): Promise<void> {
+async function openDetails(row: PluginViewModel, view: PluginView = activeView.value): Promise<void> {
+  activeView.value = view;
   detailsReturnRowId = row.id;
   customOpen.value = false;
   selectedRowId.value = selectionId(row, activeView.value);
@@ -147,7 +163,7 @@ async function closeDetails(): Promise<void> {
     ...(panelRef.value?.querySelectorAll<HTMLButtonElement>('[data-plugin-row]') ?? []),
   ].find((button) => button.dataset.pluginRow === detailsReturnRowId);
   const selectedTab = panelRef.value?.querySelector<HTMLButtonElement>(
-    '[role="tab"][aria-selected="true"]',
+    '[role="tab"][aria-selected="true"], .pp-categories [aria-pressed="true"]',
   );
   (rowButton ?? selectedTab)?.focus();
   detailsReturnRowId = null;
@@ -164,7 +180,10 @@ defineExpose({ closeDetails });
 
     <template v-if="selectedRow === undefined">
       <div class="pp-toolbar">
-        <SegmentedControl
+        <nav v-if="isWork" class="pp-categories" :aria-label="t('settings.tabs.plugins')">
+          <button v-for="section in workSections" :key="section.key" type="button" :aria-pressed="workCategory === section.key" @click="selectWorkCategory(section.key)">{{ section.title }}</button>
+        </nav>
+        <SegmentedControl v-else
           :model-value="activeView"
           :options="viewOptions"
           size="sm"
@@ -173,22 +192,24 @@ defineExpose({ closeDetails });
         <div class="pp-tools">
           <div
             class="pp-search"
-            :class="{ 'pp-search--hidden': activeView !== 'marketplace' }"
-            :aria-hidden="activeView !== 'marketplace'"
-            :inert="activeView === 'marketplace' ? undefined : true"
+            :class="{ 'pp-search--hidden': !isWork && activeView !== 'marketplace' }"
+            :aria-hidden="!isWork && activeView !== 'marketplace'"
+            :inert="isWork || activeView === 'marketplace' ? undefined : true"
           >
             <Icon name="search" size="sm" class="pp-search-icon" />
             <Input
+              ref="searchInput"
               v-model="search"
               size="sm"
-              :disabled="activeView !== 'marketplace'"
+              :disabled="!isWork && activeView !== 'marketplace'"
               :placeholder="t('settings.plugins.searchPlaceholder')"
               :aria-label="t('settings.plugins.searchPlaceholder')"
             />
+            <IconButton v-if="search" class="pp-search-clear" size="xs" :label="t('sidebar.searchClear')" @click="search = ''; searchInput?.focus()"><Icon name="close" size="sm" /></IconButton>
           </div>
           <Button size="sm" variant="ghost" @click="customOpen = true">
             <Icon name="plus" size="md" />
-            {{ t('settings.plugins.customInstall') }}
+            {{ customInstallLabel ?? t('settings.plugins.customInstall') }}
           </Button>
         </div>
       </div>
@@ -260,7 +281,16 @@ defineExpose({ closeDetails });
     />
 
     <template v-else>
-      <div v-if="activeView === 'marketplace'" class="pp-view">
+      <div v-if="isWork" class="pp-view">
+        <section v-for="section in workSections" :key="section.key" class="pp-section" :data-category="section.key">
+          <h3 v-if="section.key !== 'installed'" class="sec-title">{{ section.title }}</h3>
+          <div v-if="section.rows.length" class="settings-group">
+            <PluginRow v-for="row in section.rows" :key="row.id" :row="row" @details="openDetails(row, section.view)" @installed="onPluginInstalled" />
+          </div>
+          <EmptyState v-else :title="t(search.trim() ? 'settings.plugins.searchEmpty' : section.key === 'installed' ? 'settings.plugins.installedEmpty' : 'settings.plugins.empty')" />
+        </section>
+      </div>
+      <div v-else-if="activeView === 'marketplace'" class="pp-view">
         <section
           v-for="section in marketplaceSections"
           v-show="section.rows.length > 0"
@@ -323,6 +353,10 @@ defineExpose({ closeDetails });
 <style scoped src="./settings-common.css"></style>
 
 <style scoped>
+.pp-categories { display: flex; gap: 8px; overflow-x: auto; }
+.pp-categories button { flex: none; height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; cursor: pointer; }
+.pp-categories button[aria-pressed="true"] { background: var(--color-well); color: var(--color-text); }
+.pp-categories button:hover { background: var(--color-hover); }
 .plugins-panel {
   display: flex;
   flex-direction: column;
@@ -382,6 +416,8 @@ defineExpose({ closeDetails });
 .pp-search :deep(.ui-input) {
   padding-left: 30px;
 }
+.pp-search:has(.pp-search-clear) :deep(.ui-input) { padding-right: 28px; }
+.pp-search-clear { position: absolute; right: 4px; top: 50%; transform: translateY(-50%); color: var(--color-text-faint); }
 
 .pp-custom-form {
   display: flex;

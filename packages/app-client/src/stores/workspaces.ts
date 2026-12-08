@@ -297,7 +297,9 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     () => new Set(workspacesView.value.filter((w) => !hostsStore().unavailable(w.hostId)).map((w) => w.id)),
   );
 
+  const unscopedDraft = ref(false);
   const activeWorkspaceId = computed<string | null>(() => {
+    if (unscopedDraft.value) return null;
     const id = storedActiveWorkspaceId.value;
     if (id && visibleWorkspaceIds.value.has(id)) return id;
     return workspacesView.value.find((w) => !hostsStore().unavailable(w.hostId))?.id ?? null;
@@ -457,6 +459,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   }
 
   function selectWorkspace(id: string): void {
+    unscopedDraft.value = false;
     storedActiveWorkspaceId.value = id;
     saveActiveWorkspace(id);
   }
@@ -502,6 +505,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
   }
 
   function clearWorkspaces(): void {
+    unscopedDraft.value = false;
     workspaces.value = [];
   }
 
@@ -710,6 +714,15 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     return true;
   }
 
+  function openUnscopedDraft(): void {
+    unscopedDraft.value = true;
+    storedActiveWorkspaceId.value = null;
+    safeRemove(STORAGE_KEYS.activeWorkspace);
+    promptStore().setDraftEntry('newChat');
+    clearActiveSession();
+    filesStore().clearFileDiff();
+  }
+
   function openNewSessionDraft(): boolean {
     const wsId = activeWorkspaceId.value;
     if (wsId && openWorkspaceDraft(wsId, { entry: 'newChat' })) return true;
@@ -880,6 +893,7 @@ export const useWorkspacesStore = defineStore('kimi.workspaces', () => {
     clearActiveSession,
     openWorkspaceDraft,
     openNewSessionDraft,
+    openUnscopedDraft,
     defaultCreateHostId,
     removeWorkspaceMessage,
     openMostRecentWorkspaceByRoot,

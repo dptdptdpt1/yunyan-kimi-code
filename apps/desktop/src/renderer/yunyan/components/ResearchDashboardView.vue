@@ -1,27 +1,30 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Button, Dialog, Icon, Input, Menu, MenuItem } from '@moonshot-ai/app-ui';
-import { useDashboards, type DashboardRefreshInterval } from '../composables/useDashboards';
+import type { DashboardTaskRequest } from '../composables/useDashboardTasks';
+import { useDashboards, type DashboardRefreshInterval, type DashboardTask } from '../composables/useDashboards';
 import { useAnchoredMenu } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import DailyFinanceBoard from './DailyFinanceBoard.vue';
-import DashboardOnboardingView from './DashboardOnboardingView.vue';
+import OriginalPresetBoard from './OriginalPresetBoard.vue';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import emptyBoard from '../assets/board-empty.svg';
 import emptyBoardDark from '../assets/board-empty-dark.svg';
 
 const props = defineProps<{
-  loadFileHtml?: (path: string) => Promise<string | null>;
+  loadFileHtml?: (path: string, sessionId?: string) => Promise<string | null>;
 }>();
 const emit = defineEmits<{
-  openSourceFile: [path: string];
-  createWithPrompt: [prompt: string];
+  openSourceFile: [path: string, sessionId?: string];
+  createWithPrompt: [request: DashboardTaskRequest];
+  openTask: [sessionId: string];
+  checkTask: [task: DashboardTask];
 }>();
 const {
-  boardTabs, activeBoardId, activeBoardName, visibleDashboards, storageError, addBoard, addDashboard,
+  tasks, boardTabs, activeBoardPreset, openPresetBoard, activeBoardId, activeBoardName, visibleDashboards, storageError, addBoard,
   setActiveBoard, selectDashboard, removeDashboard, toggleWidgetSpan, renameBoard, removeBoard,
   setRefreshInterval, touchRefresh, refreshAllOnBoard,
 } = useDashboards();
+const pendingTasks = computed(() => tasks.value.filter(task => task.boardId === activeBoardId.value && (!task.published || task.error)));
 interface WidgetView {
   html: string | null;
   error: string;
@@ -86,10 +89,10 @@ const toolbarButtons = [
   { id: 'expand', label: '展开看板', path: 'M4 9V4h5M16 11v5h-5' },
   { id: 'more', label: '更多看板操作', path: 'M4 10h.1M10 10h.1M16 10h.1' },
 ];
-watch(activeBoardId, (id) => {
+watch(activeBoardId, () => {
   closeWidgetMenu();
   closeBoardMenu();
-  showPrompt.value = id !== 'onboarding' && id !== 'daily-finance' && visibleDashboards.value.length === 0;
+  showPrompt.value = !activeBoardPreset.value && visibleDashboards.value.length === 0;
   showPresets.value = false;
 }, { immediate: true });
 function createBoard(): void {
@@ -102,14 +105,6 @@ function submitPrompt(): void {
   if (!text) return;
   createWidget(text);
   prompt.value = '';
-}
-function addTemplate(template: 'daily-finance' | 'productivity' | 'research'): void {
-  if (template === 'daily-finance') { setActiveBoard(template); return; }
-  const board = addBoard(template === 'productivity' ? '个人效率' : '投研分析');
-  const widgets = template === 'productivity'
-    ? [{ title: '今日待办', body: '<h1>专注今天</h1><p>写下最重要的三件事</p><label><input type="checkbox"><input aria-label="待办一" placeholder="今天最重要的一件事"></label><label><input type="checkbox"><input aria-label="待办二" placeholder="接下来要做的事"></label><label><input type="checkbox"><input aria-label="待办三" placeholder="留一点时间给自己"></label>' }, { title: '本周计划', body: '<h1>留一点空间给计划</h1><p>目标 · 行动 · 复盘</p><textarea aria-label="本周计划" placeholder="这周想完成什么？"></textarea>' }]
-    : [{ title: '研究笔记', body: '<h1>从一个好问题开始</h1><p>研究标的 · 数据来源 · 待验证假设</p><textarea aria-label="研究笔记" placeholder="记录你的研究问题和来源链接"></textarea>' }, { title: '财报追踪', body: '<h1>财报观察清单</h1><p>尚未接入数据源，请填写报告期与来源。</p><label>报告期<input aria-label="报告期" placeholder="例如：2026 年三季报"></label><label>数据来源<input aria-label="数据来源" placeholder="财报文件或公开链接"></label><textarea aria-label="待核对指标" placeholder="营收、利润、现金流与待核对事项"></textarea>' }];
-  for (const widget of widgets) addDashboard({ title: widget.title, boardName: board.name, dataSource: '本地模板', htmlContent: `<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'"><style>body{margin:0;padding:24px;font:14px/1.7 system-ui;color:#27364b;background:#f7faff}h1{font-size:23px}p,footer{color:#8993a2;font-size:12px}label{display:flex;align-items:center;gap:10px;margin:12px 0}input:not([type=checkbox]),textarea{box-sizing:border-box;width:100%;padding:10px;border:1px solid #dce3ed;border-radius:8px;background:#fff;font:inherit;color:inherit}textarea{height:110px;resize:vertical}footer{margin-top:24px}</style></head><body>${widget.body}<footer>临时草稿，刷新后清空。请复制保存，或通过编辑看板生成可保存的小组件。</footer></body></html>` });
 }
 function toolbarAction(id: string, event: MouseEvent): void {
   if (id === 'edit') showPrompt.value = !showPrompt.value;
@@ -135,7 +130,7 @@ const presets = [
 function createWidget(prompt: string): void {
   if (activeBoardId.value === 'onboarding') createBoard();
   showPresets.value = false;
-  emit('createWithPrompt', `${prompt}用于「${activeBoardName.value}」看板。先确认具体需求和数据来源，标明来源、单位与更新时间；缺失数据明确显示未获取，不虚构业务数据。输出可离线打开的独立 HTML 文件，使用内联 CSS、表格数字等宽排版和响应式布局，不引用外部脚本或 CDN，设置严格 CSP，将结果保存为工作区 HTML 文件。`);
+  if (activeBoardId.value) emit('createWithPrompt', { boardId: activeBoardId.value, prompt });
 }
 
 async function refresh(id: string): Promise<boolean> {
@@ -150,7 +145,7 @@ async function refresh(id: string): Promise<boolean> {
   try {
     let content: string | null | undefined;
     if (item.sourcePath && props.loadFileHtml) {
-      content = await props.loadFileHtml(item.sourcePath);
+      content = await props.loadFileHtml(item.sourcePath, item.sourceSessionId);
       if (content === null) throw new Error('源文件不可用，请检查文件路径和读取权限。');
     } else {
       content = item.htmlContent;
@@ -188,7 +183,7 @@ function toggleFocus(id: string): void {
 
 watch(
   () => ({
-    widgets: visibleDashboards.value.map(({ id, sourcePath, htmlContent }) => ({ id, sourcePath, htmlContent })),
+    widgets: visibleDashboards.value.map(({ id, sourcePath, sourceSessionId, sourceVersion, htmlContent }) => ({ id, sourcePath, sourceSessionId, sourceVersion, htmlContent })),
     loader: props.loadFileHtml,
   }),
   (current, previous) => {
@@ -198,6 +193,7 @@ watch(
     for (const item of current.widgets) {
       const old = previous?.widgets.find((widget) => widget.id === item.id);
       if (!old || old.sourcePath !== item.sourcePath || old.htmlContent !== item.htmlContent
+        || old.sourceSessionId !== item.sourceSessionId || old.sourceVersion !== item.sourceVersion
         || current.loader !== previous?.loader) void refresh(item.id);
     }
   },
@@ -231,8 +227,14 @@ onBeforeUnmount(() => {
     </nav>
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
     <div id="active-board-panel" class="board-content" :class="{ 'show-grid': gridVisible }" role="tabpanel" :aria-labelledby="`tab-${activeBoardId}`">
-      <DashboardOnboardingView v-if="activeBoardId === 'onboarding'" @add-template="addTemplate" @create-with-prompt="createWidget" />
-      <DailyFinanceBoard v-if="activeBoardId === 'daily-finance'" :refresh-token="financeRefresh" />
+      <OriginalPresetBoard v-if="activeBoardPreset" :preset="activeBoardPreset" :refresh-token="financeRefresh" @open-board="openPresetBoard" @create-with-prompt="createWidget" />
+      <div v-if="pendingTasks.length" class="board-tasks" aria-label="看板生成任务">
+        <article v-for="task in pendingTasks" :key="task.sessionId" class="board-task">
+          <strong>{{ task.title }}</strong>
+          <p :role="task.error ? 'alert' : 'status'">{{ task.error || '小组件准备中，完成后会自动展示在这里' }}</p>
+          <div><Button variant="secondary" size="sm" @click="emit('openTask', task.sessionId)">打开会话</Button><Button variant="ghost" size="sm" @click="emit('checkTask', task)">检查产物</Button></div>
+        </article>
+      </div>
     <div v-if="focusedId" class="focus-toolbar"><Button variant="secondary" size="sm" @click="focusedId = null">← 返回看板网格</Button><span>专注视图</span></div>
     <div v-if="activeBoardId !== 'onboarding' && visibleDashboards.length" class="widget-grid" :class="{ focused: focusedId !== null }">
       <article v-for="item in visibleDashboards" v-show="!focusedId || focusedId === item.id" :key="item.id" class="widget-card" :class="{ wide: item.span === 2, expanded: focusedId === item.id }" :aria-label="item.title">
@@ -248,7 +250,7 @@ onBeforeUnmount(() => {
 
       </article>
     </div>
-      <div v-if="activeBoardId !== 'onboarding' && activeBoardId !== 'daily-finance' && !visibleDashboards.length" class="empty-state">
+      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length" class="empty-state">
         <img class="empty-icon" :src="isDark ? emptyBoardDark : emptyBoard" width="120" height="120" alt="" />
         <p>看板是展示小组件的地方<br>描述一个小组件让 Kimi 做出来放这</p>
       </div>
@@ -265,7 +267,7 @@ onBeforeUnmount(() => {
         <div class="widget-menu-heading"><strong>{{ menuWidget.title }}</strong><span v-if="menuWidget.subtitle">{{ menuWidget.subtitle }}</span><span v-if="menuWidget.dataSource">{{ menuWidget.dataSource }}</span><span>最近刷新 {{ new Date(menuWidget.lastRefreshedAt).toLocaleString('zh-CN') }}</span></div>
         <MenuItem :disabled="views.get(menuWidget.id)?.loading" @click="refresh(menuWidget.id); closeWidgetMenu()">刷新小组件</MenuItem>
         <MenuItem @click="toggleWidgetSpan(menuWidget.id); closeWidgetMenu()">{{ menuWidget.span === 2 ? '切换为单列宽度' : '切换为双列宽度' }}</MenuItem>
-        <MenuItem v-if="menuWidget.sourcePath" @click="emit('openSourceFile', menuWidget.sourcePath); closeWidgetMenu()">打开源文件</MenuItem>
+        <MenuItem v-if="menuWidget.sourcePath" @click="emit('openSourceFile', menuWidget.sourcePath, menuWidget.sourceSessionId); closeWidgetMenu()">打开源文件</MenuItem>
         <MenuItem separator />
         <MenuItem v-for="interval in intervals" :key="interval.value" role="menuitemradio" :selected="menuWidget.refreshSeconds === interval.value" @click="setRefreshInterval(menuWidget.id, interval.value); closeWidgetMenu()">{{ interval.value === 0 ? '手动刷新' : `每 ${interval.value / 60} 分钟刷新` }}</MenuItem>
         <MenuItem separator />
@@ -323,6 +325,11 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 .storage-error { padding: var(--space-3); border: 1px solid var(--color-danger); border-radius: var(--radius-md); color: var(--color-danger); font-size: var(--text-sm); }
 .rename-form { display: flex; flex-direction: column; gap: 16px; }
 .rename-form > :last-child { align-self: flex-end; }
+.board-tasks { display: grid; gap: 16px; margin-top: 16px; }
+.board-task { padding: 24px; border: .5px solid var(--color-line); border-radius: 16px; background: var(--color-surface-raised); }
+.board-task p { color: var(--color-text-muted); margin: 12px 0; }
+.board-task [role="alert"] { color: var(--color-danger); }
+.board-task > div { display: flex; gap: 8px; }
 .widget-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; margin-top: 16px; gap: 16px; }
 .widget-card { position: relative; min-width: 0; overflow: hidden; background: var(--color-surface-raised); border: .5px solid var(--color-line); border-radius: 16px; }
 .widget-header { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; flex-wrap: nowrap; gap: 4px; padding: 0; opacity: 0; transition: opacity .15s; }

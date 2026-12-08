@@ -45,6 +45,7 @@ const props = defineProps<{
   approvalBusy?: boolean;
   mobile?: boolean;
   statusNote?: string;
+  placeholderText?: string;
   sessionSubmitBlockedReason?: string;
   sessionSubmitBlockedTooltip?: string;
   beforeSubmit?: () => boolean;
@@ -693,6 +694,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
       />
       <Composer
         :style="composerHidden ? { display: 'none' } : undefined"
+        :placeholder-text="placeholderText"
         :status-note="props.statusNote"
         :session-submit-blocked-reason="props.sessionSubmitBlockedReason"
         :session-submit-blocked-tooltip="props.sessionSubmitBlockedTooltip"
@@ -716,6 +718,7 @@ defineExpose({ loadForEdit, insertQuote, insertScreenshotAnnotation, insertPathM
         @configure-model="emit('configureModel')"
       />
     </Teleport>
+    <slot v-if="!focusComposer" name="footer" />
   </div>
 </template>
 

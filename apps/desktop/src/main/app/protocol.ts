@@ -1,7 +1,8 @@
 import { createReadStream } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
-import { protocol } from 'electron';
+import { net, protocol } from 'electron';
+import { handleKhaProxyRequest } from './kha-proxy';
 
 import { log } from '../diagnostics/log';
 
@@ -155,6 +156,9 @@ export function createAssetFailureReporter(
 export function registerRendererProtocol(getRendererDistRoot: () => string): void {
   const reportFailure = createAssetFailureReporter();
   protocol.handle(RENDERER_SCHEME, async (request) => {
+    if (new URL(request.url).pathname.startsWith('/__kha/')) {
+      return handleKhaProxyRequest(request, (url, options) => net.fetch(url, options));
+    }
     const response = await handleRendererRequest(request, getRendererDistRoot);
     if (response.status >= 400) reportFailure(response.status, request.url);
     return response;

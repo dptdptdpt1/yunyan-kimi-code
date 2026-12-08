@@ -12,6 +12,7 @@ import {
 import type { ScreenshotGuidance, ScreenshotGuidanceAction } from '../../../shared/screenshot-guidance';
 import type { ProviderModelsFetchResult } from '../../system/provider-models-fetch';
 import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagnostics';
+import type { DashboardSystemSnapshot } from '../../../shared/dashboard-system';
 
 export type DialogOptions = Record<string, unknown>;
 
@@ -105,6 +106,8 @@ function asNativeTerminalInfo(value: unknown): NativeTerminalInfo | null {
 }
 
 export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> & {
+  ensureWorkTaskDirectory: () => Promise<string>;
+  readDashboardSystemSnapshot: () => Promise<DashboardSystemSnapshot>;
   inspectNativeTerminals: (ids: string[]) => Promise<TerminalActivity[]>;
   openExternal: (url: string) => Promise<void>;
   writeClipboardText: (text: string) => Promise<boolean>;
@@ -139,6 +142,8 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
 };
 
 export const systemBridge: SystemBridge = {
+  ensureWorkTaskDirectory: () => ipcRenderer.invoke('kimi:ensure-work-task-directory'),
+  readDashboardSystemSnapshot: () => ipcRenderer.invoke('kimi:dashboard-system-snapshot'),
   inspectNativeTerminals: async ids => {
     const result: unknown = await ipcRenderer.invoke('kimi:terminal-inspect', ids);
     if (!isTerminalActivityList(result)) throw new Error('Invalid terminal activity response');

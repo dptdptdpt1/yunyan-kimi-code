@@ -178,6 +178,7 @@ const worktreeHoldsPrompts = computed(() =>
 );
 
 defineSlots<{
+  'assistant-leading'?: (props: { turn: ChatTurn; index: number }) => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
 }>();
@@ -1653,7 +1654,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
       <!-- Assistant turn → left-aligned, no name/role label. Everything before
            the final text block folds into a TurnFold row once the turn
            settles; the final text (and any trailing blocks) stays visible. -->
-      <div v-else class="a-msg turn-anchor" :data-turn-id="turn.id">
+      <div v-else class="a-msg turn-anchor" :class="{ 'has-leading': !!$slots['assistant-leading'] }" :data-turn-id="turn.id">
         <TurnFold
           v-if="!inspector && turnFolding && assistantFold(turn).folded.length > 0"
           data-block-key="fold"
@@ -1749,6 +1750,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
             />
           </Transition>
         </div>
+        <div v-if="$slots['assistant-leading'] && props.turns[ti - 1]?.role !== 'assistant'" class="a-leading"><slot name="assistant-leading" :turn="turn" :index="ti" /></div>
       </div>
 
       <!-- Manually stopped latest turn (Esc) — from the session's lastTurnReason. -->

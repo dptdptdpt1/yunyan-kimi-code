@@ -1,10 +1,12 @@
 // @vitest-environment jsdom
-import { compile, computed, createApp, defineComponent, h, nextTick, ref, type App } from 'vue';
+import { compile, computed, createApp, defineComponent, effectScope, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
 import { ModelDisplayKey, noopProductTracker, setProductTracker, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { filesStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
+import { initClientApi } from '../../../../../packages/app-client/src/client/api';
+import { createFakeKimiWebApi } from '../../../../../packages/app-client/src/testing/fakeKimiWebApi';
 import ConversationPane from '../components/chat/ConversationPane.vue';
 import Sidebar from '../components/Sidebar.vue';
 import appSource from '../App.vue?raw';
@@ -19,7 +21,7 @@ import { resetCatalogForTest, useKhaCatalog } from './composables/useKhaCatalog'
 import { panelLauncherItems } from '../lib/panelLauncher';
 import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from './config/brand';
 import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
-import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
+import { resetWorkModeForTest, useWorkMode, useWorkUiAppearance } from './composables/useWorkMode';
 
 const mocks = vi.hoisted(() => ({ client: null as unknown, probePluginSupport: vi.fn(async () => {}) }));
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -118,9 +120,10 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
   setProductTracker(noopProductTracker);
+  initClientApi(createFakeKimiWebApi());
   sessionsStore().setActiveSessionId(undefined);
   sessionsStore().setSessions([]);
-  workspacesStore().workspaces = [];
+  workspacesStore().clearWorkspaces();
   workspacesStore().storedActiveWorkspaceId = null;
   filesStore().fileTreeRootByWorkspace = {};
   mocks.client = {
@@ -162,6 +165,7 @@ function mountPane(): void {
       ref: pane, status: { cwd: '' } as ConversationStatus, supportsReplyFeedback: false,
       enabledPluginLabels: enabledPluginLabels.value, khaConnected: khaConnected.value,
       onLaunchKhaAgent: launchKhaAgent,
+      onSelectWorkspace: (id: string | null) => id === null ? workspacesStore().openUnscopedDraft() : workspacesStore().openWorkspaceDraft(id),
       artifactsCount: 2, artifactsOpen: true, onToggleArtifacts: toggleArtifacts, onSubmit: submit,
     }),
   });
@@ -172,6 +176,43 @@ function mountPane(): void {
 }
 
 describe('shared research entry integration', () => {
+  it('applies office appearance to portaled surfaces and restores engineering appearance', async () => {
+    const scope = effectScope();
+    const mode = useWorkMode();
+    try {
+      scope.run(() => useWorkUiAppearance(mode.engineeringMode));
+      expect(document.body.classList.contains('work-ui')).toBe(true);
+      mode.setEngineeringMode(true);
+      await nextTick();
+      expect(document.body.classList.contains('work-ui')).toBe(false);
+      mode.setEngineeringMode(false);
+      await nextTick();
+      expect(document.body.classList.contains('work-ui')).toBe(true);
+    } finally {
+      scope.stop();
+    }
+    expect(document.body.classList.contains('work-ui')).toBe(false);
+  });
+
+  it('keeps overlay appearance in sync with stored mode without changing navigation', () => {
+    const scope = effectScope();
+    try {
+      scope.run(() => useWorkUiAppearance());
+      expect(document.body.classList.contains('work-ui')).toBe(true);
+      const stored = JSON.stringify({ navTab: 'plugins', appMode: 'chat', engineeringMode: true });
+      localStorage.setItem('yunyan.work-mode', stored);
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yunyan.work-mode', newValue: stored }));
+      expect(document.body.classList.contains('work-ui')).toBe(false);
+      expect(localStorage.getItem('yunyan.work-mode')).toBe(stored);
+      localStorage.removeItem('yunyan.work-mode');
+      window.dispatchEvent(new StorageEvent('storage', { key: 'yunyan.work-mode', newValue: null }));
+      expect(document.body.classList.contains('work-ui')).toBe(true);
+      expect(localStorage.getItem('yunyan.work-mode')).toBeNull();
+    } finally {
+      scope.stop();
+    }
+  });
+
   it('keeps cloud Chat clean and sends missing-key and unauthorized users to Settings', async () => {
     const openSettings = vi.fn();
     const fetchImpl = vi.fn<typeof fetch>(async () => new Response('unauthorized', { status: 401 }));
@@ -272,6 +313,24 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(host.querySelector('.finance-home')).toBeNull();
     expect(host.querySelector('[data-testid="mascot"]')).not.toBeNull();
+  });
+
+  it('lets Work explicitly clear the selected project while preserving project selection in engineering mode', async () => {
+    workspacesStore().workspaces = [{ id: 'project', root: '/project', name: 'Project', kind: 'managed', additionalDirs: [], sessionCount: 0, lastOpenedAt: '2026-01-01T00:00:00Z' }];
+    workspacesStore().selectWorkspace('project');
+    mountPane();
+    host.querySelector<HTMLButtonElement>('.ws-chip')!.click();
+    await nextTick();
+    expect(host.querySelector('.ws-unscoped')?.textContent).toContain('不使用项目');
+    host.querySelector<HTMLButtonElement>('.ws-unscoped')!.click();
+    await nextTick();
+    expect(workspacesStore().activeWorkspaceId).toBeNull();
+    expect(host.querySelector('.ws-chip-name')?.textContent).toBe('选择项目');
+    expect(submit).not.toHaveBeenCalled();
+    useWorkMode().setEngineeringMode(true);
+    host.querySelector<HTMLButtonElement>('.ws-chip')!.click();
+    await nextTick();
+    expect(host.querySelector('.ws-unscoped')).toBeNull();
   });
 
   it('keeps the artifact header action on conversations and hides it in engineering mode', async () => {
@@ -521,6 +580,7 @@ describe('shared research entry integration', () => {
       setup: () => ({
         ...mode, catalog: useKhaCatalog(), khaChat: useKhaChat(), showSettings: ref(false),
         handleHandoffToWork: handoff,
+        handleOpenDashboardSource: vi.fn(),
         handleSwitchToCloudPlugins: () => {
           mode.setAppMode('chat');
           mode.setNavTab('plugins');
@@ -540,8 +600,15 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.work-plugins')).not.toBeNull();
     expect(host.querySelector('.plugins-hub')).toBeNull();
     expect(host.querySelector('.work-plugins-heading > h1')?.textContent).toBe('插件');
-    expect(host.querySelector('.work-plugins-heading > p')?.textContent).toBe('为云研装上你常用的工具');
+    expect(host.querySelector('.work-plugins-heading > p')?.textContent).toBe('为 Kimi 装上你常用的工具，对话中输入 / 即可调用');
     expect(host.querySelector('.work-plugins-bar .current-tab')?.textContent).toBe('插件');
+    host.querySelectorAll<HTMLButtonElement>('.catalog-tabs button')[1]!.click();
+    await nextTick();
+    expect(host.querySelector('.work-skills')).not.toBeNull();
+    expect(mode.appMode.value).toBe('work');
+    expect(mode.navTab.value).toBe('plugins');
+    host.querySelectorAll<HTMLButtonElement>('.catalog-tabs button')[0]!.click();
+    await nextTick();
     expect(host.textContent).not.toContain('Work · 本地底座');
     expect(host.textContent).not.toContain('来自 KCD 官方插件市场与自定义/企业受管源');
     expect(host.querySelector('.cloud-plugins-button')).toBeNull();
@@ -580,6 +647,7 @@ describe('shared research entry integration', () => {
       components: { PluginsHubView, SkillsHubView, TaskCenterView },
       setup: () => ({
         ...mode, sessionsStore, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff,
+        handleOpenDashboardSource: vi.fn(),
         khaChat: useKhaChat(), activeTasks: [], cancellingTaskIds: new Set(), handleCancelTask: vi.fn(), handleInspectTask: vi.fn(),
       }),
       render: compile(templates!.join('\n')),
@@ -671,7 +739,8 @@ describe('shared research entry integration', () => {
       components: { Sidebar, PluginsHubView, SkillsHubView, TaskCenterView, YunyanChatView },
       setup: () => ({
         ...mode, sessionsStore, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
-        handleHandoffToWork: handoff, showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
+        handleHandoffToWork: handoff,
+        handleOpenDashboardSource: vi.fn(), showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
         handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), handlePreviewKhaArtifact: vi.fn(),
         pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [],
       }),

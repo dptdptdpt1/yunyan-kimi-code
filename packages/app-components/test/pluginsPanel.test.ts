@@ -241,12 +241,12 @@ async function hoverTooltipText(target: Element | null): Promise<string | undefi
   return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
 }
 
-async function mountPanel(locale: 'en' | 'zh' = 'en'): Promise<void> {
+async function mountPanel(locale: 'en' | 'zh' = 'en', presentation: 'settings' | 'work' = 'settings'): Promise<void> {
   plugins = makePlugins(rowData);
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.authorization = authorization;
-  app = createApp({ render: () => h(PluginsPanel, { onDetailsChange: fakes.detailsChange }) });
+  app = createApp({ render: () => h(PluginsPanel, { presentation, onDetailsChange: fakes.detailsChange }) });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -276,6 +276,26 @@ async function setInput(input: HTMLInputElement, value: string): Promise<void> {
 }
 
 describe('PluginsPanel', () => {
+  it('browses installed and marketplace plugins together in Work and searches across both sources', async () => {
+    rowData.push(
+      row('local', { displayName: 'Local tool', official: false, installedPlugin: installed('local', 'custom') }),
+      row('official', { displayName: 'Official tool', catalogEntry: entry('official', 'Official tool') }),
+    );
+    await mountPanel('en', 'work');
+    expect(host.querySelector('[role="tab"]')).toBeNull();
+    expect(host.querySelector('[data-category="installed"]')?.textContent).toContain('Local tool');
+    expect(host.querySelector('[data-category="official"]')?.textContent).toContain('Official tool');
+    await setInput(host.querySelector<HTMLInputElement>('.pp-search input')!, 'Local');
+    expect(host.querySelector('[data-category="official"] [data-plugin-row]')).toBeNull();
+    host.querySelector<HTMLButtonElement>('[data-category="installed"] .plugin-row__main')!.click();
+    await settle();
+    expect(host.querySelector('.plugin-details__name')?.textContent).toContain('Local tool');
+    host.querySelector<HTMLButtonElement>('.plugin-details__header .ui-icon-button')!.click();
+    await settle();
+    expect(host.querySelector<HTMLInputElement>('.pp-search input')?.disabled).toBe(false);
+    expect(host.querySelector<HTMLInputElement>('.pp-search input')?.value).toBe('Local');
+  });
+
   it('renders managed plugins as read-only in the installed list and details', async () => {
     rowData.push(
       row('acme-org', {
@@ -337,6 +357,12 @@ describe('PluginsPanel', () => {
     await setInput(search, 'missing');
     expect(host.querySelectorAll('.plugin-row')).toHaveLength(0);
     expect(host.textContent).toContain('No matching plugins');
+    host.querySelector<HTMLButtonElement>('.pp-search-clear')!.click();
+    await settle();
+    expect(search.value).toBe('');
+    expect(document.activeElement).toBe(search);
+    expect(host.querySelectorAll('.plugin-row')).toHaveLength(3);
+    expect(host.querySelector('.pp-search-clear')).toBeNull();
   });
 
   it('keeps the search slot stable across views and shortens the English marketplace tab', async () => {

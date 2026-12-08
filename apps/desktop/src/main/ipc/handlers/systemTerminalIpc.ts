@@ -24,6 +24,8 @@ import {
 import { trackDesktopEvent } from '../../diagnostics/track';
 import { IPC } from '../ipc-channels';
 import { isMainRendererSender } from '../sender';
+import { ensureWorkTaskDirectory } from '../../system/work-task-directory';
+import { readDashboardSystemSnapshot } from '../../system/dashboard-system';
 
 function asTerminalCreateOptions(value: unknown): NativeTerminalCreateOptions {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) return {};
@@ -56,6 +58,18 @@ function rendererLogSource(sender: WebContents): string | undefined {
 }
 
 export function registerSystemTerminalIpc(): void {
+  ipcMain.handle(IPC.ensureWorkTaskDirectory, (event) => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('Work task directory is only available to the main window');
+    }
+    return ensureWorkTaskDirectory(app.getPath('userData'));
+  });
+  ipcMain.handle(IPC.dashboardSystemSnapshot, (event) => {
+    if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) {
+      throw new Error('System snapshot is only available to the main window');
+    }
+    return readDashboardSystemSnapshot();
+  });
   ipcMain.handle(IPC.openExternal, (_event, url: string) => {
     if (!isHttpUrl(url)) {
       log.error(`[kimi-desktop] openExternal rejected non-http(s) url: ${redactUrlForLog(url)}`);

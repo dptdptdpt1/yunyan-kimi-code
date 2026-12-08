@@ -23,6 +23,42 @@ beforeEach(() => {
 });
 
 describe('session info layout rules', () => {
+  it('starts Work with the panel closed and keeps its toggle separate from the engineering preference', async () => {
+    const host = document.createElement('div');
+    Object.defineProperty(host, 'clientWidth', { value: 1200 });
+    const engineeringMode = ref(false);
+    const scope = effectScope();
+    try {
+      const layout = scope.run(() => useSessionInfoLayout({
+        host: ref(host), activeSessionId: ref('s1'), rightPanelOpen: ref(false), eligible: ref(true), engineeringMode,
+      }))!;
+      await nextTick();
+      expect(layout.visible.value).toBe(false);
+      layout.toggle();
+      expect(layout.visible.value).toBe(true);
+      expect(localStorage.getItem('kimi-web.session-info-panel')).toBeNull();
+      engineeringMode.value = true;
+      expect(layout.visible.value).toBe(true);
+      layout.toggle();
+      expect(layout.visible.value).toBe(false);
+      expect(localStorage.getItem('kimi-web.session-info-panel')).toBe('false');
+      engineeringMode.value = false;
+      expect(layout.visible.value).toBe(true);
+      FakeResizeObserver.current!.trigger(700);
+      layout.toggle();
+      expect(layout.visible.value).toBe(true);
+      engineeringMode.value = true;
+      expect(layout.visible.value).toBe(false);
+      FakeResizeObserver.current!.trigger(1200);
+      expect(layout.visible.value).toBe(false);
+      engineeringMode.value = false;
+      expect(layout.visible.value).toBe(true);
+      expect(localStorage.getItem('kimi-web.session-info-panel')).toBe('false');
+    } finally {
+      scope.stop();
+    }
+  });
+
   it('uses a stable 960px threshold and independent visibility inputs', () => {
     expect(sessionInfoModeForWidth(960)).toBe('sidebar');
     expect(sessionInfoModeForWidth(959)).toBe('floating');

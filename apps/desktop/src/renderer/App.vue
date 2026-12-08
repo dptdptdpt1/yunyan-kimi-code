@@ -19,14 +19,16 @@ import { useTerminalActivity } from './composables/useTerminalActivity';
 import { storeToRefs } from 'pinia';
 import { useI18n } from 'vue-i18n';
 import Sidebar from './components/Sidebar.vue';
-import { useWorkMode } from './yunyan/composables/useWorkMode';
+import { useWorkMode, useWorkUiAppearance } from './yunyan/composables/useWorkMode';
 import { YUNYAN_BRAND } from './yunyan/config/brand';
 import { useKhaChat } from './yunyan/composables/useKhaChat';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
 import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
 import PluginsHubView from './yunyan/components/PluginsHubView.vue';
+import { useWorkTaskWorkspace } from './yunyan/composables/useWorkTaskWorkspace';
 import WorkPluginsView from './yunyan/components/WorkPluginsView.vue';
 import SkillsHubView from './yunyan/components/SkillsHubView.vue';
+import { useDashboardTasks, type DashboardTaskRequest } from './yunyan/composables/useDashboardTasks';
 import { useDashboards } from './yunyan/composables/useDashboards';
 import ArtifactsDrawerPanel from './yunyan/components/ArtifactsDrawerPanel.vue';
 import YunyanChatView from './yunyan/components/YunyanChatView.vue';
@@ -159,7 +161,9 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
+const workTaskWorkspace = useWorkTaskWorkspace();
 const { appMode, engineeringMode, navTab, setAppMode, setNavTab } = useWorkMode();
+useWorkUiAppearance(engineeringMode);
 const localPlugins = usePlugins();
 const localPluginLabels = computed(() => {
   if (!localPlugins.state.loaded && localPlugins.state.installed.length === 0) {
@@ -174,6 +178,7 @@ watch([appMode, client.initialized], ([mode, initialized]) => {
 }, { immediate: true });
 const khaChat = useKhaChat();
 const dashboards = useDashboards();
+const dashboardTasks = useDashboardTasks();
 const catalog = useKhaCatalog();
 const { enabledPluginNames } = useEnabledPlugins();
 const pluginShortNames: Readonly<Record<string, string>> = {
@@ -1442,17 +1447,35 @@ async function handleHandoffToWork(prompt: string): Promise<void> {
   }
 }
 
+async function handleCreateDashboardTask(request: DashboardTaskRequest): Promise<void> {
+  try {
+    const result = await dashboardTasks.create(request);
+    if (result) {
+      setNavTab('work');
+      client.closeSessionAdmin();
+      artifactsDrawerOpen.value = false;
+      if (panel.panelExpanded.value) panel.toggleExpanded();
+    }
+  } catch (error) {
+    client.notify({ severity: 'warning', title: `看板任务创建失败：${error instanceof Error ? error.message : String(error)}` });
+  }
+}
+
+async function handleOpenDashboardTask(sessionId: string): Promise<void> {
+  await client.selectSession(sessionId);
+  if (client.activeSessionId.value === sessionId) {
+    setNavTab('work');
+    client.closeSessionAdmin();
+    artifactsDrawerOpen.value = false;
+  }
+}
+
 function handlePreviewKhaArtifact({ objectUrl }: { objectUrl: string }): void {
   window.open(objectUrl, '_blank', 'noopener,noreferrer');
 }
 
-async function loadDashboardFileHtml(path: string): Promise<string | null> {
-  const file = await client.readFileContent(path);
-  if (!file || file.isBinary || file.truncated || file.encoding !== 'utf-8') return null;
-  return file.content;
-}
-
-function handleOpenDashboardSource(path: string): void {
+async function handleOpenDashboardSource(path: string, sessionId?: string): Promise<void> {
+  if (sessionId) await client.selectSession(sessionId);
   setNavTab('work');
   client.closeSessionAdmin();
   artifactsDrawerOpen.value = false;
@@ -1465,7 +1488,7 @@ function handleOpenArtifactExternal(path: string): void {
 }
 
 function handlePinDashboard(item: ArtifactItem): void {
-  dashboards.addDashboard({ title: item.name, sourcePath: item.path, tags: ['会话产物'] });
+  dashboards.addDashboard({ title: item.name, sourcePath: item.path, sourceSessionId: client.activeSessionId.value, tags: ['会话产物'] });
   client.notify(dashboards.storageError.value
     ? { severity: 'warning', title: dashboards.storageError.value }
     : { severity: 'info', title: '已收藏到投研看板' });
@@ -2393,6 +2416,18 @@ async function handleSubmitDispatch(payload: SubmitPayload, owner: number): Prom
     restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
     return;
   }
+  if (!engineeringMode.value && appMode.value === 'work' && !gateSid && !gateWsId) {
+    try {
+      if (!(await workTaskWorkspace.prepare(() => promptDispatchInFlight === owner && appMode.value === 'work' && !engineeringMode.value && navTab.value === 'work'))) {
+        restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+        return;
+      }
+    } catch (error) {
+      client.notify({ severity: 'warning', title: '无法准备任务目录', message: error instanceof Error ? error.message : String(error) });
+      restoreDraftAtOrigin(gateSid ?? undefined, payload.text, payload.attachments, payload.restoreText, payload.restoreEntries, payload.snapshot);
+      return;
+    }
+  }
   const prompt = client.createPromptEnvelope({
     text: payload.text,
     attachments: payload.attachments,
@@ -2590,7 +2625,10 @@ function setFontScaleFromSettings(
 
 function handleCreateSession(): void {
   setNavTab('work');
-  if (workspaces.openNewSessionDraft()) focusComposerAfterDraft();
+  if (!engineeringMode.value && appMode.value === 'work') {
+    workspaces.openUnscopedDraft();
+    focusComposerAfterDraft();
+  } else if (workspaces.openNewSessionDraft()) focusComposerAfterDraft();
 }
 
 function handleCreateSessionInWorkspace(workspaceId: string): void {
@@ -2599,8 +2637,11 @@ function handleCreateSessionInWorkspace(workspaceId: string): void {
   if (client.openWorkspaceDraft(workspaceId, { entry: 'workspace' })) focusComposerAfterDraft();
 }
 
-function handleDraftWorkspaceSelect(workspaceId: string): void {
-  if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
+function handleDraftWorkspaceSelect(workspaceId: string | null): void {
+  if (workspaceId === null) {
+    workspaces.openUnscopedDraft();
+    focusComposerAfterDraft();
+  } else if (client.openWorkspaceDraft(workspaceId)) focusComposerAfterDraft();
 }
 
 function handleSelectSession(selection: {
@@ -2749,6 +2790,7 @@ function openPr(url: string): void {
       v-if="navTab === 'plugins' && appMode === 'work'"
       class="yunyan-main"
       @switch-to-cloud-plugins="handleSwitchToCloudPlugins"
+      @open-skill-file="handleOpenDashboardSource"
     />
     <PluginsHubView
       v-if="navTab === 'plugins' && appMode === 'chat'"
@@ -2781,9 +2823,11 @@ function openPr(url: string): void {
     <ResearchDashboardView
       v-if="navTab === 'dashboard'"
       class="yunyan-main"
-      :load-file-html="loadDashboardFileHtml"
+      :load-file-html="dashboardTasks.loadFileHtml"
       @open-source-file="handleOpenDashboardSource"
-      @create-with-prompt="handleHandoffToWork"
+      @create-with-prompt="handleCreateDashboardTask"
+      @open-task="handleOpenDashboardTask"
+      @check-task="dashboardTasks.check"
     />
     <TaskCenterView
       v-if="navTab === 'tasks'"
@@ -2846,7 +2890,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile && navTab === 'work' && !showArtifactsDrawer"
+      v-if="!isMobile && navTab === 'work' && !showArtifactsDrawer && (engineeringMode || activeSessionId || panel.panelVisible.value || browserOutOfView)"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -3184,22 +3228,6 @@ function openPr(url: string): void {
 </template>
 
 <style scoped>
-:global(:root) {
-  --font-work-ui: -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, Roboto, Arial, "PingFang SC", "Source Han Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
-}
-.app.work-ui {
-  --font-ui: var(--font-work-ui);
-  font-family: var(--font-ui);
-  --color-surface: light-dark(#fff, #121212);
-  --color-surface-raised: light-dark(#fff, #292929);
-  --color-well: light-dark(#f5f5f5, #1f1f1f);
-  --color-hover: light-dark(#00000008, #ffffff0d);
-  --color-line: light-dark(#00000021, #ffffff1f);
-  --color-text: light-dark(#000000e6, #ffffffd6);
-  --color-text-muted: light-dark(#0009, #ffffff8f);
-  --color-text-faint: light-dark(#00000073, #ffffff6b);
-  --color-sidebar-bg: light-dark(#fbfaf9, #181817);
-}
 .yunyan-main { grid-column: 3 / -1; grid-row: 1 / -1; box-sizing: border-box; }
 .app > .yunyan-artifacts { grid-column: 4; grid-row: 1 / -1; width: min(340px, 40vw); border-left: var(--p-hairline) solid var(--color-line); }
 .app.mobile > .yunyan-main { grid-column: 1; grid-row: 2; }

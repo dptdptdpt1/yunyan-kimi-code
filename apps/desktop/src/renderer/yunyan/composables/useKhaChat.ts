@@ -366,20 +366,26 @@ function createKhaChat() {
       if (typeof data.delta === 'string') response.text += textValue;
       else if (textValue) response.text = textValue;
     } else if (event.type === 'agent.tool_use') {
-      const name = data.name ?? data.tool_name;
-      if (typeof name !== 'string') throw new Error('KHA 工具事件缺少名称');
-      const callId = data.tool_call_id ?? data.id;
+      const tool = data.tool_use === undefined ? data : record(data.tool_use);
+      if (!tool) throw new Error('KHA 工具调用格式无效');
+      const name = tool.name ?? tool.tool_name;
+      if (typeof name !== 'string' || !name.trim()) throw new Error('KHA 工具事件缺少名称');
+      const callId = tool.tool_call_id ?? tool.id;
+      if (data.tool_use !== undefined && (typeof callId !== 'string' || !callId)) throw new Error('KHA 工具调用缺少标识');
       if (typeof callId === 'string') toolIndices.set(callId, response.toolCalls.length);
       response.toolCalls.push({ name, status: 'running' });
     } else if (event.type === 'agent.tool_result') {
-      const callId = data.tool_call_id ?? data.id;
-      const name = data.name ?? data.tool_name;
+      const result = data.tool_result === undefined ? data : record(data.tool_result);
+      if (!result) throw new Error('KHA 工具结果格式无效');
+      const callId = result.tool_use_id ?? result.tool_call_id ?? result.id;
+      if (data.tool_result !== undefined && (typeof callId !== 'string' || !callId)) throw new Error('KHA 工具结果缺少调用标识');
+      const name = result.name ?? result.tool_name;
       const index = typeof callId === 'string' ? toolIndices.get(callId)
         : response.toolCalls.findLastIndex((call) => call.status === 'running' && (name === undefined || name === call.name));
       const call = index === undefined ? undefined : response.toolCalls[index];
       if (!call) throw new Error('KHA 工具结果找不到对应的工具调用');
-      call.status = data.error || data.is_error || data.status === 'error' ? 'error' : 'done';
-      const summary = typeof data.summary === 'string' ? data.summary : eventText(data);
+      call.status = result.error || result.is_error || result.status === 'error' ? 'error' : 'done';
+      const summary = typeof result.summary === 'string' ? result.summary : eventText(result);
       if (summary) call.summary = summary;
     }
   }

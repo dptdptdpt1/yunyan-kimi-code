@@ -6640,3 +6640,18 @@ describe('setPromptPredictionEnabled', () => {
     expect(configStore().experimentalFlags['prompt_prediction']).toBe(true);
   });
 });
+
+it('keeps an unscoped draft unassigned even when projects exist or reload, then honors explicit selection', () => {
+  const store = workspacesStore();
+  store.workspaces = [workspace('first', '/first', 'First')];
+  store.selectWorkspace('first');
+  expect(store.activeWorkspaceId).toBe('first');
+  store.openUnscopedDraft();
+  expect(store.activeWorkspaceId).toBeNull();
+  expect(store.visibleWorkspace).toBeNull();
+  expect(sessionsStore().activeSessionId).toBeUndefined();
+  store.workspaces = [workspace('second', '/second', 'Second'), workspace('first', '/first', 'First')];
+  expect(store.activeWorkspaceId).toBeNull();
+  store.openWorkspaceDraft('second');
+  expect(store.activeWorkspaceId).toBe('second');
+});

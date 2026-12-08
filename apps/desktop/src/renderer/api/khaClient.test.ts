@@ -74,6 +74,8 @@ afterEach(() => {
 
 describe('KHA client HTTP contract', () => {
   it.each([
+    { dev: false, origin: 'app://renderer', baseUrl: 'https://api.moonshot.cn', injected: false, expected: 'app://renderer/__kha' },
+    { dev: false, origin: 'app://renderer', baseUrl: 'https://api.moonshot.cn', injected: true, expected: 'https://api.moonshot.cn' },
     { dev: true, origin: 'http://localhost:5174', baseUrl: 'https://api.moonshot.cn', injected: false, expected: 'http://localhost:5174/__kha' },
     { dev: true, origin: 'https://localhost:5175', baseUrl: 'https://api.moonshot.cn/', injected: false, expected: 'https://localhost:5175/__kha' },
     { dev: true, origin: 'http://localhost:5174', baseUrl: 'https://api.moonshot.cn', injected: true, expected: 'https://api.moonshot.cn' },
@@ -90,6 +92,7 @@ describe('KHA client HTTP contract', () => {
     await client.listAgents();
     expect(fetchImpl.mock.calls[0]?.[0]).toBe(`${expected}/v1/agents`);
     expect(fetchImpl.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+    expect(new Headers(fetchImpl.mock.calls[0]?.[1]?.headers).get('x-kimi-kha-proxy')).toBe(expected.startsWith('app://') ? '1' : null);
   });
 
   it.each(['listAgents', 'listEnvironments', 'listPlugins', 'listSkills', 'listSessions'] as const)('loads all pages through %s with encoded query parameters', async (method) => {
@@ -404,6 +407,60 @@ describe('KHA incremental SSE', () => {
 });
 
 describe('KHA chat state', () => {
+  it.each(['live', 'history'])('reads hosted tool envelopes and matches parallel results by ID in %s events', async (mode) => {
+    const events = [
+      { type: 'agent.tool_use', data: { tool_use: { id: 'read:1', name: 'read', input: { file_path: '/workspace/first.txt' } }, evaluated_permission: 'always_allow' } },
+      { type: 'agent.tool_use', data: { tool_use: { id: 'read:2', name: 'read', input: { file_path: '/workspace/second.txt' } } } },
+      { type: 'agent.tool_started', data: { tool_use: { id: 'read:2', name: 'read' } } },
+      { type: 'agent.tool_result', data: { tool_result: { tool_use_id: 'read:2', content: [{ type: 'text', text: '第二个文件不可读' }], is_error: true } } },
+      { type: 'agent.tool_result', data: { tool_result: { tool_use_id: 'read:1', content: [{ type: 'text', text: '第一个文件内容' }], is_error: false } } },
+      { type: 'agent.message', data: { content: [{ type: 'text', text: '请确认研究范围。' }] } },
+      { type: 'session.status', data: { status: 'idle', stop_reason: { type: 'end_turn' } } },
+    ];
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.endsWith('/events?limit=100')) return Response.json({ items: [{ type: 'user.message', data: { content: [{ type: 'text', text: '研究公司' }] } }, ...events], stream_cursor: '7' });
+      if (url.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (url.endsWith('/events')) {
+        for (const [index, event] of events.entries()) source.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ id: String(index), ...event })}\n\n`));
+        return new Response(null, { status: 202 });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    }));
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    if (mode === 'live') await chat.sendMessage('研究公司');
+    else {
+      chat.sessions.value = [{ id: session.id, agentId: 'research', title: '研究公司', status: 'idle', updatedAt: '' }];
+      await chat.selectSession(session.id);
+    }
+    expect(chat.error.value).toBe('');
+    expect(chat.sessionStatus.value).toBe('idle');
+    expect(chat.messages.value).toHaveLength(2);
+    expect(chat.messages.value[1]).toMatchObject({ text: '请确认研究范围。', toolCalls: [
+      { name: 'read', status: 'done', summary: '第一个文件内容' },
+      { name: 'read', status: 'error', summary: '第二个文件不可读' },
+    ] });
+  });
+
+  it.each([
+    { type: 'agent.tool_use', data: { tool_use: { id: 'bad' } }, failure: '缺少名称' },
+    { type: 'agent.tool_result', data: { tool_result: { content: [] } }, failure: '缺少调用标识' },
+    { type: 'agent.tool_result', data: { tool_result: { tool_use_id: 'unknown', content: [] } }, failure: '找不到对应的工具调用' },
+  ])('rejects malformed hosted tool events without guessing: $failure', async ({ type, data, failure }) => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: [
+      { type: 'agent.tool_use', data: { tool_use: { id: 'read:1', name: 'read' } } },
+      { type, data },
+    ], stream_cursor: '2' })));
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.sessions.value = [{ id: session.id, agentId: 'research', title: '研究公司', status: 'idle', updatedAt: '' }];
+    await chat.selectSession(session.id);
+    expect(chat.error.value).toContain(failure);
+  });
+
   it('shares cloud state after a consumer unmounts and loads empty remote history', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
     vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');

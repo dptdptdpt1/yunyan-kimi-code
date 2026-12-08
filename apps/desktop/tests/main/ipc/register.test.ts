@@ -10,6 +10,8 @@ import type { BrowserDataSnapshot, BrowserPreferencesPatch } from '../../../src/
 type IpcHandler = (event: unknown, ...args: unknown[]) => unknown;
 
 const mocks = vi.hoisted(() => ({
+  ensureTaskDirectory: vi.fn(async () => '/app-data/work/tasks'),
+  dashboardSnapshot: vi.fn(async () => ({ collectedAt: '2026-01-01T00:00:00.000Z' })),
   takeOverBrowser: vi.fn(),
   takeLocalLinkGrant: vi.fn((_url: string) => false),
   terminalManager: {
@@ -385,6 +387,8 @@ const prPreviewMocks = vi.hoisted(() => ({
 vi.mock('../../../src/main/release/pr-preview', () => prPreviewMocks);
 
 import { registerIpcHandlers } from '../../../src/main/ipc/register';
+vi.mock('../../../src/main/system/work-task-directory', () => ({ ensureWorkTaskDirectory: mocks.ensureTaskDirectory }));
+vi.mock('../../../src/main/system/dashboard-system', () => ({ readDashboardSystemSnapshot: mocks.dashboardSnapshot }));
 import { getMainWindow, sendToRenderer } from '../../../src/main/window/main-window';
 import { setMenuShortcuts } from '../../../src/main/shell/menu';
 
@@ -408,6 +412,34 @@ beforeEach(() => {
   mocks.getMainWindow.mockReturnValue(null);
   mocks.isPowerSaveBlockerEnabled.mockReturnValue(false);
   registerIpcHandlers();
+});
+
+describe('default Work task directory', () => {
+  it('only allows the main renderer frame to prepare the fixed task directory', async () => {
+    const mainFrame = {};
+    const sender = { mainFrame };
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: sender });
+    const prepare = handler(IPC.ensureWorkTaskDirectory);
+    expect(() => prepare({ sender: {}, senderFrame: mainFrame })).toThrow('main window');
+    expect(() => prepare({ sender, senderFrame: {} })).toThrow('main window');
+    expect(mocks.ensureTaskDirectory).not.toHaveBeenCalled();
+    await expect(prepare({ sender, senderFrame: mainFrame })).resolves.toBe('/app-data/work/tasks');
+    expect(mocks.ensureTaskDirectory).toHaveBeenCalledOnce();
+  });
+});
+
+describe('dashboard system snapshot', () => {
+  it('reads the snapshot only for the main renderer frame', async () => {
+    const mainFrame = {};
+    const sender = { mainFrame };
+    mocks.getMainWindow.mockReturnValue({ isDestroyed: () => false, webContents: sender });
+    const read = handler(IPC.dashboardSystemSnapshot);
+    expect(() => read({ sender: {}, senderFrame: mainFrame })).toThrow('main window');
+    expect(() => read({ sender, senderFrame: {} })).toThrow('main window');
+    expect(mocks.dashboardSnapshot).not.toHaveBeenCalled();
+    await expect(read({ sender, senderFrame: mainFrame })).resolves.toEqual({ collectedAt: '2026-01-01T00:00:00.000Z' });
+    expect(mocks.dashboardSnapshot).toHaveBeenCalledOnce();
+  });
 });
 
 describe('startup mount notification', () => {

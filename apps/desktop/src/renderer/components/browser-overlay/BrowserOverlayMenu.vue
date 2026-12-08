@@ -21,6 +21,9 @@ import BrowserOverlayMenuEntry from './BrowserOverlayMenuEntry.vue';
 import { ModelQuickMenu } from '@moonshot-ai/app-components';
 import type { QuickModelMenuAction } from '@moonshot-ai/app-core/quick-model-menu';
 import { measureBrowserOverlayCard } from '../../lib/browserOverlaySize';
+import { useWorkUiAppearance } from '../../yunyan/composables/useWorkMode';
+
+useWorkUiAppearance();
 
 interface BrowserOverlayRendererBridge {
   ready: () => void;

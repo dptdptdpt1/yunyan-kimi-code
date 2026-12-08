@@ -1,4 +1,6 @@
 export const IPC = {
+  ensureWorkTaskDirectory: 'kimi:ensure-work-task-directory',
+  dashboardSystemSnapshot: 'kimi:dashboard-system-snapshot',
   theme: 'kimi:theme',
   openExternal: 'kimi:open-external',
   writeClipboardText: 'kimi:write-clipboard-text',

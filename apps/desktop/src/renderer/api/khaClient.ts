@@ -184,10 +184,11 @@ export function createKhaClient(config: KhaClientConfig) {
   }
   const fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
-  const requestBaseUrl = !config.fetchImpl && import.meta.env?.DEV
-    && baseUrl === 'https://api.moonshot.cn'
-    && typeof window !== 'undefined' && /^https?:/.test(window.location.origin)
-    ? `${window.location.origin}/__kha` : baseUrl;
+  const desktopProxy = !config.fetchImpl && baseUrl === KHA_DEFAULT_BASE_URL
+    && typeof window !== 'undefined' && window.location.origin === 'app://renderer';
+  const devProxy = !config.fetchImpl && import.meta.env?.DEV && baseUrl === KHA_DEFAULT_BASE_URL
+    && typeof window !== 'undefined' && /^https?:/.test(window.location.origin);
+  const requestBaseUrl = desktopProxy || devProxy ? `${window.location.origin}/__kha` : baseUrl;
 
   async function request(path: string, init: RequestInit = {}) {
     if (!config.apiKey.trim()) throw new Error('请先配置 KIMI_API_KEY');
@@ -195,6 +196,7 @@ export function createKhaClient(config: KhaClientConfig) {
     headers.set('Authorization', `Bearer ${config.apiKey.trim()}`);
     headers.set('kimi-api-version', config.apiVersion ?? '2026-09-01-beta');
     headers.set('Content-Type', 'application/json');
+    if (desktopProxy) headers.set('x-kimi-kha-proxy', '1');
     const response = await fetchImpl(`${requestBaseUrl}${path}`, { ...init, signal: init.signal ?? config.signal, headers });
     if (!response.ok) {
       const detail = await response.text();

@@ -1,4 +1,4 @@
-import { computed, effectScope, ref, watch, type ComputedRef, type Ref } from 'vue';
+import { computed, effectScope, onScopeDispose, ref, watch, watchEffect, type ComputedRef, type Ref } from 'vue';
 
 export type YunyanNavTab = 'work' | 'chat' | 'dashboard' | 'plugins' | 'skills' | 'tasks';
 
@@ -82,6 +82,22 @@ export function useWorkMode(): WorkMode {
     },
   };
   return singleton;
+}
+
+export function useWorkUiAppearance(engineeringMode?: Readonly<Ref<boolean>>): void {
+  function sync(): void {
+    const engineering = engineeringMode === undefined ? loadWorkMode().engineeringMode : engineeringMode.value;
+    document.body.classList.toggle('work-ui', !engineering);
+  }
+  function onStorage(event: StorageEvent): void {
+    if (event.key === STORAGE_KEY || event.key === null) sync();
+  }
+  watchEffect(sync);
+  if (engineeringMode === undefined) window.addEventListener('storage', onStorage);
+  onScopeDispose(() => {
+    window.removeEventListener('storage', onStorage);
+    document.body.classList.remove('work-ui');
+  });
 }
 
 export function resetWorkModeForTest(): void {

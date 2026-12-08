@@ -19,6 +19,8 @@ vi.mock('electron', () => ({
 }));
 
 const WHITELIST = [
+  'ensureWorkTaskDirectory',
+  'readDashboardSystemSnapshot',
   'browserOverlaySupported',
   'sessionLinksSupported',
   'inspectNativeTerminals',
@@ -193,6 +195,21 @@ beforeEach(() => {
 });
 
 describe('kimiDesktop preload bridge', () => {
+  it('prepares the Work task directory through the dedicated channel', async () => {
+    await import('../../../src/main/ipc/preload');
+    const [, exposed] = expose.mock.calls[0]!;
+    invoke.mockResolvedValueOnce('/app-data/work/tasks');
+    await expect(exposed.ensureWorkTaskDirectory()).resolves.toBe('/app-data/work/tasks');
+    expect(invoke).toHaveBeenCalledWith('kimi:ensure-work-task-directory');
+  });
+  it('reads dashboard system metrics through the dedicated channel', async () => {
+    await import('../../../src/main/ipc/preload');
+    const [, exposed] = expose.mock.calls[0]!;
+    const snapshot = { collectedAt: '2026-01-01T00:00:00.000Z' };
+    invoke.mockResolvedValueOnce(snapshot);
+    await expect(exposed.readDashboardSystemSnapshot()).resolves.toEqual(snapshot);
+    expect(invoke).toHaveBeenCalledWith('kimi:dashboard-system-snapshot');
+  });
   it('forwards only known startup milestones and boot stages', async () => {
     await import('../../../src/main/ipc/preload');
     const [, exposed] = expose.mock.calls[0]!;
