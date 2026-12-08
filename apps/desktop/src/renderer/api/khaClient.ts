@@ -253,11 +253,12 @@ export function createKhaClient(config: KhaClientConfig) {
         throw new Error('KHA 会话历史格式无效');
       }
       const items = body.items.map((item: unknown): KhaSseEvent => {
-        if (!isRecord(item) || typeof item.type !== 'string' || !isRecord(item.data)
+        if (!isRecord(item) || typeof item.type !== 'string'
+          || (item.data !== undefined && !isRecord(item.data))
           || (item.id !== undefined && typeof item.id !== 'string')) {
           throw new Error('KHA 会话历史事件格式无效');
         }
-        return { ...(item.id === undefined ? {} : { id: item.id }), type: item.type, data: item.data };
+        return { ...(item.id === undefined ? {} : { id: item.id }), type: item.type, data: isRecord(item.data) ? item.data : {} };
       });
       return { items, ...(body.stream_cursor === undefined ? {} : { streamCursor: body.stream_cursor }) };
     },

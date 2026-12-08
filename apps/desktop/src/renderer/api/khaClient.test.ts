@@ -118,6 +118,20 @@ describe('KHA client HTTP contract', () => {
     expect(new Headers(init?.headers).get('kimi-api-version')).toBe('2026-09-01-beta');
   });
 
+  it('normalizes lifecycle history events without data to empty objects', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValue(Response.json({ items: [
+      { id: 'sevt-model', type: 'agent.model_started' },
+      { type: 'agent.thinking_started' },
+      { id: 'sevt-message', type: 'agent.message_started' },
+    ] }));
+    await expect(client.listSessionEvents('s')).resolves.toEqual({ items: [
+      { id: 'sevt-model', type: 'agent.model_started', data: {} },
+      { type: 'agent.thinking_started', data: {} },
+      { id: 'sevt-message', type: 'agent.message_started', data: {} },
+    ] });
+  });
+
   it('accepts empty history without a cursor and reports HTTP errors', async () => {
     const { client, fetchImpl } = fixture();
     fetchImpl.mockResolvedValueOnce(Response.json({ items: [] }))
@@ -130,6 +144,9 @@ describe('KHA client HTTP contract', () => {
     {}, { items: null }, { items: [], stream_cursor: 1679 },
     { items: [{ type: 'user.message', data: null }] },
     { items: [{ type: 'user.message', data: [] }] },
+    { items: [{ type: 'agent.model_started', data: 'invalid' }] },
+    { items: [{ type: 'agent.thinking_started', data: 0 }] },
+    { items: [{ type: 'agent.message_started', data: false }] },
     { items: [{ type: 'user.message', data: {}, id: 1 }] },
     { items: [{ data: {} }] },
   ])('rejects malformed history %j', async (body) => {
