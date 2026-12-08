@@ -7,12 +7,17 @@ export interface KhaClientConfig {
 }
 
 export interface KhaAgent {
+  version?: string;
+  multiagent?: { agents?: { id: string; version?: string }[] };
   id: string;
   name: string;
   description?: string;
   scope?: string;
   model?: string | { id: string; provider?: string };
   tags?: string[];
+  system?: string;
+  tools?: { type: string; name?: string; mcp_server_name?: string; description?: string; input_schema?: Record<string, unknown>; default_config?: Record<string, unknown>; configs?: Record<string, unknown>[] }[];
+  mcp_servers?: { type: string; name: string; url: string }[];
   plugins?: { plugin_id: string; version?: string }[];
   skills?: { skill_id: string; version?: string }[];
 }
@@ -26,6 +31,8 @@ export interface KhaEnvironment {
 }
 
 export interface KhaPlugin {
+  skills?: { name: string; description: string }[];
+  mcp_servers?: { mcp_key: string; name: string; description: string; needs_oauth: boolean; url?: string }[];
   id: string;
   name: string;
   display_name?: string;
@@ -59,6 +66,9 @@ export interface KhaUsage {
 export interface KhaListParams {
   limit?: number;
   page_token?: string;
+  page_size?: number;
+  status?: string;
+  policy_type?: string;
 }
 
 export interface KhaSession {
@@ -76,6 +86,36 @@ export interface KhaArtifact {
   created_at?: string;
 }
 
+export interface KhaTriggerInput {
+  name: string;
+  agent_id: string;
+  environment_id: string;
+  initial_events: { type: 'user.message'; data: { content: { type: 'text'; text: string }[] } }[];
+  session_mode: 'new_session' | 'reuse_session';
+  policy: { type: 'cron'; expression: string; timezone: string };
+}
+
+export interface KhaTrigger extends Omit<KhaTriggerInput, 'environment_id' | 'initial_events'> {
+  id: string;
+  initial_events?: KhaTriggerInput['initial_events'];
+  environment_id?: string;
+  status: 'active' | 'paused' | 'archived';
+  origin_type?: string;
+  upcoming_runs_at?: string[];
+  last_run_at?: string;
+  paused_reason?: { type: string; error?: { type: string; message: string } };
+}
+
+export interface KhaTriggerRun {
+  id: string;
+  trigger_id: string;
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'skipped';
+  session_id?: string;
+  created_at: string;
+  finished_at?: string;
+  error?: { type: string; message: string };
+}
+
 export interface KhaSseEvent {
   id?: string;
   type: string;
@@ -88,6 +128,27 @@ export const KHA_CONFIG_KEY = 'yunyan.kha.config';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isTrigger(value: unknown): value is KhaTrigger {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.name === 'string'
+    && typeof value.agent_id === 'string' && ['active', 'paused', 'archived'].includes(String(value.status))
+    && ['new_session', 'reuse_session'].includes(String(value.session_mode))
+    && isRecord(value.policy) && value.policy.type === 'cron'
+    && typeof value.policy.expression === 'string' && typeof value.policy.timezone === 'string'
+    && (value.environment_id === undefined || typeof value.environment_id === 'string')
+    && (value.initial_events === undefined || Array.isArray(value.initial_events) && value.initial_events.every((event: unknown) => isRecord(event) && event.type === 'user.message' && isRecord(event.data) && Array.isArray(event.data.content) && event.data.content.every((block: unknown) => isRecord(block) && typeof block.type === 'string')))
+    && (value.origin_type === undefined || typeof value.origin_type === 'string')
+    && (value.paused_reason === undefined || isRecord(value.paused_reason) && (value.paused_reason.error === undefined || isRecord(value.paused_reason.error) && typeof value.paused_reason.error.message === 'string'))
+    && (value.upcoming_runs_at === undefined || Array.isArray(value.upcoming_runs_at) && value.upcoming_runs_at.every((time: unknown) => typeof time === 'string' && Number.isFinite(Date.parse(time))));
+}
+
+function isTriggerRun(value: unknown): value is KhaTriggerRun {
+  return isRecord(value) && typeof value.id === 'string' && typeof value.trigger_id === 'string'
+    && ['pending', 'running', 'completed', 'failed', 'skipped'].includes(String(value.status))
+    && typeof value.created_at === 'string' && Number.isFinite(Date.parse(value.created_at))
+    && (value.session_id === undefined || typeof value.session_id === 'string')
+    && (value.error === undefined || isRecord(value.error) && typeof value.error.message === 'string');
 }
 
 export function readKhaConfig(): { baseUrl: string; apiKey: string } {
@@ -205,7 +266,7 @@ export function createKhaClient(config: KhaClientConfig) {
     return response;
   }
 
-  async function list<T>(resource: string, label: string, params: KhaListParams = {}): Promise<T[]> {
+  async function list<T>(resource: string, label: string, params: KhaListParams = {}, validate?: (value: unknown) => boolean): Promise<T[]> {
     const items: T[] = [];
     let pageToken = params.page_token;
     const seenTokens = new Set<string>();
@@ -213,11 +274,14 @@ export function createKhaClient(config: KhaClientConfig) {
       if (pageToken !== undefined) seenTokens.add(pageToken);
       const query = new URLSearchParams();
       if (params.limit !== undefined) query.set('limit', String(params.limit));
+      if (params.page_size !== undefined) query.set('page_size', String(params.page_size));
+      if (params.status !== undefined) query.set('status', params.status);
+      if (params.policy_type !== undefined) query.set('policy_type', params.policy_type);
       if (pageToken !== undefined) query.set('page_token', pageToken);
       const response = await request(`/v1/${resource}${query.size ? `?${query}` : ''}`, { method: 'GET' });
       const body: unknown = await response.json();
       const entries: unknown = Array.isArray(body) ? body : isRecord(body) ? body.items ?? body.data ?? body[resource] ?? body.agents : undefined;
-      if (!Array.isArray(entries) || !entries.every((item: unknown) => isRecord(item) && typeof item.id === 'string'
+      if (!Array.isArray(entries) || !entries.every((item: unknown) => validate ? validate(item) : isRecord(item) && typeof item.id === 'string'
         && (resource === 'sessions' ? typeof item.agent_id === 'string' && typeof item.status === 'string' : typeof item.name === 'string'))) {
         throw new Error(`KHA ${label} 列表格式无效`);
       }
@@ -242,8 +306,58 @@ export function createKhaClient(config: KhaClientConfig) {
     listSkills(params?: KhaListParams): Promise<KhaSkill[]> {
       return list('skills', 'Skill', params);
     },
+    async getPlugin(id: string): Promise<KhaPlugin> {
+      const response = await request(`/v1/plugins/${encodeURIComponent(id)}`, { method: 'GET' });
+      const body: unknown = await response.json();
+      if (!isRecord(body) || body.id !== id || typeof body.name !== 'string'
+        || (body.skills !== undefined && (!Array.isArray(body.skills) || !body.skills.every((item: unknown) => isRecord(item) && typeof item.name === 'string' && typeof item.description === 'string')))
+        || (body.mcp_servers !== undefined && (!Array.isArray(body.mcp_servers) || !body.mcp_servers.every((item: unknown) => isRecord(item) && typeof item.mcp_key === 'string' && typeof item.name === 'string' && typeof item.description === 'string' && typeof item.needs_oauth === 'boolean')))) {
+        throw new Error('KHA 插件详情格式无效');
+      }
+      return body as unknown as KhaPlugin;
+    },
+    async getSkillContent(id: string, version: string): Promise<string> {
+      if (!version.trim()) throw new Error('云端未提供技能版本，无法读取正文');
+      const response = await request(`/v1/skills/${encodeURIComponent(id)}/versions/${encodeURIComponent(version)}/content?format=markdown`, { method: 'GET' });
+      const contentType = response.headers.get('Content-Type')?.split(';')[0]?.trim();
+      if (contentType !== 'text/markdown' && contentType !== 'text/plain') throw new Error('KHA 技能正文格式无效');
+      const content = await response.text();
+      if (!content.trim()) throw new Error('KHA 技能正文为空');
+      return content;
+    },
     listSessions(params?: KhaListParams): Promise<KhaSession[]> {
       return list('sessions', 'Session', params);
+    },
+
+    async listTriggers(includeArchived = false): Promise<KhaTrigger[]> {
+      const params = { page_size: 100, policy_type: 'cron' };
+      const current = await list<KhaTrigger>('triggers', '定时任务', params, isTrigger);
+      if (!includeArchived) return current;
+      const archived = await list<KhaTrigger>('triggers', '定时任务', { ...params, status: 'archived' }, isTrigger);
+      return [...current, ...archived.filter((task) => !current.some((item) => item.id === task.id))];
+    },
+    listTriggerRuns(id: string): Promise<KhaTriggerRun[]> {
+      return list(`triggers/${encodeURIComponent(id)}/runs`, '执行记录', { page_size: 100 }, isTriggerRun);
+    },
+    async saveTrigger(input: KhaTriggerInput, id?: string): Promise<KhaTrigger> {
+      if (!input.name.trim() || !input.agent_id || !input.environment_id || !input.initial_events.length
+        || input.policy.expression.trim().split(/\s+/).length !== 5) throw new Error('请填写任务名称、专家、环境、任务内容和有效的执行时间');
+      new Intl.DateTimeFormat('zh-CN', { timeZone: input.policy.timezone }).format();
+      const response = await request(id ? `/v1/triggers/${encodeURIComponent(id)}` : '/v1/triggers', {
+        method: id ? 'PATCH' : 'POST', body: JSON.stringify(input),
+      });
+      const task: unknown = await response.json();
+      if (!isTrigger(task)) throw new Error('KHA 定时任务格式无效');
+      return task;
+    },
+    async setTriggerState(id: string, action: 'pause' | 'unpause' | 'archive'): Promise<void> {
+      await request(`/v1/triggers/${encodeURIComponent(id)}/${action}`, { method: 'POST' });
+    },
+    async runTrigger(id: string): Promise<KhaTriggerRun> {
+      const response = await request(`/v1/triggers/${encodeURIComponent(id)}/run`, { method: 'POST' });
+      const run: unknown = await response.json();
+      if (!isTriggerRun(run)) throw new Error('KHA 执行记录格式无效');
+      return run;
     },
 
     async listSessionEvents(sessionId: string, opts?: { limit?: number }): Promise<{ items: KhaSseEvent[]; streamCursor?: string }> {

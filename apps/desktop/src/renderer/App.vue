@@ -27,6 +27,7 @@ import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
 import PluginsHubView from './yunyan/components/PluginsHubView.vue';
 import { useWorkTaskWorkspace } from './yunyan/composables/useWorkTaskWorkspace';
 import WorkPluginsView from './yunyan/components/WorkPluginsView.vue';
+import ExpertsHubView from './yunyan/components/ExpertsHubView.vue';
 import SkillsHubView from './yunyan/components/SkillsHubView.vue';
 import { useDashboardTasks, type DashboardTaskRequest } from './yunyan/composables/useDashboardTasks';
 import { useDashboards } from './yunyan/composables/useDashboards';
@@ -34,6 +35,7 @@ import ArtifactsDrawerPanel from './yunyan/components/ArtifactsDrawerPanel.vue';
 import YunyanChatView from './yunyan/components/YunyanChatView.vue';
 import ResearchDashboardView from './yunyan/components/ResearchDashboardView.vue';
 import TaskCenterView from './yunyan/components/TaskCenterView.vue';
+import CloudTaskCenterView from './yunyan/components/CloudTaskCenterView.vue';
 import { collectWorkspaceArtifacts, type ArtifactItem } from './yunyan/lib/artifactIndex';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import { ResizeHandle } from '@moonshot-ai/app-components';
@@ -197,6 +199,9 @@ const enabledPluginLabels = computed(() => enabledPluginNames.value.map((name) =
   const plugin = catalog.plugins.value.find((item) => item.name === name);
   return plugin?.display_name?.trim() || pluginShortNames[name] || plugin?.name || name;
 }));
+const enabledPluginIcons = computed(() => catalog.productivityPlugins.value
+  .filter((plugin) => enabledPluginNames.value.includes(plugin.name) && plugin.icon_url)
+  .slice(0, 3).map((plugin) => ({ name: plugin.display_name || plugin.name, url: plugin.icon_url! })));
 const pendingKhaAgentId = ref<string | undefined>(undefined);
 const pendingKhaPrompt = ref<string | undefined>(undefined);
 
@@ -214,9 +219,8 @@ function handleLaunchKhaAgent(agentId: string, prompt?: string): void {
 onMounted(() => {
   if (catalog.connected.value) void catalog.loadCatalog();
 });
-watch([navTab, appMode], ([tab, mode]) => {
-  if ((mode === 'chat' && tab === 'plugins' && catalog.plugins.value.length === 0)
-    || (tab === 'skills' && catalog.skills.value.length === 0)) {
+watch([navTab, appMode, khaChat.configRevision], ([tab, mode]) => {
+  if (mode === 'chat' || tab === 'skills') {
     void catalog.loadCatalog();
   }
 }, { immediate: true });
@@ -2782,6 +2786,7 @@ function openPr(url: string): void {
         :initial-agent-id="pendingKhaAgentId"
         :initial-prompt="pendingKhaPrompt"
         :enabled-plugin-labels="enabledPluginLabels"
+        :enabled-plugin-icons="enabledPluginIcons"
         @open-settings="showSettings = true"
         @preview-artifact="handlePreviewKhaArtifact"
       />
@@ -2806,6 +2811,12 @@ function openPr(url: string): void {
       }"
       @open-settings="showSettings = true"
     />
+    <ExpertsHubView
+      v-if="navTab === 'experts'"
+      class="yunyan-main"
+      @open-settings="showSettings = true"
+      @start-conversation="handleLaunchKhaAgent"
+    />
     <SkillsHubView
       v-if="navTab === 'skills'"
       class="yunyan-main"
@@ -2829,23 +2840,21 @@ function openPr(url: string): void {
       @open-task="handleOpenDashboardTask"
       @check-task="dashboardTasks.check"
     />
-    <TaskCenterView
-      v-if="navTab === 'tasks'"
+    <CloudTaskCenterView
+      v-if="appMode === 'chat' && navTab === 'tasks'"
       class="yunyan-main"
-      :tasks="appMode === 'work' ? activeTasks : []"
-      :cloud="appMode === 'chat'"
-      :session-id="appMode === 'work' ? sessionsStore().activeSessionId : undefined"
+      @open-settings="openSettingsFromButton"
+    />
+    <TaskCenterView
+      v-if="appMode === 'work' && navTab === 'tasks'"
+      class="yunyan-main"
+      :tasks="activeTasks"
+      :engineering-mode="engineeringMode"
+      :session-id="sessionsStore().activeSessionId"
       :cancelling-ids="cancellingTaskIds"
       @cancel="handleCancelTask"
       @inspect="handleInspectTask"
-      @create-task-prompt="(prompt) => {
-        if (appMode === 'chat') {
-          setNavTab('chat');
-          khaChat.draft.value = prompt;
-        } else {
-          handleHandoffToWork(prompt);
-        }
-      }"
+      @create-task-prompt="handleHandoffToWork"
     />
     <ArtifactsDrawerPanel
       v-if="showArtifactsDrawer"

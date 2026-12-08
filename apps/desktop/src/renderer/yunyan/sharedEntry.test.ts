@@ -12,8 +12,12 @@ import Sidebar from '../components/Sidebar.vue';
 import appSource from '../App.vue?raw';
 import PluginsHubView from './components/PluginsHubView.vue';
 import WorkPluginsView from './components/WorkPluginsView.vue';
+import ExpertsHubView from './components/ExpertsHubView.vue';
 import SkillsHubView from './components/SkillsHubView.vue';
+import CatalogResourceDetails from './components/CatalogResourceDetails.vue';
 import TaskCenterView from './components/TaskCenterView.vue';
+import CloudTaskCenterView from './components/CloudTaskCenterView.vue';
+import * as khaApi from '../api/khaClient';
 import YunyanChatView from './components/YunyanChatView.vue';
 import YunyanSettingsSection from './components/YunyanSettingsSection.vue';
 import { resetEnabledPluginsForTest } from './composables/useEnabledPlugins';
@@ -23,7 +27,7 @@ import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS, YUN
 import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
 import { resetWorkModeForTest, useWorkMode, useWorkUiAppearance } from './composables/useWorkMode';
 
-const mocks = vi.hoisted(() => ({ client: null as unknown, probePluginSupport: vi.fn(async () => {}) }));
+const mocks = vi.hoisted(() => ({ client: null as unknown, probePluginSupport: vi.fn(async () => {}), copyText: vi.fn(async () => true) }));
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
@@ -46,6 +50,7 @@ vi.mock('../composables/useNativeTerminal', () => ({
 vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-core/lib')>()),
   hasDesktopBridge: () => true,
+  copyTextToClipboard: mocks.copyText,
 }));
 vi.mock('@moonshot-ai/app-client/trace', () => ({ isTraceEnabled: () => true }));
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
@@ -157,6 +162,7 @@ afterEach(() => {
   resetCatalogForTest();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
+  vi.restoreAllMocks();
 });
 
 function mountPane(): void {
@@ -220,7 +226,7 @@ describe('shared research entry integration', () => {
     app = createApp(YunyanChatView, { onOpenSettings: openSettings });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    expect(host.querySelectorAll('.expert-chip')).toHaveLength(6);
+    expect(host.querySelectorAll('.expert-chip')).toHaveLength(0);
     expect(host.querySelector('.chat-toolbar')).toBeNull();
     expect(host.querySelector('.composer .agent-select')).not.toBeNull();
     expect(host.querySelector('.chat-wordmark')?.getAttribute('aria-label')).toBe('Kimi');
@@ -362,8 +368,82 @@ describe('shared research entry integration', () => {
     expect(tray.textContent).not.toContain('已启用');
   });
 
+  it('renders Chat replies with collapsible reasoning and tools, and copies only the selected message', async () => {
+    const chat = useKhaChat();
+    chat.sessionId.value = 'chat-presentation';
+    chat.sessionTitle.value = '研究方法';
+    chat.messages.value = [
+      { id: 'question', role: 'user', text: '如何核对来源？', thinking: '', toolCalls: [], artifacts: [] },
+      { id: 'answer', role: 'assistant', text: '## 核对步骤\n\n先查原始来源，再核对日期。\n\n| 项目 | 要求 |\n| --- | --- |\n| 来源 | 原文链接 |', thinking: '需要核对来源与日期。', toolCalls: [{ name: 'search', status: 'done', summary: '找到公开来源。' }], artifacts: [], usage: { input_tokens: 100, output_tokens: 20, total_tokens: 120 } },
+    ];
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelector('.conversation-title')?.textContent).toBe('研究方法');
+    expect(host.querySelector('.chat-avatar')).not.toBeNull();
+    expect(host.querySelector('.message-role')).toBeNull();
+    expect(host.querySelector('.usage-footer')).toBeNull();
+    expect(host.querySelector('.assistant-text h2')?.textContent).toBe('核对步骤');
+    expect(host.querySelector('.assistant-text table')?.textContent).toContain('原文链接');
+    const thinking = host.querySelector<HTMLDetailsElement>('.thinking')!;
+    const tool = host.querySelector<HTMLDetailsElement>('.tool-details')!;
+    expect(thinking.open).toBe(false);
+    expect(thinking.querySelector('summary')?.textContent).toBe('思考已完成');
+    thinking.querySelector('summary')!.click();
+    expect(thinking.open).toBe(true);
+    expect(thinking.querySelector('.thinking-content')?.textContent).toBe('需要核对来源与日期。');
+    expect(tool.open).toBe(false);
+    tool.querySelector('summary')!.click();
+    expect(tool.open).toBe(true);
+    expect(tool.querySelector('.tool-summary')?.textContent).toBe('找到公开来源。');
+    host.querySelector<HTMLButtonElement>('[aria-label="复制回复"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.assistant [aria-label="已复制"]')).not.toBeNull());
+    expect(mocks.copyText).toHaveBeenLastCalledWith(chat.messages.value[1]!.text);
+    host.querySelector<HTMLButtonElement>('[aria-label="复制消息"]')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.user [aria-label="已复制"]')).not.toBeNull());
+    expect(mocks.copyText).toHaveBeenLastCalledWith('如何核对来源？');
+    mocks.copyText.mockResolvedValueOnce(false);
+    host.querySelector<HTMLButtonElement>('.user .message-actions button')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.copy-error[role="alert"]')?.textContent).toContain('复制失败'));
+    expect(host.querySelector('.user [aria-label="已复制"]')).toBeNull();
+    useWorkMode().setEngineeringMode(true);
+    await nextTick();
+    expect(host.querySelector('.usage-footer')?.textContent).toContain('共 120 tokens');
+    chat.startNewSession();
+    await nextTick();
+    expect(host.querySelector('.copy-error')).toBeNull();
+  });
+
+  it('keeps streaming reasoning and tool failures visible without presenting an unfinished reply as complete', async () => {
+    const chat = useKhaChat();
+    chat.messages.value = [{ id: 'answer', role: 'assistant', text: '', thinking: '正在核对', toolCalls: [], artifacts: [] }];
+    chat.sending.value = true;
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelector('.thinking summary')?.textContent).toBe('思考中…');
+    expect(host.querySelector('.message-actions')).toBeNull();
+    chat.messages.value[0]!.toolCalls.push({ name: 'search', status: 'running' });
+    await nextTick();
+    expect(host.querySelector('.thinking summary')?.textContent).toBe('思考已完成');
+    expect(host.querySelector('.tool-status-row[role="status"]')?.textContent).toContain('执行中');
+    expect(host.querySelector('.tool-details')).toBeNull();
+    chat.messages.value[0]!.toolCalls[0] = { name: 'search', status: 'error', summary: '数据源拒绝请求' };
+    chat.messages.value[0]!.text = '未能取得来源';
+    chat.apiKey.value = 'YOUR_API_KEY';
+    chat.messages.value[0]!.error = '执行失败';
+    chat.sending.value = false;
+    await nextTick();
+    expect(host.querySelector('.thinking summary')?.textContent).toBe('思考已结束');
+    expect(host.querySelector('.tool-chip.failed summary')?.textContent).toContain('失败 / 中断');
+    expect(host.querySelector('.tool-summary')?.textContent).toBe('数据源拒绝请求');
+    expect(host.querySelector('.message-error[role="alert"]')?.textContent).toBe('执行失败');
+    expect(host.querySelector('[aria-label="复制回复"]')).not.toBeNull();
+  });
+
   it('selects each official finance expert and keeps Chat mode when opening plugins', async () => {
     useWorkMode().setAppMode('chat');
+    useKhaChat().agents.value = KHA_FEATURED_FINANCE_AGENTS.map((agent) => ({ ...agent }));
     app = createApp(YunyanChatView, { enabledPluginLabels: ['Wind', 'iFinD', '天眼查'] });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
@@ -380,17 +460,179 @@ describe('shared research entry integration', () => {
       expect(chips[index]!.getAttribute('aria-pressed')).toBe('true');
       expect([...chips].filter((chip) => chip.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
     }
-    expect(host.querySelector('.plugin-tray')?.textContent).toContain('WindiFinD天眼查');
-    host.querySelector<HTMLButtonElement>('.plugin-tray')!.click();
+    expect(host.querySelector('.plugin-entry')?.textContent).toBe('插件');
+    expect(host.querySelector('.plugin-entry')?.getAttribute('title')).toBe('Wind / iFinD / 天眼查');
+    host.querySelector<HTMLButtonElement>('.plugin-entry')!.click();
     expect(useWorkMode().navTab.value).toBe('plugins');
     expect(useWorkMode().appMode.value).toBe('chat');
   });
 
-  it('switches all six destinations through the Work/Chat capsule and compact Work navigation', async () => {
+  it('shows every cloud expert, resolves details and starts a fresh conversation with the draft preserved', async () => {
+    const chat = useKhaChat();
+    chat.apiKey.value = 'YOUR_API_KEY';
+    chat.agents.value = [
+      { id: 'parent', name: '研究专家', description: '完整云端介绍', model: 'research-model', version: 'v2', system: '先核实资料，再交付报告。', tools: [{ type: 'custom', name: 'research_tool', description: '查找研究资料', input_schema: { type: 'object' } }],
+        plugins: [{ plugin_id: 'plugin-1' }], skills: [{ skill_id: 'skill-1' }],
+        multiagent: { agents: [{ id: 'child' }] } },
+      { id: 'child', name: '研究子专家', description: '财报分析' },
+      { id: 'custom', name: '新专家', description: '云端新增能力' },
+    ];
+    useKhaCatalog().plugins.value = [{ id: 'plugin-1', name: '数据插件' }];
+    useKhaCatalog().skills.value = [{ id: 'skill-1', name: '分析技能' }];
+    chat.selectedAgentId.value = 'custom';
+    chat.sessionId.value = 'old-session';
+    chat.draft.value = '尚未发送的问题';
+    const launch = vi.fn();
+    app = createApp(ExpertsHubView, { onStartConversation: launch });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelectorAll('.expert-card')).toHaveLength(3);
+    expect(host.querySelector('.child-badge')?.textContent).toBe('子专家');
+    host.querySelector<HTMLButtonElement>('[aria-label="查看详情：研究专家"]')!.click();
+    await nextTick();
+    const detail = document.querySelector('.expert-detail')!;
+    expect(detail.textContent).toContain('数据插件');
+    expect(detail.textContent).toContain('分析技能');
+    expect(detail.textContent).toContain('研究子专家');
+    expect(detail.textContent).toContain('research-model');
+    await vi.waitFor(() => expect(detail.textContent).toContain('先核实资料，再交付报告。'));
+    expect(detail.textContent).toContain('查找研究资料');
+    expect(detail.textContent).toContain('research_tool');
+    expect(detail.textContent).toContain('v2');
+    detail.querySelector<HTMLButtonElement>(':scope > button')!.click();
+    await nextTick();
+    expect(launch).toHaveBeenCalledWith('parent');
+    expect(chat.selectedAgentId.value).toBe('parent');
+    expect(chat.sessionId.value).toBeNull();
+    expect(chat.draft.value).toBe('尚未发送的问题');
+    const search = host.querySelector<HTMLInputElement>('[aria-label="搜索专家"]')!;
+    search.value = '新增能力';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await nextTick();
+    expect(host.querySelectorAll('.expert-card')).toHaveLength(1);
+    expect(host.querySelector('.expert-card h2')?.textContent).toBe('新专家');
+    chat.sending.value = true;
+    await nextTick();
+    const start = host.querySelector<HTMLButtonElement>('[aria-label="开始对话：新专家"]')!;
+    expect(start.disabled).toBe(true);
+    start.click();
+    expect(launch).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['plugins', 'skills'] as const)('opens an expert binding in the exact %s detail and keeps card details available', async (kind) => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => kind === 'plugins'
+      ? Response.json({ id: 'target', name: '重名资源', version: '2.1.0', skills: [{ name: '插件内含研究技能', description: '从资料检索到报告交付' }], mcp_servers: [{ mcp_key: 'data', name: '研究数据服务', description: '查询实时数据', needs_oauth: true }] })
+      : new Response('# 技能工作流\n\n核查来源，输出完整报告。', { headers: { 'Content-Type': 'text/markdown' } }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const label = kind === 'plugins' ? '插件' : '技能';
+    const chat = useKhaChat();
+    chat.apiKey.value = 'YOUR_API_KEY';
+    chat.agents.value = [{ id: 'expert', name: '测试专家', plugins: [{ plugin_id: 'target' }, { plugin_id: 'missing' }], skills: [{ skill_id: 'target', version: '1.0.0' }, { skill_id: 'missing' }] }];
+    const catalog = useKhaCatalog();
+    const items = [
+      { id: 'same-name', name: '重名资源', description: '不应打开的资源', categories: [] },
+      { id: 'target', name: '重名资源', description: '完整介绍\n第二段能力说明', categories: [], version: '2.1.0', latest_version: '3.0.0', keywords: ['分析'] },
+    ];
+    catalog.plugins.value = items;
+    catalog.skills.value = items;
+    const mode = useWorkMode();
+    mode.setNavTab('experts');
+    const useResource = vi.fn();
+    app = createApp({ render: () => mode.navTab.value === 'experts'
+      ? h(ExpertsHubView)
+      : mode.navTab.value === 'plugins'
+        ? h(PluginsHubView, { plugins: catalog.plugins.value, connected: true, onUsePluginPrompt: useResource })
+        : mode.navTab.value === 'skills'
+          ? h(SkillsHubView, { skills: catalog.skills.value, connected: true, onUseSkillPrompt: useResource })
+          : null,
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    host.querySelector<HTMLButtonElement>('[aria-label="查看详情：测试专家"]')!.click();
+    await nextTick();
+    expect(document.querySelectorAll('.unavailable-binding')).toHaveLength(2);
+    document.querySelector<HTMLButtonElement>(`[aria-label="查看${label}：重名资源"]`)!.click();
+    await nextTick();
+    expect(mode.navTab.value).toBe(kind);
+    expect(mode.appMode.value).toBe('chat');
+    const detail = document.querySelector('.catalog-resource-detail')!;
+    expect(detail.textContent).toContain('完整介绍');
+    expect(detail.textContent).toContain('第二段能力说明');
+    expect(detail.textContent).toContain('target');
+    expect(detail.textContent).not.toContain('不应打开的资源');
+    expect(detail.textContent).toContain(kind === 'plugins' ? '2.1.0' : '3.0.0');
+    await vi.waitFor(() => expect(detail.textContent).toContain(kind === 'plugins' ? '插件内含研究技能' : '核查来源，输出完整报告。'));
+    expect(detail.textContent).toContain(kind === 'plugins' ? '研究数据服务' : '1.0.0');
+    expect(detail.textContent).toContain(kind === 'plugins' ? 'OAuth' : '技能工作流');
+    expect(fetchImpl.mock.calls[0]?.[0]).toContain(kind === 'plugins' ? '/plugins/target' : '/versions/1.0.0/content?format=markdown');
+    expect(useResource).not.toHaveBeenCalled();
+    detail.querySelector<HTMLButtonElement>('footer button:not([role="switch"])')!.click();
+    expect(useResource).toHaveBeenCalledOnce();
+    mode.setNavTab('chat');
+    await nextTick();
+    mode.setNavTab(kind);
+    await nextTick();
+    expect(mode.catalogResource.value).toBeUndefined();
+    expect(document.querySelector('.catalog-resource-detail')).toBeNull();
+    const all = [...host.querySelectorAll<HTMLButtonElement>('.category-tabs button')].find((button) => button.textContent === `全部${label}`)!;
+    all.click();
+    await nextTick();
+    host.querySelectorAll<HTMLButtonElement>(`[aria-label="查看${label}详情：重名资源"]`)[1]!.click();
+    await nextTick();
+    expect(document.querySelector('.catalog-resource-detail')?.textContent).toContain('第二段能力说明');
+    await vi.waitFor(() => expect(fetchImpl.mock.calls.at(-1)?.[0]).toContain(kind === 'plugins' ? '/plugins/target' : '/versions/3.0.0/content?format=markdown'));
+  });
+
+  it('keeps resource content isolated when switching, closing and changing credentials', async () => {
+    useKhaChat().apiKey.value = 'YOUR_API_KEY';
+    let resolveOld!: (response: Response) => void;
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementationOnce(() => new Promise<Response>((resolve) => { resolveOld = resolve; }))
+      .mockResolvedValueOnce(new Response('# 当前技能正文', { headers: { 'Content-Type': 'text/markdown' } }))
+      .mockResolvedValueOnce(new Response('permission denied', { status: 403 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const selected = ref({ id: 'old', name: '旧技能', latest_version: '1' });
+    const opened = ref(true);
+    app = createApp({ render: () => h(CatalogResourceDetails, { open: opened.value, 'onUpdate:open': (value) => { opened.value = value; }, kind: 'skills', resource: selected.value, resourceId: selected.value.id, loading: false, error: '', categoryLabels: [] }) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await vi.waitFor(() => expect(fetchImpl).toHaveBeenCalledTimes(1));
+    selected.value = { id: 'new', name: '新技能', latest_version: '2' };
+    await vi.waitFor(() => expect(document.querySelector('.skill-content')?.textContent).toContain('当前技能正文'));
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);
+    resolveOld(new Response('# 旧技能正文', { headers: { 'Content-Type': 'text/markdown' } }));
+    await nextTick();
+    expect(document.querySelector('.catalog-resource-detail')?.textContent).not.toContain('旧技能正文');
+    vi.stubEnv('VITE_KHA_API_KEY', 'UPDATED_API_KEY');
+    useKhaChat().configRevision.value++;
+    await vi.waitFor(() => expect(document.querySelector('.catalog-resource-detail [role="alert"]')?.textContent).toContain('KHA 403'));
+    expect(document.querySelector('.skill-content')).toBeNull();
+    opened.value = false;
+    await nextTick();
+    expect(document.querySelector('.catalog-resource-detail')).toBeNull();
+    expect(fetchImpl.mock.calls.at(-1)?.[1]?.signal?.aborted).toBe(true);
+  });
+
+  it('only shows home shortcuts returned by the cloud and opens the full expert directory', async () => {
+    const expert = KHA_FEATURED_FINANCE_AGENTS[0]!;
+    useKhaChat().agents.value = [{ id: expert.id, name: '云端更新的名称' }];
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelectorAll('.expert-chip')).toHaveLength(1);
+    expect(host.querySelector('.expert-chip')?.getAttribute('title')).toBe('云端更新的名称');
+    host.querySelector<HTMLButtonElement>('.expert-more')!.click();
+    expect(useWorkMode().navTab.value).toBe('experts');
+    expect(useWorkMode().appMode.value).toBe('chat');
+    useKhaChat().agents.value = [];
+    await nextTick();
+    expect(host.querySelectorAll('.expert-chip')).toHaveLength(0);
+  });
+
+  it('switches all destinations through the Work/Chat capsule and compact Work navigation', async () => {
     app = createApp(Sidebar);
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    expect(YUNYAN_NAV_TABS.map((tab) => tab.id)).toEqual(['work', 'chat', 'dashboard', 'plugins', 'skills', 'tasks']);
+    expect(YUNYAN_NAV_TABS.map((tab) => tab.id)).toEqual(['work', 'chat', 'dashboard', 'experts', 'plugins', 'skills', 'tasks']);
     expect(YUNYAN_WORK_SIDEBAR_TABS.map((tab) => tab.id)).toEqual(['dashboard', 'plugins', 'tasks']);
     expect(host.querySelector('.btn-new-chat span')?.textContent).toBe('新建任务');
     expect(host.textContent).not.toContain('技能库');
@@ -415,7 +657,7 @@ describe('shared research entry integration', () => {
     expect(useWorkMode().navTab.value).toBe('chat');
     expect(modeButtons[1]!.getAttribute('aria-pressed')).toBe('true');
     expect(host.querySelector('.btn-new-cloud-chat span')?.textContent).toBe('新建会话');
-    expect([...host.querySelectorAll('.yunyan-nav button')].map((button) => button.textContent?.trim())).toEqual(['插件', '技能', '任务中心']);
+    expect([...host.querySelectorAll('.yunyan-nav button')].map((button) => button.textContent?.trim())).toEqual(['专家', '插件', '技能', '任务中心']);
     expect(host.querySelector('.test-session')).toBeNull();
     expect(host.querySelector('.test-workspace')).toBeNull();
     expect(host.querySelector('.search')).toBeNull();
@@ -452,7 +694,7 @@ describe('shared research entry integration', () => {
     },
   );
 
-  it.each(['chat', 'plugins', 'skills', 'tasks'] as const)('keeps Chat active when starting a new conversation from %s', async (tab) => {
+  it.each(['chat', 'experts', 'plugins', 'skills', 'tasks'] as const)('keeps Chat active when starting a new conversation from %s', async (tab) => {
     const create = vi.fn();
     useWorkMode().setAppMode('chat');
     app = createApp(Sidebar, { onCreate: create });
@@ -471,7 +713,7 @@ describe('shared research entry integration', () => {
   });
 
   it.each([
-    ['插件', 'plugins'], ['技能', 'skills'], ['任务中心', 'tasks'],
+    ['专家', 'experts'], ['插件', 'plugins'], ['技能', 'skills'], ['任务中心', 'tasks'],
   ] as const)('keeps the cloud sidebar and Chat pill active when toggling %s', async (label, destination) => {
     useWorkMode().setAppMode('chat');
     app = createApp(Sidebar);
@@ -537,17 +779,24 @@ describe('shared research entry integration', () => {
     host.querySelector<HTMLButtonElement>('.cloud-session')!.click();
     await nextTick();
     expect(useKhaChat().sessionId.value).toBe('cloud-session');
-    expect(host.querySelector('.chat-toolbar')?.textContent).toContain('金融投研建模助手');
+    expect(host.querySelector('.chat-toolbar')?.textContent).toContain('云端研究');
     expect(host.querySelector('.history-notice')?.textContent).toBe('正在加载云端会话历史…');
     useKhaChat().draft.value = '继续研究';
     await nextTick();
     expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(true);
     resolveHistory(Response.json({ items: [
       { id: 'sevt-user', type: 'user.message', data: { content: [{ type: 'text', text: '历史研究问题' }] } },
+      { id: 'sevt-thinking', type: 'agent.thinking', data: { thinking: '核对历史来源' } },
+      { id: 'sevt-tool', type: 'agent.tool_use', data: { tool_use: { id: 'history-tool', name: 'search', input: {} } } },
+      { id: 'sevt-result', type: 'agent.tool_result', data: { tool_result: { tool_use_id: 'history-tool', content: [{ type: 'text', text: '历史来源摘要' }], is_error: false } } },
       { id: 'sevt-answer', type: 'agent.message', data: { content: [{ type: 'text', text: '历史研究结论' }] } },
     ], stream_cursor: '1679' }));
     await vi.waitFor(() => expect(host.querySelector('.message.assistant')?.textContent).toContain('历史研究结论'));
     expect(host.querySelector('.message.user')?.textContent).toContain('历史研究问题');
+    expect(host.querySelector('.thinking summary')?.textContent).toBe('思考已完成');
+    expect(host.querySelector<HTMLDetailsElement>('.tool-details')?.open).toBe(false);
+    expect(host.querySelector('.tool-summary')?.textContent).toBe('历史来源摘要');
+    expect(host.querySelector('.tool-status')?.textContent).toBe('已完成');
     expect(host.querySelector('.history-notice')).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(false);
     host.querySelector<HTMLButtonElement>('.btn-new-cloud-chat')!.click();
@@ -722,9 +971,6 @@ describe('shared research entry integration', () => {
   it.each([
     ['plugins', '插件', '[aria-label="立即调用 Wind 数据"]', 'Wind 数据'],
     ['skills', '技能', '[aria-label="使用此技能：估值分析"]', '请使用「估值分析」技能帮我完成：'],
-    ['tasks', '任务中心', '.quick-actions button', '每日盘前公告监控任务'],
-    ['tasks', '任务中心', '.heading button', '请帮我创建一个任务。'],
-    ['tasks', '任务中心', '.empty-state button', '请帮我创建一个任务。'],
   ] as const)('hands %s prompts to cloud Chat through the App route without entering Work', async (tab, label, selector, prompt) => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
@@ -796,20 +1042,77 @@ describe('shared research entry integration', () => {
     expect(document.querySelector('[role="menu"][aria-label="常用研究任务"]')).toBeNull();
   });
 
-  it('isolates local tasks from Chat and restores their actions in Work', async () => {
+  it('creates, edits and opens cloud scheduled tasks in Chat', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    const task: khaApi.KhaTrigger = {
+      id: 'trigger-1', name: '每日摘要', status: 'active', agent_id: 'research', environment_id: 'environment-1',
+      session_mode: 'new_session', policy: { type: 'cron', expression: '0 8 * * *', timezone: 'Asia/Shanghai' },
+      initial_events: [{ type: 'user.message', data: { content: [{ type: 'text', text: '汇总新闻' }] } }],
+    };
+    const realClient = khaApi.createKhaClient({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const saveTrigger = vi.fn(async (input: khaApi.KhaTriggerInput) => ({ ...task, ...input }));
+    const setTriggerState = vi.fn().mockResolvedValue(undefined);
+    vi.spyOn(khaApi, 'createKhaClient').mockReturnValue({ ...realClient,
+      listAgents: async () => [{ id: 'research', name: '研究专家' }],
+      listEnvironments: async () => [{ id: 'environment-1', name: '云端环境' }],
+      listPlugins: async () => [], listSkills: async () => [], listTriggers: async () => [], saveTrigger, setTriggerState,
+      listTriggerRuns: async () => [{ id: 'run-1', trigger_id: 'trigger-1', status: 'completed', session_id: 'cloud-session', created_at: '2026-01-01T00:00:00Z' }],
+      listSessions: async () => [{ id: 'cloud-session', agent_id: 'research', status: 'idle' }],
+      listSessionEvents: async () => ({ items: [{ type: 'agent.message', data: { content: [{ type: 'text', text: '任务结果' }] } }] }),
+    });
+    const mode = useWorkMode(); mode.setAppMode('chat'); mode.setNavTab('tasks');
+    const chat = useKhaChat(); chat.selectedAgentId.value = 'research'; chat.selectedEnvironmentId.value = 'environment-1';
+    const template = appSource.match(/<CloudTaskCenterView\b[\s\S]*?\/>/)![0];
+    app = createApp({ components: { CloudTaskCenterView }, setup: () => ({ ...mode, openSettingsFromButton: vi.fn() }), render: compile(template) });
+    app.use(createKimiI18n({ locale: 'zh' })); app.mount(host);
+    await vi.waitFor(() => expect(host.textContent).toContain('暂无云端定时任务'));
+    host.querySelector<HTMLButtonElement>('.heading button')!.click(); await nextTick();
+    expect(document.querySelector('.task-form [aria-label="时区"]')).toBeNull();
+    expect(document.querySelector('.task-form')?.textContent).toContain('按北京时间执行');
+    expect(document.querySelector('.task-form [aria-label="执行环境"]')).toBeNull();
+    document.querySelector<HTMLButtonElement>('.advanced-toggle')!.click(); await nextTick();
+    expect(document.querySelector('.task-form [aria-label="执行环境"]')).not.toBeNull();
+    document.querySelector<HTMLButtonElement>('.advanced-toggle')!.click(); await nextTick();
+    const fill = (label: string, value: string) => {
+      const input = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(`.task-form [aria-label="${label}"]`)!;
+      input.value = value; input.dispatchEvent(new Event('input', { bubbles: true }));
+    };
+    const submitForm = () => document.querySelector('.task-form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    fill('任务名称', task.name); fill('任务内容', '汇总新闻'); submitForm();
+    await vi.waitFor(() => expect(host.querySelector('.task-card h2')?.textContent).toBe(task.name));
+    expect(saveTrigger).toHaveBeenCalledWith(expect.objectContaining({ policy: task.policy, initial_events: task.initial_events }), undefined);
+    const action = (label: string) => [...host.querySelectorAll<HTMLButtonElement>('.task-actions button')].find((button) => button.textContent?.trim() === label)!;
+    action('暂停').click();
+    await vi.waitFor(() => expect(host.querySelector('.status')?.textContent).toBe('已暂停'));
+    expect(setTriggerState).toHaveBeenCalledWith('trigger-1', 'pause');
+    action('恢复').click();
+    await vi.waitFor(() => expect(host.querySelector('.status')?.textContent).toBe('已启用'));
+    action('编辑').click(); await nextTick(); fill('任务名称', '周报'); submitForm();
+    await vi.waitFor(() => expect(host.querySelector('.task-card h2')?.textContent).toBe('周报'));
+    expect(saveTrigger).toHaveBeenLastCalledWith(expect.objectContaining({ name: '周报' }), 'trigger-1');
+    action('执行记录').click();
+    await vi.waitFor(() => expect(host.querySelector('.run-history')?.textContent).toContain('查看会话'));
+    [...host.querySelectorAll<HTMLButtonElement>('.run-history button')].find((button) => button.textContent === '查看会话')!.click();
+    await vi.waitFor(() => expect(mode.navTab.value).toBe('chat'));
+    expect(chat.sessionId.value).toBe('cloud-session');
+    expect(chat.messages.value.at(-1)?.text).toBe('任务结果');
+  });
+
+  it('keeps local execution records in engineering mode and hides them from ordinary Work and Chat', async () => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
-    mode.setNavTab('tasks');
+    mode.navTab.value = 'tasks';
     const localTask = { id: 'local-task', name: '本地研究任务', kind: 'tool', state: 'run', timing: '' };
     const cancel = vi.fn();
     const inspect = vi.fn();
+    const handoff = vi.fn();
     const template = appSource.match(/<TaskCenterView\b[\s\S]*?\/>/)![0];
     app = createApp({
       components: { TaskCenterView },
       setup: () => ({
         ...mode, sessionsStore, activeTasks: [localTask], cancellingTaskIds: new Set(),
         handleCancelTask: cancel, handleInspectTask: inspect,
-        handleHandoffToWork: vi.fn(), khaChat: useKhaChat(),
+        handleHandoffToWork: handoff, khaChat: useKhaChat(),
       }),
       render: compile(template),
     });
@@ -817,9 +1120,21 @@ describe('shared research entry integration', () => {
     app.mount(host);
     expect(host.textContent).not.toContain(localTask.name);
     expect(host.querySelector('.metrics')).toBeNull();
-    expect(host.querySelector('.empty-state h2')?.textContent).toBe('在对话中查看云端任务');
+    expect(host.querySelector('.task-center')).toBeNull();
     mode.setAppMode('work');
     mode.setNavTab('tasks');
+    await nextTick();
+    expect(host.textContent).not.toContain(localTask.name);
+    expect(host.querySelector('.categories')).toBeNull();
+    expect(host.querySelector('.metrics')).toBeNull();
+    expect(host.querySelector('.heading p')?.textContent).toBe('让 Kimi 按计划自动执行任务，并把结果定时送达');
+    expect(host.querySelector('.scheduled-empty')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('.heading .create-actions button')!.click();
+    host.querySelector<HTMLButtonElement>('.scheduled-empty button')!.click();
+    expect(handoff).toHaveBeenCalledTimes(2);
+    expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('创建一个任务'));
+    expect(host.querySelector('.quick-start')).toBeNull();
+    mode.setEngineeringMode(true);
     await nextTick();
     host.querySelectorAll<HTMLButtonElement>('.categories button')[1]!.click();
     await nextTick();
@@ -829,16 +1144,29 @@ describe('shared research entry integration', () => {
     actions[1]!.click();
     expect(cancel).toHaveBeenCalledWith(localTask.id);
     expect(inspect).toHaveBeenCalledWith(localTask);
+    mode.setEngineeringMode(false);
+    await nextTick();
+    expect(host.querySelector('.categories')).toBeNull();
+    expect(host.querySelector('.metrics')).toBeNull();
+    expect(host.querySelector('.task-list')).toBeNull();
+    expect(host.querySelector('.scheduled-empty')).not.toBeNull();
+    mode.setEngineeringMode(true);
+    await nextTick();
+    expect(host.querySelector('.task-title')?.textContent).toContain(localTask.name);
+    mode.setAppMode('chat');
+    mode.navTab.value = 'tasks';
+    await nextTick();
+    expect(host.querySelector('.task-list')).toBeNull();
+    expect(host.querySelector('.metrics')).toBeNull();
   });
 
   it('wires catalog loading, plugin labels and the home-to-Chat launch in the shared App entry', () => {
     expect(appSource).toContain('if (catalog.connected.value) void catalog.loadCatalog()');
-    expect(appSource).toContain("tab === 'plugins' && catalog.plugins.value.length === 0");
-    expect(appSource).toContain("tab === 'skills' && catalog.skills.value.length === 0");
+    expect(appSource).toContain('watch([navTab, appMode, khaChat.configRevision]');
+    expect(appSource).toContain("if (mode === 'chat' || tab === 'skills')");
     expect(appSource).toContain('enabledPluginNames.value.map');
     expect(appSource).toContain('plugin?.display_name?.trim() || pluginShortNames[name]');
     expect(appSource).toMatch(/function handleSwitchToCloudPlugins\(\): void \{\s*setAppMode\('chat'\);\s*setNavTab\('plugins'\);/);
-    expect(appSource).toContain("mode === 'chat' && tab === 'plugins'");
     expect(appSource).toMatch(/function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): void \{\s*pendingKhaAgentId.value = agentId;\s*pendingKhaPrompt.value = prompt;\s*setNavTab\('chat'\);/);
     const conversation = appSource.match(/<ConversationPane\b[\s\S]*?\/>/)![0];
     expect(conversation).toContain(':enabled-plugin-labels="localPluginLabels"');

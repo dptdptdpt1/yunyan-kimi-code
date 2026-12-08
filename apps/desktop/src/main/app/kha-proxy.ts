@@ -6,12 +6,13 @@ const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'retry-after'];
 export async function handleKhaProxyRequest(request: Request, fetchUpstream: (url: string, options: RequestInit) => Promise<Response>): Promise<Response> {
   const url = new URL(request.url);
   const origin = request.headers.get('origin');
+  const path = url.pathname.slice(PROXY_PREFIX.length);
+  const isTriggerPatch = request.method === 'PATCH' && /^\/v1\/triggers\/[^/]+$/.test(path);
   if (url.protocol !== 'app:' || url.host !== 'renderer' || request.headers.get('x-kimi-kha-proxy') !== '1'
-    || (origin !== null && origin !== 'app://renderer') || !['GET', 'POST'].includes(request.method)) {
+    || (origin !== null && origin !== 'app://renderer') || (!['GET', 'POST'].includes(request.method) && !isTriggerPatch)) {
     return new Response('Forbidden KHA proxy request', { status: 403 });
   }
-  const path = url.pathname.slice(PROXY_PREFIX.length);
-  if (!url.pathname.startsWith(`${PROXY_PREFIX}/`) || !/^\/v1\/(agents|plugins|skills|environments|sessions|artifacts)(\/|$)/.test(path)) {
+  if (!url.pathname.startsWith(`${PROXY_PREFIX}/`) || !/^\/v1\/(agents|plugins|skills|environments|sessions|artifacts|triggers)(\/|$)/.test(path)) {
     return new Response('Unknown KHA route', { status: 404 });
   }
   const headers = new Headers();
@@ -23,7 +24,7 @@ export async function handleKhaProxyRequest(request: Request, fetchUpstream: (ur
     const upstream = await fetchUpstream(`${KHA_ORIGIN}${path}${url.search}`, {
       method: request.method,
       headers,
-      body: request.method === 'POST' ? await request.arrayBuffer() : undefined,
+      body: request.method === 'POST' || isTriggerPatch ? await request.arrayBuffer() : undefined,
       signal: request.signal,
       credentials: 'omit',
       redirect: 'error',

@@ -67,6 +67,7 @@ export const YUNYAN_NAV_TABS = [
   { id: 'work', label: '投研工作台', icon: 'folder' },
   { id: 'chat', label: 'Chat 模式', icon: 'side-chat' },
   { id: 'dashboard', label: '看板', icon: 'board' },
+  { id: 'experts', label: '专家', icon: 'microscope' },
   { id: 'plugins', label: '插件', icon: 'plugin' },
   { id: 'skills', label: '技能', icon: 'skill' },
   { id: 'tasks', label: '任务中心', icon: 'alarm-check' },

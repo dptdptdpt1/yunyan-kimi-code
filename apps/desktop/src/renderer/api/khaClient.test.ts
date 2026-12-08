@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { effectScope, type EffectScope } from 'vue';
-import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent } from './khaClient';
+import { effectScope, nextTick, ref, type EffectScope } from 'vue';
+import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent, type KhaTrigger, type KhaTriggerInput } from './khaClient';
+import { useKhaTasks } from '../yunyan/composables/useKhaTasks';
 import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
 
@@ -73,6 +74,31 @@ afterEach(() => {
 });
 
 describe('KHA client HTTP contract', () => {
+  it('loads full plugin capabilities and exact versioned skill markdown', async () => {
+    const { client, fetchImpl } = fixture();
+    const plugin = { id: 'plugin/a', name: 'Data', skills: [{ name: 'Research', description: 'Research workflow' }], mcp_servers: [{ mcp_key: 'data', name: 'Data server', description: 'Query data', needs_oauth: true }] };
+    fetchImpl.mockResolvedValueOnce(Response.json(plugin));
+    expect(await client.getPlugin('plugin/a')).toEqual(plugin);
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://example.test/v1/plugins/plugin%2Fa');
+    fetchImpl.mockResolvedValueOnce(new Response('# Workflow\n\nFull instructions', { headers: { 'Content-Type': 'text/markdown; charset=utf-8' } }));
+    expect(await client.getSkillContent('skill/a', 'v 2')).toBe('# Workflow\n\nFull instructions');
+    expect(fetchImpl.mock.calls[1]?.[0]).toBe('https://example.test/v1/skills/skill%2Fa/versions/v%202/content?format=markdown');
+  });
+
+  it('rejects invalid catalog content and surfaces access failures', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({ id: 'other', name: 'Other' }));
+    await expect(client.getPlugin('target')).rejects.toThrow('插件详情格式无效');
+    fetchImpl.mockResolvedValueOnce(Response.json({ id: 'target', name: 'Target', skills: [{}] }));
+    await expect(client.getPlugin('target')).rejects.toThrow('插件详情格式无效');
+    fetchImpl.mockResolvedValueOnce(new Response('<html>Sign in</html>', { headers: { 'Content-Type': 'text/html' } }));
+    await expect(client.getSkillContent('target', '1')).rejects.toThrow('技能正文格式无效');
+    fetchImpl.mockResolvedValueOnce(new Response('denied', { status: 403 }));
+    await expect(client.getSkillContent('target', '1')).rejects.toThrow('KHA 403');
+    await expect(client.getSkillContent('target', '')).rejects.toThrow('未提供技能版本');
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+  });
+
   it.each([
     { dev: false, origin: 'app://renderer', baseUrl: 'https://api.moonshot.cn', injected: false, expected: 'app://renderer/__kha' },
     { dev: false, origin: 'app://renderer', baseUrl: 'https://api.moonshot.cn', injected: true, expected: 'https://api.moonshot.cn' },
@@ -929,5 +955,126 @@ describe('KHA chat state', () => {
     expect(chat.sessionStatus.value).toBe('error');
     expect(chat.error.value).toContain(ending === 'session.error' ? 'quota exhausted' : '断开');
     expect(chat.sending.value).toBe(false);
+  });
+});
+
+const scheduledInput: KhaTriggerInput = {
+  name: '每日摘要', agent_id: 'research', environment_id: 'environment-1',
+  session_mode: 'new_session', policy: { type: 'cron', expression: '0 8 * * *', timezone: 'Asia/Shanghai' },
+  initial_events: [{ type: 'user.message', data: { content: [{ type: 'text', text: '汇总公开新闻' }] } }],
+};
+const scheduledTask: KhaTrigger = { ...scheduledInput, id: 'trigger-1', status: 'active' };
+const scheduledRun = { id: 'run-1', trigger_id: 'trigger-1', status: 'completed', session_id: 'session-1', created_at: '2026-01-01T00:00:00Z' };
+
+describe('KHA cloud scheduled tasks', () => {
+  it('creates, edits, pauses, resumes, runs and archives through the published Trigger API', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json(scheduledTask, { status: 201 }));
+    expect(await client.saveTrigger(scheduledInput)).toEqual(scheduledTask);
+    expect(fetchImpl.mock.calls[0]![0]).toBe('https://example.test/v1/triggers');
+    const body = fetchImpl.mock.calls[0]![1]!.body;
+    expect(typeof body).toBe('string');
+    expect(JSON.parse(body as string)).toEqual(scheduledInput);
+    const headers = fetchImpl.mock.calls[0]![1]!.headers as Headers;
+    expect(headers.get('Authorization')).toBe('Bearer YOUR_API_KEY');
+    expect(headers.get('kimi-api-version')).toBe('2026-09-01-beta');
+    fetchImpl.mockResolvedValueOnce(Response.json({ ...scheduledTask, name: '周报' }));
+    expect((await client.saveTrigger({ ...scheduledInput, name: '周报' }, 'trigger/1')).name).toBe('周报');
+    expect(fetchImpl.mock.calls[1]![0]).toBe('https://example.test/v1/triggers/trigger%2F1');
+    expect(fetchImpl.mock.calls[1]![1]!.method).toBe('PATCH');
+    for (const action of ['pause', 'unpause', 'archive'] as const) {
+      fetchImpl.mockResolvedValueOnce(new Response(null, { status: 204 }));
+      await client.setTriggerState('trigger/1', action);
+      expect(fetchImpl).toHaveBeenLastCalledWith(`https://example.test/v1/triggers/trigger%2F1/${action}`, expect.objectContaining({ method: 'POST' }));
+    }
+    fetchImpl.mockResolvedValueOnce(Response.json(scheduledRun, { status: 201 }));
+    expect(await client.runTrigger('trigger-1')).toEqual(scheduledRun);
+    expect(fetchImpl).toHaveBeenLastCalledWith('https://example.test/v1/triggers/trigger-1/run', expect.objectContaining({ method: 'POST' }));
+  });
+
+  it('reads every page of tasks and execution history using page_size', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [scheduledTask], next_page_token: 'page2' }))
+      .mockResolvedValueOnce(Response.json({ items: [{ ...scheduledTask, id: 'trigger-2' }] }));
+    expect(await client.listTriggers()).toHaveLength(2);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      'https://example.test/v1/triggers?page_size=100&policy_type=cron', 'https://example.test/v1/triggers?page_size=100&policy_type=cron&page_token=page2',
+    ]);
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [scheduledRun], next_page_token: 'next' }))
+      .mockResolvedValueOnce(Response.json({ items: [{ ...scheduledRun, id: 'run-2' }] }));
+    expect(await client.listTriggerRuns('trigger-1')).toHaveLength(2);
+    expect(fetchImpl.mock.calls[3]![0]).toBe('https://example.test/v1/triggers/trigger-1/runs?page_size=100&page_token=next');
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [scheduledTask] }))
+      .mockResolvedValueOnce(Response.json({ items: [{ ...scheduledTask, id: 'archived-1', status: 'archived' }] }));
+    expect(await client.listTriggers(true)).toHaveLength(2);
+    expect(fetchImpl.mock.calls[5]![0]).toBe('https://example.test/v1/triggers?page_size=100&status=archived&policy_type=cron');
+  });
+
+  it('reports invalid responses, cyclic pages, invalid schedules and permissions without claiming success', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [{ ...scheduledTask, status: 'unknown' }] }));
+    await expect(client.listTriggers()).rejects.toThrow('格式无效');
+    fetchImpl.mockImplementation(async () => Response.json({ items: [scheduledTask], next_page_token: 'same' }));
+    await expect(client.listTriggers()).rejects.toThrow('分页标记无效');
+    const count = fetchImpl.mock.calls.length;
+    await expect(client.saveTrigger({ ...scheduledInput, policy: { ...scheduledInput.policy, expression: '* *' } })).rejects.toThrow('有效的执行时间');
+    expect(fetchImpl).toHaveBeenCalledTimes(count);
+    fetchImpl.mockResolvedValueOnce(new Response('not allowed', { status: 403 }));
+    await expect(client.setTriggerState('trigger-1', 'pause')).rejects.toThrow('KHA 403');
+  });
+
+  it('keeps cloud task mutations and history isolated when the connection changes', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ items: [scheduledTask] }));
+    const revision = ref(0);
+    const scope = effectScope(); scopes.push(scope);
+    const tasks = scope.run(() => useKhaTasks(() => ({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY', fetchImpl }), () => revision.value))!;
+    await vi.waitFor(() => expect(tasks.tasks.value).toHaveLength(1));
+    const staleSave = deferred<Response>();
+    fetchImpl.mockImplementationOnce(() => staleSave.promise);
+    const saving = tasks.save({ ...scheduledInput, name: '旧账号任务' });
+    const oldSignal = fetchImpl.mock.calls.at(-1)![1]!.signal!;
+    revision.value += 1;
+    await nextTick();
+    expect(oldSignal.aborted).toBe(true);
+    expect(tasks.busy.value).toBe(false);
+    staleSave.resolve(Response.json({ ...scheduledTask, name: '旧账号任务' }));
+    expect(await saving).toBe(false);
+    await vi.waitFor(() => expect(tasks.loading.value).toBe(false));
+    expect(tasks.tasks.value[0]!.name).toBe('每日摘要');
+    expect(tasks.notice.value).toBe('');
+    const staleRuns = deferred<Response>();
+    fetchImpl.mockImplementationOnce(() => staleRuns.promise);
+    const reading = tasks.inspect('trigger-1');
+    revision.value += 1;
+    staleRuns.resolve(Response.json({ items: [scheduledRun] }));
+    await reading;
+    expect(tasks.runs.value).toEqual([]);
+    expect(tasks.selectedId.value).toBe('');
+    fetchImpl.mockResolvedValueOnce(new Response('permission denied', { status: 403 }));
+    await tasks.refresh();
+    expect(tasks.error.value).toContain('403');
+  });
+
+  it('restores generated artifacts when opening a scheduled cloud session without a cache', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json({ items: [session] });
+      if (url.includes('/events?')) return Response.json({ items: [
+        { type: 'user.message', data: { content: [{ type: 'text', text: '生成报告' }] } },
+        { type: 'agent.message', data: { content: [{ type: 'text', text: '报告已生成' }, { type: 'artifact', artifact_id: artifact.id }] } },
+      ] });
+      if (url.endsWith('/artifacts/' + artifact.id)) return Response.json(artifact);
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    await chat.refreshSessions();
+    await chat.selectSession(session.id);
+    expect(chat.messages.value.at(-1)?.text).toBe('报告已生成');
+    expect(chat.artifacts.value).toEqual([artifact]);
+    expect(chat.messages.value.at(-1)?.artifacts).toEqual([artifact]);
+    expect(chat.error.value).toBe('');
   });
 });

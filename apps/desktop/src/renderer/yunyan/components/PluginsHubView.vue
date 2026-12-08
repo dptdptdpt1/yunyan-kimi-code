@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import CatalogResourceDetails from './CatalogResourceDetails.vue';
 import { useWorkMode } from '../composables/useWorkMode';
 import { Badge, Button, Icon, IconButton, Input, Spinner, Switch } from '@moonshot-ai/app-ui';
 import { useEnabledPlugins, type HubPluginItem } from '../composables/useEnabledPlugins';
 
-const { navTab, setNavTab } = useWorkMode();
+const { navTab, setNavTab, catalogResource } = useWorkMode();
 
 const props = withDefaults(defineProps<{
   plugins: readonly HubPluginItem[];
@@ -28,6 +29,17 @@ const categories = [
 ] as const;
 const category = ref<(typeof categories)[number]['id']>('finance');
 const search = ref('');
+const detailId = ref('');
+const boundVersion = ref<string>();
+const detail = computed(() => props.plugins.find((item) => item.id === detailId.value));
+const detailOpen = computed({ get: () => Boolean(detailId.value), set: (open: boolean) => { if (!open) detailId.value = ''; } });
+watch(catalogResource, (target) => {
+  if (target?.kind !== 'plugins') return;
+  category.value = 'all';
+  search.value = '';
+  boundVersion.value = target.version;
+  detailId.value = target.id;
+}, { immediate: true });
 const failedIcons = ref(new Set<string>());
 const visiblePlugins = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
@@ -45,7 +57,7 @@ function displayName(plugin: HubPluginItem): string {
 
 <template>
   <section class="plugins-hub" aria-label="插件中心" :aria-busy="loading">
-    <header class="catalog-bar"><nav aria-label="插件与技能"><button type="button" :aria-current="navTab === 'plugins' ? 'page' : undefined" @click="setNavTab('plugins')">插件</button><button type="button" :aria-current="navTab === 'skills' ? 'page' : undefined" @click="setNavTab('skills')">技能</button></nav><IconButton size="sm" label="关闭目录" @click="setNavTab('chat')"><Icon name="close" /></IconButton></header>
+    <header class="catalog-bar"><nav aria-label="专家、插件与技能"><button type="button" @click="setNavTab('experts')">专家</button><button type="button" :aria-current="navTab === 'plugins' ? 'page' : undefined" @click="setNavTab('plugins')">插件</button><button type="button" :aria-current="navTab === 'skills' ? 'page' : undefined" @click="setNavTab('skills')">技能</button></nav><IconButton size="sm" label="关闭目录" @click="setNavTab('chat')"><Icon name="close" /></IconButton></header>
     <div class="catalog-scroll"><div class="catalog-content">
     <header class="hub-heading">
       <div class="heading-copy">
@@ -92,7 +104,7 @@ function displayName(plugin: HubPluginItem): string {
             <Switch :model-value="isPluginEnabled(plugin.name)" :label="`启用 ${displayName(plugin)}`" @update:model-value="setPluginEnabled(plugin.name, $event)" />
           </div>
           <p class="description" :title="plugin.description">{{ plugin.description || '暂无插件介绍' }}</p>
-          <footer class="card-footer">
+          <footer class="card-footer"><Button variant="ghost" size="sm" :aria-label="`查看插件详情：${displayName(plugin)}`" @click="boundVersion = undefined; detailId = plugin.id">查看详情</Button>
             <span class="enabled-label" :class="{ active: isPluginEnabled(plugin.name) }">{{ isPluginEnabled(plugin.name) ? '已启用' : '未启用' }}</span>
             <Button variant="ghost" size="sm" trailing-icon="chevron-right" :aria-label="`立即调用 ${displayName(plugin)}`" @click="emit('usePluginPrompt', '请使用「' + displayName(plugin) + '」插件帮我查询并分析：', plugin.name)">立即调用</Button>
           </footer>
@@ -105,6 +117,12 @@ function displayName(plugin: HubPluginItem): string {
       <Button variant="secondary" size="sm" @click="search = ''; category = 'all'">查看全部插件</Button>
     </div>
     </div></div>
+    <CatalogResourceDetails v-model:open="detailOpen" kind="plugins" :resource="detail" :resource-id="detailId" :bound-version="boundVersion" :loading="loading" :error="error" :category-labels="categories.filter((item) => item.id !== 'all' && detail?.categories?.includes(item.id)).map((item) => item.label)" @refresh="emit('refresh')">
+      <template v-if="detail" #actions>
+        <Switch :model-value="isPluginEnabled(detail.name)" :label="`启用 ${displayName(detail)}`" @update:model-value="setPluginEnabled(detail.name, $event)" />
+        <Button @click="emit('usePluginPrompt', '请使用「' + displayName(detail) + '」插件帮我查询并分析：', detail.name)">立即调用</Button>
+      </template>
+    </CatalogResourceDetails>
   </section>
 </template>
 

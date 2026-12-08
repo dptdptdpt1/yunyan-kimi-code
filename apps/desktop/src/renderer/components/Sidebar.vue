@@ -465,7 +465,7 @@ function onLogoClick(): void {
       </div>
       <nav class="yunyan-nav" aria-label="云研导航">
         <button
-          v-for="tab in appMode === 'work' ? YUNYAN_WORK_SIDEBAR_TABS : YUNYAN_NAV_TABS.filter((item) => item.id === 'plugins' || item.id === 'skills' || item.id === 'tasks')"
+          v-for="tab in appMode === 'work' ? YUNYAN_WORK_SIDEBAR_TABS : YUNYAN_NAV_TABS.filter((item) => item.id === 'experts' || item.id === 'plugins' || item.id === 'skills' || item.id === 'tasks')"
           :key="tab.id"
           type="button"
           :aria-current="navTab === tab.id ? 'page' : undefined"

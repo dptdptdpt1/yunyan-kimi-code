@@ -1,17 +1,20 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch } from 'vue';
+import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { KimiCodeWordmark } from '@moonshot-ai/app-components';
-import { Button, Icon, Select, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
+import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
+import { KimiCodeWordmark, KimiMascot } from '@moonshot-ai/app-components';
+import { Button, Icon, IconButton, Select, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
 import type { KhaArtifact } from '../../api/khaClient';
-import { useKhaChat } from '../composables/useKhaChat';
+import { useKhaChat, type KhaChatMessage } from '../composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
+import { useKhaExperts } from '../composables/useKhaExperts';
 import { useWorkMode } from '../composables/useWorkMode';
 
 const props = defineProps<{
   initialAgentId?: string;
   initialPrompt?: string;
   enabledPluginLabels?: readonly string[];
+  enabledPluginIcons?: readonly { name: string; url: string }[];
 }>();
 
 const emit = defineEmits<{
@@ -20,22 +23,18 @@ const emit = defineEmits<{
 }>();
 
 const {
-  configRevision, apiKey, agents, selectedAgentId,
-  messages, draft, artifacts, loadingAgents, sending, error, sessionId, loadingHistory,
+  configRevision, apiKey, selectedAgentId,
+  messages, draft, artifacts, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
 } = useKhaChat();
-const { setNavTab } = useWorkMode();
+const { setNavTab, engineeringMode } = useWorkMode();
 const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 const composerInput = ref<InstanceType<typeof Textarea>>();
 const messageList = ref<HTMLElement>();
 const followLatest = ref(true);
 const busyArtifacts = ref(new Set<string>());
-const rankedAgents = computed(() => {
-  const source = agents.value.length ? agents.value : KHA_FEATURED_FINANCE_AGENTS;
-  return source.toSorted((left, right) => agentRank(left) - agentRank(right));
-});
-const featuredAgents = KHA_FEATURED_FINANCE_AGENTS;
+const { rankedAgents, featuredAgents } = useKhaExperts();
 const agentOptions = computed(() => {
   const options = rankedAgents.value.map((agent) => ({
     value: agent.id, label: agent.name, description: agent.description,
@@ -54,12 +53,41 @@ const lastPrompt = computed(() => messages.value.findLast((message) => message.r
 const needsSettings = computed(() => !apiKey.value.trim() || /KHA 401\b/.test(error.value));
 const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value);
 const toolLabels = { running: '执行中', done: '已完成', error: '失败 / 中断' };
+const copiedMessageId = ref('');
+const copyError = ref<{ id: string; message: string }>();
+let copyResetTimer: ReturnType<typeof setTimeout> | undefined;
+let copyGeneration = 0;
 
-function agentRank(agent: { id: string; name: string; tags?: string[] }) {
-  const officialIndex = KHA_FEATURED_FINANCE_AGENTS.findIndex((item) => item.id === agent.id);
-  if (officialIndex >= 0) return officialIndex;
-  return /金融|投研|financial|finance/i.test([agent.name, ...(agent.tags ?? [])].join(' ')) ? featuredAgents.length : featuredAgents.length + 1;
+function isStreaming(message: KhaChatMessage): boolean {
+  return sending.value && message === messages.value.at(-1);
 }
+
+function isThinking(message: KhaChatMessage): boolean {
+  return isStreaming(message) && !message.text && !message.toolCalls.length && !message.error;
+}
+
+async function copyMessage(message: KhaChatMessage): Promise<void> {
+  const generation = ++copyGeneration;
+  copyError.value = undefined;
+  copiedMessageId.value = '';
+  const copied = await copyTextToClipboard(message.text);
+  if (generation !== copyGeneration) return;
+  if (!copied) {
+    copyError.value = { id: message.id, message: '复制失败，请选择文字后手动复制。' };
+    return;
+  }
+  copiedMessageId.value = message.id;
+  clearTimeout(copyResetTimer);
+  copyResetTimer = setTimeout(() => { copiedMessageId.value = ''; }, 1500);
+}
+
+watch(sessionId, () => {
+  copyGeneration += 1;
+  copiedMessageId.value = '';
+  copyError.value = undefined;
+  clearTimeout(copyResetTimer);
+});
+onScopeDispose(() => { copyGeneration += 1; clearTimeout(copyResetTimer); });
 
 function selectAgent(id: string) {
   selectedAgentId.value = id;
@@ -136,7 +164,7 @@ watch(configRevision, () => {
 <template>
   <section class="kha-chat" :class="{ 'chat-home': !hasConversation }" aria-label="Kimi 对话">
     <header v-if="hasConversation" class="chat-toolbar">
-      <span>{{ agentOptions.find((agent) => agent.value === selectedAgentId)?.label || '云端对话' }}</span>
+      <h1 class="conversation-title">{{ sessionTitle || agentOptions.find((agent) => agent.value === selectedAgentId)?.label || '云端对话' }}</h1>
       <Button variant="ghost" size="sm" icon="plus" @click="startNewSession">新会话</Button>
     </header>
     <h1 v-else class="chat-wordmark" aria-label="Kimi"><KimiCodeWordmark brand-only /></h1>
@@ -144,26 +172,32 @@ watch(configRevision, () => {
     <div v-if="hasConversation" ref="messageList" class="message-list" role="log" aria-label="对话消息" @scroll="onScroll">
       <p v-if="loadingHistory" class="history-notice" role="status">正在加载云端会话历史…</p>
       <article v-for="message in messages" :key="message.id" class="message" :class="message.role">
-        <div class="message-role">{{ message.role === 'user' ? '你' : agentOptions.find((agent) => agent.value === selectedAgentId)?.label || 'KHA' }}</div>
+        <KimiMascot v-if="message.role === 'assistant'" class="chat-avatar" :animated="false" />
         <div v-if="message.role === 'user'" class="user-text">{{ message.text }}</div>
-        <template v-else>
+        <div v-else class="assistant-content">
           <details v-if="message.thinking" class="thinking">
-            <summary>思考过程</summary>
-            <div>{{ message.thinking }}</div>
+            <summary><Icon name="thinking" class="thinking-icon" /><Icon name="chevron-down" class="thinking-chevron" /><span>{{ isThinking(message) ? '思考中…' : message.error ? '思考已结束' : '思考已完成' }}</span></summary>
+            <div class="thinking-content">{{ message.thinking }}</div>
           </details>
           <ul v-if="message.toolCalls.length" class="tool-list" aria-label="工具执行状态">
-            <li v-for="(tool, index) in message.toolCalls" :key="index" class="tool-chip" :class="{ failed: tool.status === 'error', running: tool.status === 'running' }" :title="tool.summary">
-              <Icon :name="tool.status === 'done' ? 'check' : tool.status === 'error' ? 'warning' : 'refresh'" size="sm" />
-              {{ tool.name }} · {{ toolLabels[tool.status] }}
-              <span v-if="tool.summary" class="tool-summary">{{ tool.summary }}</span>
+            <li v-for="(tool, index) in message.toolCalls" :key="index" class="tool-chip" :class="{ failed: tool.status === 'error', running: tool.status === 'running' }">
+              <details v-if="tool.summary" class="tool-details">
+                <summary><Icon :name="tool.status === 'done' ? 'check' : tool.status === 'error' ? 'warning' : 'refresh'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
+                <div class="tool-summary">{{ tool.summary }}</div>
+              </details>
+              <div v-else class="tool-status-row" role="status"><Icon :name="tool.status === 'done' ? 'check' : tool.status === 'error' ? 'warning' : 'refresh'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
             </li>
           </ul>
-          <Markdown v-if="message.text" :text="message.text" :streaming="sending && message === messages.at(-1)" :state-key="message.id" />
-          <p v-else-if="sending && message === messages.at(-1)" class="waiting">正在处理…</p>
+          <Markdown v-if="message.text" class="assistant-text" :text="message.text" :streaming="isStreaming(message)" :state-key="message.id" />
+          <p v-else-if="isStreaming(message) && !message.thinking && !message.toolCalls.length" class="waiting" role="status">正在处理…</p>
           <p v-if="message.artifacts.length" class="artifact-count">已生成 {{ message.artifacts.length }} 个产物</p>
-          <p v-if="message.error && !needsSettings" class="message-error">{{ message.error }}</p>
-          <p v-if="message.usage" class="usage-footer">输入 {{ message.usage.input_tokens }} · 输出 {{ message.usage.output_tokens }} · 共 {{ message.usage.total_tokens }} tokens</p>
-        </template>
+          <p v-if="message.error && !needsSettings" class="message-error" role="alert">{{ message.error }}</p>
+          <p v-if="engineeringMode && message.usage" class="usage-footer">输入 {{ message.usage.input_tokens }} · 输出 {{ message.usage.output_tokens }} · 共 {{ message.usage.total_tokens }} tokens</p>
+        </div>
+        <div v-if="message.text && (message.role === 'user' || !isStreaming(message))" class="message-actions">
+          <IconButton size="sm" :label="copiedMessageId === message.id ? '已复制' : message.role === 'user' ? '复制消息' : '复制回复'" :tooltip="copiedMessageId === message.id ? '已复制' : '复制'" @click="copyMessage(message)"><Icon :name="copiedMessageId === message.id ? 'check' : 'copy'" /></IconButton>
+        </div>
+        <p v-if="copyError?.id === message.id" class="copy-error" role="alert">{{ copyError.message }}</p>
       </article>
     </div>
 
@@ -216,12 +250,14 @@ watch(configRevision, () => {
         <button v-else type="submit" class="send-button" aria-label="发送" :disabled="!canSend"><Icon name="arrow-up" size="md" /></button>
       </div>
     </form>
+    <p v-if="hasConversation" class="chat-disclaimer">内容由AI生成，请仔细甄别</p>
     <template v-if="!hasConversation">
-      <button type="button" class="plugin-tray" :title="enabledPluginLabels?.join(' / ')" @click="setNavTab('plugins')">
-        <Icon name="plugin" size="sm" /><span>插件</span>
-        <span v-for="label in enabledPluginLabels?.slice(0, 3)" :key="label" class="plugin-badge">{{ label }}</span>
-        <span v-if="(enabledPluginLabels?.length ?? 0) > 3">+{{ enabledPluginLabels!.length - 3 }}</span>
-      </button>
+      <div class="plugin-tray">
+        <button type="button" class="plugin-entry" :title="enabledPluginLabels?.join(' / ')" aria-label="查看插件" @click="setNavTab('plugins')">
+          <span v-if="enabledPluginIcons?.length" class="plugin-icons" aria-hidden="true"><img v-for="plugin in enabledPluginIcons" :key="plugin.url" :src="plugin.url" alt="" /></span>
+          <Icon v-else name="plugin" size="sm" /><span>插件</span>
+        </button>
+      </div>
       <nav class="expert-shortcuts" aria-label="金融专家">
         <button
           v-for="agent in featuredAgents"
@@ -232,45 +268,76 @@ watch(configRevision, () => {
           :title="agent.name"
           @click="selectAgent(agent.id)"
         ><Icon :name="agent.icon" size="sm" />{{ agent.label }}</button>
+        <button type="button" class="expert-more" @click="setNavTab('experts')">更多专家<Icon name="chevron-right" size="sm" /></button>
       </nav>
     </template>
   </section>
 </template>
 
 <style scoped>
+.expert-more { display: inline-flex; align-items: center; gap: 4px; padding: 8px; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
 .kha-chat { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: light-dark(#fff, var(--color-surface)); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
-.chat-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 20px; }
+.chat-toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 44px; padding: 8px 20px; }
+.conversation-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0; font-size: 14px; line-height: 20px; font-weight: 400; }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 button:disabled { opacity: 0.5; cursor: default; }
 .agent-picker { flex: 0 1 auto; max-width: calc(100% - 90px); min-width: 0; margin-right: auto; }
 .agent-picker :deep(.ui-select) { width: auto; }
 .agent-picker :deep(.ui-select__trigger) { border-color: transparent; border-radius: 999px; padding: 0 8px; font-size: 14px; line-height: 20px; }
-.message-list { flex: 1; min-height: 0; overflow: auto; padding: 16px max(24px, calc((100% - 780px) / 2)); scrollbar-gutter: stable; }
+.message-list { flex: 1; min-height: 0; overflow: auto; padding: 16px max(24px, calc((100% - 768px) / 2)) 32px; }
 .chat-wordmark { display: flex; align-items: center; flex: none; margin: 0 auto 32px; width: 160px; height: 56px; color: var(--color-text); }
 .chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0 60px; }
 .chat-home > * { flex-shrink: 0; }
 .chat-home .composer { width: min(768px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }
 .chat-home .connection-notice, .chat-home .error-banner { order: 1; width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
-.plugin-tray { display: flex; align-items: center; gap: 9px; width: min(744px, calc(100% - 64px)); min-height: 56px; margin: -8px auto 0; padding: 16px 16px 8px; border: 0; border-radius: 0 0 18px 18px; background: var(--color-well); color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; text-align: left; cursor: pointer; }
-.plugin-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 18px; }
+.plugin-tray { box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: min(728px, calc(100% - 80px)); min-height: 56px; margin: -8px auto 0; padding: 14px 16px 6px; border-radius: 0 0 28px 28px; background: var(--color-well); }
+.plugin-entry { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 6px 4px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 24px; cursor: pointer; }
+.plugin-entry:hover { background: var(--color-hover); color: var(--color-text); }
+.plugin-icons { display: flex; padding-left: 4px; }
+.plugin-icons img { width: 16px; height: 16px; box-sizing: content-box; padding: 1px; margin-left: -3px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-surface-raised); object-fit: contain; }
 .expert-shortcuts { display: flex; justify-content: safe center; gap: 12px; max-width: calc(100% - 40px); margin: 32px auto 0; padding: 2px; overflow-x: auto; }
 .expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: .5px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
 .history-notice { color: var(--color-text-faint); font-size: 12px; }
-.message { margin: 0 0 28px; overflow-wrap: anywhere; line-height: 1.7; }
-.message-role { margin-bottom: 8px; font-size: var(--text-xs); color: var(--color-text-faint); }
-.user { width: fit-content; max-width: 85%; margin-left: auto; padding: 12px 18px; border-radius: 20px 20px 6px 20px; background: var(--color-well); }
-.user .message-role { display: none; }
-.user-text, .thinking div { white-space: pre-wrap; line-height: 1.7; }
-.thinking { margin-bottom: 14px; padding: 8px 12px; border-left: 2px solid var(--color-line); color: var(--color-text-muted); font-size: var(--text-sm); }
-.thinking summary { cursor: pointer; font-size: var(--text-xs); }
-.thinking div { margin-top: 8px; }
-.tool-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0; list-style: none; }
-.tool-chip { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 6px; max-width: 100%; padding: 5px 9px; border-radius: 12px; background: var(--color-well); color: var(--color-text-muted); font-size: var(--text-xs); }
-.tool-chip.running { color: var(--color-accent); }
-.tool-summary { flex-basis: 100%; white-space: pre-wrap; }
-.waiting, .artifact-count, .usage-footer { color: var(--color-text-faint); font-size: var(--text-xs); }
-.message-error, .failed { color: var(--color-danger); }
+.message { position: relative; margin: 0 0 36px; overflow-wrap: anywhere; font-size: 14px; line-height: 24px; }
+.message:last-child { margin-bottom: 0; }
+.message.user { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 44px; }
+.user-text { box-sizing: border-box; width: fit-content; max-width: 85%; padding: 12px; border-radius: 16px 16px 4px 16px; background: var(--color-well); white-space: pre-wrap; line-height: 20px; }
+.message.assistant { padding-left: 60px; min-height: 28px; }
+.chat-avatar { position: absolute; top: 0; left: 14px; width: 28px; height: 28px; }
+.assistant-content { min-width: 0; }
+.assistant-text { --markdown-font-family: var(--font-ui); --markdown-body-font-size: 14px; --markdown-body-line-height: 24px; font-size: 14px; line-height: 24px; }
+.assistant-text > :deep(.markdown-renderer:first-child > .node-slot:first-child) { padding-top: 0; }
+.thinking { margin: 0 0 16px; color: var(--color-text-faint); font-size: 14px; line-height: 24px; }
+.thinking summary { display: flex; align-items: center; gap: 12px; width: fit-content; min-height: 28px; cursor: pointer; list-style: none; }
+.thinking summary::-webkit-details-marker, .tool-details summary::-webkit-details-marker { display: none; }
+.thinking summary:hover { color: var(--color-text-muted); }
+.thinking summary > :deep(svg) { flex: none; width: 16px; height: 16px; margin: 0 2px; }
+.thinking .thinking-chevron { display: none; }
+.thinking[open] .thinking-chevron { display: block; }
+.thinking[open] .thinking-icon { display: none; }
+.thinking-content { padding: 12px 0 0 28px; color: var(--color-text-muted); white-space: pre-wrap; }
+.tool-list { display: flex; flex-direction: column; gap: 8px; padding: 0; margin: 0 0 16px; list-style: none; }
+.tool-chip { min-width: 0; color: var(--color-text-muted); font-size: 13px; line-height: 20px; }
+.tool-details summary, .tool-status-row { display: flex; align-items: center; gap: 8px; min-height: 28px; list-style: none; }
+.tool-details summary { width: fit-content; max-width: 100%; cursor: pointer; }
+.tool-details summary > :deep(svg), .tool-status-row > :deep(svg) { flex: none; }
+.tool-name { overflow-wrap: anywhere; }
+.tool-status { flex: none; color: var(--color-text-faint); font-size: 12px; }
+.tool-chip.running .tool-status { color: var(--color-accent); }
+.tool-chip.failed, .tool-chip.failed .tool-status { color: var(--color-danger); }
+.tool-details[open] .tool-chevron { transform: rotate(90deg); }
+.tool-summary { max-height: 240px; overflow: auto; padding: 12px; margin: 8px 0 0 24px; border-radius: 12px; background: var(--color-well); white-space: pre-wrap; }
+.message-actions { display: flex; gap: 4px; margin-top: 16px; color: var(--color-text-muted); }
+.message-actions :deep(.ui-icon-button) { width: 28px; height: 28px; }
+.user .message-actions { position: absolute; top: 100%; right: 0; margin-top: 4px; opacity: 0; }
+.user:hover .message-actions, .user:focus-within .message-actions { opacity: 1; }
+.copy-error, .message-error { margin: 8px 0; color: var(--color-danger); font-size: 12px; }
+.user .copy-error { max-width: 85%; }
+.waiting, .artifact-count, .usage-footer { color: var(--color-text-faint); font-size: 12px; }
+.chat-disclaimer { flex: none; margin: 8px 20px 6px; text-align: center; color: var(--color-text-faint); font-size: 12px; line-height: 16px; }
+.kha-chat:not(.chat-home) .composer { width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 8px auto 0; border-radius: 24px; }
+@media (hover: none) { .user .message-actions { position: static; opacity: 1; } }
 .artifact-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-height: 140px; overflow: auto; margin: 0 max(20px, calc((100% - 800px) / 2)); padding: 8px 0; }
 .artifact-heading { color: var(--color-text-faint); font-size: var(--text-xs); }
 .artifact-item { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 6px 10px; border: 1px solid var(--color-line); border-radius: 12px; }
@@ -278,7 +345,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .connection-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 max(20px, calc((100% - 800px) / 2)); padding: 8px 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 .error-banner { display: flex; align-items: center; gap: 12px; padding: 8px 20px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .error-banner span { flex: 1; min-width: 0; }
-.composer { flex: none; margin: 8px max(20px, calc((100% - 800px) / 2)) 20px; border: 1px solid var(--color-line); border-radius: 20px; background: var(--color-surface-raised); box-shadow: 0 4px 20px rgb(0 0 0 / 3%); }
+.composer { flex: none; margin: 8px max(20px, calc((100% - 800px) / 2)) 20px; border: 1px solid var(--color-line); border-radius: 24px; background: var(--color-surface-raised); box-shadow: 0 4px 20px rgb(0 0 0 / 3%); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--color-text-faint) 50%, var(--color-line)); }
 .composer :deep(textarea) { display: block; box-sizing: border-box; width: 100%; min-height: 64px; max-height: 200px; overflow-y: auto; resize: none; border: none; border-radius: 20px; padding: 16px; background: transparent; color: var(--color-text); font: inherit; font-size: 14px; line-height: 20px; box-shadow: none; }
 .composer :deep(textarea:focus) { outline: none; box-shadow: none; }
@@ -287,6 +354,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 .send-button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--color-text); color: var(--color-surface); cursor: pointer; }
 @container (max-width: 440px) {
   .message-list { padding: 12px; }
+  .message.assistant { padding-left: 40px; }
+  .chat-avatar { left: 0; }
   .chat-toolbar { padding: 10px 12px; }
   .composer { margin: 8px 12px 12px; }
 }

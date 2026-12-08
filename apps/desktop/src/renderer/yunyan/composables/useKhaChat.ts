@@ -64,6 +64,18 @@ function eventText(data: Record<string, unknown>, contentType: 'text' | 'thinkin
   return '';
 }
 
+function eventArtifactIds(data: Record<string, unknown>): string[] {
+  const artifacts: unknown[] = Array.isArray(data.artifacts) ? data.artifacts : [];
+  const content: unknown[] = Array.isArray(data.content) ? data.content : [];
+  const values = [data.artifact_id, data.artifact, ...artifacts,
+    ...content.filter((block) => record(block)?.type === 'artifact')];
+  return [...new Set(values.flatMap((value) => {
+    const item = record(value);
+    const id = typeof value === 'string' ? value : item?.artifact_id ?? item?.id;
+    return typeof id === 'string' && id ? [id] : [];
+  }))];
+}
+
 function createKhaChat() {
   const configRevision = ref(0);
   const baseUrl = ref(KHA_DEFAULT_BASE_URL);
@@ -175,6 +187,7 @@ function createKhaChat() {
       const replayed: KhaChatMessage[] = [];
       const toolIndices = new Map<string, number>();
       let response: KhaChatMessage | undefined;
+      const artifactOwners = new Map<string, KhaChatMessage | undefined>();
       for (const event of history.items) {
         if (event.type === 'user.message') {
           replayed.push({ id: event.id ?? uuid(), role: 'user', text: eventText(event.data), thinking: '', toolCalls: [], artifacts: [] });
@@ -195,9 +208,24 @@ function createKhaChat() {
             applyMessageEvent(event, response, toolIndices);
           }
         }
+        for (const id of eventArtifactIds(event.data)) artifactOwners.set(id, response);
       }
+      const restoredArtifacts = new Map((cached?.artifacts ?? []).map((artifact) => [artifact.id, artifact]));
+      let artifactError = '';
+      await Promise.all([...artifactOwners].map(async ([artifactId, owner]) => {
+        try {
+          const artifact = await client.getArtifact(artifactId);
+          if (turn !== generation || controller.signal.aborted) return;
+          restoredArtifacts.set(artifactId, artifact);
+          owner?.artifacts.push(artifact);
+        } catch (reason) {
+          artifactError = `无法加载产物 ${artifactId}：${errorText(reason)}`;
+        }
+      }));
+      if (turn !== generation || controller.signal.aborted) return;
       messages.value = replayed;
-      artifacts.value = cached?.artifacts ?? [];
+      artifacts.value = [...restoredArtifacts.values()];
+      if (artifactError) error.value = artifactError;
       lastEventId = history.streamCursor;
     } catch (reason) {
       if (turn === generation && !controller.signal.aborted) error.value = `无法加载云端会话历史：${errorText(reason)}`;
@@ -493,14 +521,7 @@ function createKhaChat() {
         } else {
           applyMessageEvent(event, response, toolIndices);
         }
-        if (data.artifact_id !== undefined) collectArtifact(data.artifact_id);
-        if (data.artifact !== undefined) collectArtifact(data.artifact);
-        if (Array.isArray(data.artifacts)) data.artifacts.forEach(collectArtifact);
-        if (Array.isArray(data.content)) {
-          for (const block of data.content) {
-            if (record(block)?.type === 'artifact') collectArtifact(block);
-          }
-        }
+        eventArtifactIds(data).forEach(collectArtifact);
       }
 
       stream = client.streamSessionEvents(id, {

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
+import CatalogResourceDetails from './CatalogResourceDetails.vue';
 import { useWorkMode } from '../composables/useWorkMode';
 import { Badge, Button, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
 import type { HubSkillItem } from '../composables/useEnabledPlugins';
 
-const { navTab, setNavTab } = useWorkMode();
+const { navTab, setNavTab, catalogResource } = useWorkMode();
 
 const props = withDefaults(defineProps<{
   skills: readonly HubSkillItem[];
@@ -28,6 +29,17 @@ const categories = [
 ] as const;
 const category = ref<(typeof categories)[number]['id']>('business_finance');
 const search = ref('');
+const detailId = ref('');
+const boundVersion = ref<string>();
+const detail = computed(() => props.skills.find((item) => item.id === detailId.value));
+const detailOpen = computed({ get: () => Boolean(detailId.value), set: (open: boolean) => { if (!open) detailId.value = ''; } });
+watch(catalogResource, (target) => {
+  if (target?.kind !== 'skills') return;
+  category.value = 'all';
+  search.value = '';
+  boundVersion.value = target.version;
+  detailId.value = target.id;
+}, { immediate: true });
 const failedIcons = ref(new Set<string>());
 const visibleSkills = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
@@ -50,7 +62,7 @@ function categoryLabel(skill: HubSkillItem): string {
 
 <template>
   <section class="skills-hub" aria-label="技能库" :aria-busy="loading">
-    <header class="catalog-bar"><nav aria-label="插件与技能"><button type="button" :aria-current="navTab === 'plugins' ? 'page' : undefined" @click="setNavTab('plugins')">插件</button><button type="button" :aria-current="navTab === 'skills' ? 'page' : undefined" @click="setNavTab('skills')">技能</button></nav><IconButton size="sm" label="关闭目录" @click="setNavTab('chat')"><Icon name="close" /></IconButton></header>
+    <header class="catalog-bar"><nav aria-label="专家、插件与技能"><button type="button" @click="setNavTab('experts')">专家</button><button type="button" :aria-current="navTab === 'plugins' ? 'page' : undefined" @click="setNavTab('plugins')">插件</button><button type="button" :aria-current="navTab === 'skills' ? 'page' : undefined" @click="setNavTab('skills')">技能</button></nav><IconButton size="sm" label="关闭目录" @click="setNavTab('chat')"><Icon name="close" /></IconButton></header>
     <div class="catalog-scroll"><div class="catalog-content">
     <header class="hub-heading">
       <div class="heading-copy">
@@ -90,7 +102,7 @@ function categoryLabel(skill: HubSkillItem): string {
             <Badge class="category-chip" size="sm" variant="soft">{{ categoryLabel(skill) }}</Badge>
           </div>
           <p class="description" :title="skill.description">{{ skill.description || '暂无技能介绍' }}</p>
-          <footer class="card-footer"><span>官方技能</span><Button variant="secondary" size="sm" trailing-icon="chevron-right" :aria-label="`使用此技能：${displayName(skill)}`" @click="emit('useSkillPrompt', '请使用「' + displayName(skill) + '」技能帮我完成：', skill.id)">使用此技能</Button></footer>
+          <footer class="card-footer"><Button variant="ghost" size="sm" :aria-label="`查看技能详情：${displayName(skill)}`" @click="boundVersion = undefined; detailId = skill.id">查看详情</Button><span>官方技能</span><Button variant="secondary" size="sm" trailing-icon="chevron-right" :aria-label="`使用此技能：${displayName(skill)}`" @click="emit('useSkillPrompt', '请使用「' + displayName(skill) + '」技能帮我完成：', skill.id)">使用此技能</Button></footer>
         </li>
       </ul>
     </template>
@@ -99,6 +111,11 @@ function categoryLabel(skill: HubSkillItem): string {
       <Button variant="secondary" size="sm" @click="search = ''; category = 'all'">查看全部技能</Button>
     </div>
     </div></div>
+    <CatalogResourceDetails v-model:open="detailOpen" kind="skills" :resource="detail" :resource-id="detailId" :bound-version="boundVersion" :loading="loading" :error="error" :category-labels="categories.filter((item) => item.id !== 'all' && detail?.categories?.includes(item.id)).map((item) => item.label)" @refresh="emit('refresh')">
+      <template v-if="detail" #actions>
+        <Button @click="emit('useSkillPrompt', '请使用「' + displayName(detail) + '」技能帮我完成：', detail.id)">使用此技能</Button>
+      </template>
+    </CatalogResourceDetails>
   </section>
 </template>
 
