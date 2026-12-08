@@ -25,6 +25,7 @@ describe('useWorkMode', () => {
   it('defaults to the work tab in office mode', () => {
     const mode = useWorkMode();
     expect(mode.navTab.value).toBe('work');
+    expect(mode.appMode.value).toBe('work');
     expect(mode.engineeringMode.value).toBe(false);
     expect(mode.isOfficeMode.value).toBe(true);
   });
@@ -68,19 +69,44 @@ describe('useWorkMode', () => {
     },
   );
 
-  it('keeps cloud mode on shared plugin and task pages, including after reload', () => {
+  it.each(['plugins', 'tasks'] as const)('keeps cloud mode on %s, including after reload', (tab) => {
     const mode = useWorkMode();
     mode.setAppMode('chat');
-    for (const tab of ['plugins', 'tasks'] as const) {
-      mode.setNavTab(tab);
-      expect(mode.appMode.value).toBe('chat');
-    }
+    mode.setNavTab(tab);
+    expect(mode.navTab.value).toBe(tab);
+    expect(mode.appMode.value).toBe('chat');
+    expect(JSON.parse(values.get(STORAGE_KEY)!)).toEqual({
+      navTab: tab, appMode: 'chat', engineeringMode: false,
+    });
     resetWorkModeForTest();
     const restored = useWorkMode();
-    expect(restored.navTab.value).toBe('tasks');
+    expect(restored.navTab.value).toBe(tab);
     expect(restored.appMode.value).toBe('chat');
     restored.setAppMode('work');
     expect(restored.navTab.value).toBe('work');
+  });
+
+  it.each(['work', 'dashboard', 'skills'] as const)('switches Chat to Work when opening %s', (tab) => {
+    const mode = useWorkMode();
+    mode.setAppMode('chat');
+    mode.setNavTab(tab);
+    expect(mode.navTab.value).toBe(tab);
+    expect(mode.appMode.value).toBe('work');
+  });
+
+  it('persists app mode independently and resets the destination even when the mode is unchanged', () => {
+    const mode = useWorkMode();
+    mode.appMode.value = 'chat';
+    expect(mode.navTab.value).toBe('work');
+    resetWorkModeForTest();
+    const restored = useWorkMode();
+    expect(restored.appMode.value).toBe('chat');
+    expect(restored.navTab.value).toBe('work');
+    restored.setAppMode('chat');
+    expect(restored.navTab.value).toBe('chat');
+    restored.setNavTab('tasks');
+    restored.setAppMode('chat');
+    expect(restored.navTab.value).toBe('chat');
   });
 
   it('sets and toggles engineering mode while updating office mode', () => {
@@ -120,9 +146,11 @@ describe('useWorkMode', () => {
     consumer.stop();
     const mode = useWorkMode();
     mode.navTab.value = 'tasks';
+    mode.appMode.value = 'chat';
     mode.engineeringMode.value = true;
     resetWorkModeForTest();
     expect(useWorkMode().navTab.value).toBe('tasks');
+    expect(useWorkMode().appMode.value).toBe('chat');
     expect(useWorkMode().engineeringMode.value).toBe(true);
   });
 

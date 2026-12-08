@@ -10,6 +10,7 @@ import Sidebar from '../components/Sidebar.vue';
 import appSource from '../App.vue?raw';
 import PluginsHubView from './components/PluginsHubView.vue';
 import SkillsHubView from './components/SkillsHubView.vue';
+import TaskCenterView from './components/TaskCenterView.vue';
 import YunyanChatView from './components/YunyanChatView.vue';
 import YunyanSettingsSection from './components/YunyanSettingsSection.vue';
 import { resetEnabledPluginsForTest } from './composables/useEnabledPlugins';
@@ -376,18 +377,43 @@ describe('shared research entry integration', () => {
     },
   );
 
-  it('keeps Chat active when starting a new conversation from the sidebar', async () => {
+  it.each(['chat', 'plugins', 'tasks'] as const)('keeps Chat active when starting a new conversation from %s', async (tab) => {
     const create = vi.fn();
     useWorkMode().setAppMode('chat');
     app = createApp(Sidebar, { onCreate: create });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
+    useWorkMode().setNavTab(tab);
     useKhaChat().draft.value = '尚未发送的研究问题';
-    host.querySelector<HTMLButtonElement>('.sidebar-actions button')!.click();
+    await nextTick();
+    expect(host.querySelector('.cloud-sessions')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('.btn-new-cloud-chat')!.click();
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('chat');
+    expect(useWorkMode().appMode.value).toBe('chat');
     expect(create).not.toHaveBeenCalled();
     expect(useKhaChat().draft.value).toBe('');
+  });
+
+  it.each(['插件', '任务中心'])('keeps the cloud sidebar and Chat pill active when toggling %s', async (label) => {
+    useWorkMode().setAppMode('chat');
+    app = createApp(Sidebar);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const button = [...host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button')]
+      .find((item) => item.textContent?.trim() === label)!;
+    for (const tab of [label === '插件' ? 'plugins' : 'tasks', 'chat']) {
+      button.click();
+      await nextTick();
+      expect(useWorkMode().navTab.value).toBe(tab);
+      expect(useWorkMode().appMode.value).toBe('chat');
+      expect(host.querySelectorAll('.yunyan-mode button')[1]!.getAttribute('aria-pressed')).toBe('true');
+      expect(host.querySelectorAll('.yunyan-mode button')[0]!.getAttribute('aria-pressed')).toBe('false');
+      expect(host.querySelector('.cloud-sessions')).not.toBeNull();
+      expect(host.querySelector('.test-session')).toBeNull();
+      expect(host.querySelector('.test-workspace')).toBeNull();
+      expect(host.querySelector('.search')).toBeNull();
+    }
   });
 
   it('lists and selects only cloud sessions in Chat, and never emits local create on a new conversation', async () => {
@@ -447,13 +473,13 @@ describe('shared research entry integration', () => {
     expect(useWorkMode().appMode.value).toBe('work');
   });
 
-  it('renders the App catalog routes and hands their prompts back to the Work composer', async () => {
+  it('renders the App catalog and task routes and hands their prompts back to the Work composer', async () => {
     const catalog = useKhaCatalog();
     catalog.plugins.value = [{ id: 'plugin-1', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] }];
     catalog.skills.value = [{ id: 'skill-1', name: 'valuation', display_name: '估值分析', categories: ['business_finance'] }];
     const loadCatalog = vi.fn();
-    const templates = appSource.match(/<(?:PluginsHubView|SkillsHubView)\b[\s\S]*?\/>/g);
-    expect(templates).toHaveLength(2);
+    const templates = appSource.match(/<(?:PluginsHubView|SkillsHubView|TaskCenterView)\b[\s\S]*?\/>/g);
+    expect(templates).toHaveLength(3);
     const mode = useWorkMode();
     const connected = ref(true);
     const showSettings = ref(false);
@@ -463,8 +489,11 @@ describe('shared research entry integration', () => {
       pane.value?.applyDraftPrompt(prompt);
     });
     const routes = defineComponent({
-      components: { PluginsHubView, SkillsHubView },
-      setup: () => ({ ...mode, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff }),
+      components: { PluginsHubView, SkillsHubView, TaskCenterView },
+      setup: () => ({
+        ...mode, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff,
+        khaChat: useKhaChat(), activeTasks: [], cancellingTaskIds: new Set(), handleCancelTask: vi.fn(), handleInspectTask: vi.fn(),
+      }),
       render: compile(templates!.join('\n')),
     });
     app = createApp({
@@ -496,6 +525,16 @@ describe('shared research entry integration', () => {
       expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(prompt);
       expect(submit).not.toHaveBeenCalled();
     }
+    mode.setNavTab('tasks');
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.quick-actions button')!.click();
+    await handoff.mock.results.at(-1)!.value;
+    await nextTick();
+    expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('每日盘前公告监控任务'));
+    expect(mode.navTab.value).toBe('work');
+    expect(mode.appMode.value).toBe('work');
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(handoff.mock.calls.at(-1)![0]);
+    expect(submit).not.toHaveBeenCalled();
     mode.setNavTab('plugins');
     catalog.error.value = '目录请求失败';
     await nextTick();
@@ -512,6 +551,51 @@ describe('shared research entry integration', () => {
       expect(showSettings.value).toBe(true);
       expect(mode.navTab.value).toBe(tab);
       showSettings.value = false;
+    }
+  });
+
+  it.each(['plugins', 'tasks'] as const)('hands %s prompts to cloud Chat through the App route without entering Work', async (tab) => {
+    const mode = useWorkMode();
+    mode.setAppMode('chat');
+    const catalog = useKhaCatalog();
+    catalog.plugins.value = [{ id: 'plugin-1', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] }];
+    const handoff = vi.fn();
+    const templates = appSource.match(/<(?:PluginsHubView|TaskCenterView)\b[\s\S]*?\/>/g);
+    const chatTemplate = appSource.match(/<KeepAlive>\s*<YunyanChatView\b[\s\S]*?<\/KeepAlive>/)![0];
+    expect(templates).toHaveLength(2);
+    const routes = defineComponent({
+      components: { Sidebar, PluginsHubView, TaskCenterView, YunyanChatView },
+      setup: () => ({
+        ...mode, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
+        handleHandoffToWork: handoff, showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
+        handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), handlePreviewKhaArtifact: vi.fn(),
+        pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [],
+      }),
+      render: compile(`<Sidebar />${templates!.join('\n')}${chatTemplate}`),
+    });
+    app = createApp(routes);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      useKhaChat().draft.value = '';
+      const label = tab === 'plugins' ? '插件' : '任务中心';
+      [...host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button')]
+        .find((button) => button.textContent?.trim() === label)!.click();
+      await nextTick();
+      expect(mode.navTab.value).toBe(tab);
+      expect(mode.appMode.value).toBe('chat');
+      expect(host.querySelector('.cloud-sessions')).not.toBeNull();
+      const selector = tab === 'plugins' ? '[aria-label="立即调用 Wind 数据"]' : '.quick-actions button';
+      host.querySelector<HTMLButtonElement>(selector)!.click();
+      await nextTick();
+      expect(mode.navTab.value).toBe('chat');
+      expect(mode.appMode.value).toBe('chat');
+      expect(useKhaChat().draft.value).toContain(tab === 'plugins' ? 'Wind 数据' : '每日盘前公告监控任务');
+      expect(host.querySelector<HTMLTextAreaElement>('.composer textarea')!.value).toBe(useKhaChat().draft.value);
+      expect(host.querySelectorAll('.yunyan-mode button')[1]!.getAttribute('aria-pressed')).toBe('true');
+      expect(host.querySelector('.cloud-sessions')).not.toBeNull();
+      expect(host.querySelector('.test-session')).toBeNull();
+      expect(handoff).not.toHaveBeenCalled();
     }
   });
 

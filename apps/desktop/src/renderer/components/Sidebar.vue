@@ -451,7 +451,7 @@ function onLogoClick(): void {
           :key="tab.id"
           type="button"
           :aria-current="navTab === tab.id ? 'page' : undefined"
-          @click="setNavTab(navTab === tab.id ? appMode : tab.id)"
+          @click="setNavTab(navTab === tab.id ? (appMode === 'chat' ? 'chat' : 'work') : tab.id)"
         >
           <Icon :name="tab.icon" size="sm" />
           <span>{{ tab.label }}</span>

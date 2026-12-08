@@ -2734,7 +2734,14 @@ function openPr(url: string): void {
       :error="catalog.error.value"
       :connected="catalog.connected.value"
       @refresh="catalog.loadCatalog(true)"
-      @use-plugin-prompt="(prompt) => handleHandoffToWork(prompt)"
+      @use-plugin-prompt="(prompt) => {
+        if (appMode === 'chat') {
+          setNavTab('chat');
+          khaChat.draft.value = prompt;
+        } else {
+          handleHandoffToWork(prompt);
+        }
+      }"
       @open-settings="showSettings = true"
     />
     <SkillsHubView
@@ -2762,7 +2769,14 @@ function openPr(url: string): void {
       :cancelling-ids="cancellingTaskIds"
       @cancel="handleCancelTask"
       @inspect="handleInspectTask"
-      @create-task-prompt="handleHandoffToWork"
+      @create-task-prompt="(prompt) => {
+        if (appMode === 'chat') {
+          setNavTab('chat');
+          khaChat.draft.value = prompt;
+        } else {
+          handleHandoffToWork(prompt);
+        }
+      }"
     />
     <ArtifactsDrawerPanel
       v-if="showArtifactsDrawer"
