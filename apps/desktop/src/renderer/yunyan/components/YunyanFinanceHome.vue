@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { Icon } from '@moonshot-ai/app-ui';
-import { FINANCE_P0_SCENARIOS, YUNYAN_BRAND, YUNYAN_NAV_TABS } from '../config/brand';
+import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_BRAND } from '../config/brand';
 import type { YunyanNavTab } from '../composables/useWorkMode';
 import YunyanBrandHeader from './YunyanBrandHeader.vue';
 
@@ -9,85 +9,101 @@ const props = defineProps<{
   workspaceName?: string;
   workspaceRoot?: string;
   engineeringMode?: boolean;
+  enabledPluginLabels?: readonly string[];
+  khaConnected?: boolean;
 }>();
 
 const emit = defineEmits<{
   selectPrompt: [prompt: string, scenarioId: string];
   switchTab: [tab: YunyanNavTab];
   toggleEngineering: [];
+  launchKhaAgent: [agentId: string, prompt?: string];
 }>();
 
 const workspaceLabel = computed(() => props.workspaceName?.trim() || '当前投研工作区');
-const quickActions = YUNYAN_NAV_TABS.filter((tab) => tab.id !== 'work');
+const enabledLabels = computed(() => new Set(props.enabledPluginLabels?.map(
+  (label) => label === 'Excel 三表建模' ? 'Excel 建模' : label,
+)));
+const dataSources = computed(() => [...new Set([
+  'Wind', 'iFinD', '恒生聚源', '天眼查', 'Excel 建模', ...enabledLabels.value,
+])]);
 </script>
 
 <template>
   <section class="finance-home" :aria-label="YUNYAN_BRAND.appName">
-    <header class="home-header">
-      <YunyanBrandHeader :engineering-mode="engineeringMode ?? false" />
-      <button
-        type="button"
-        class="mode-toggle"
-        :aria-pressed="engineeringMode ?? false"
-        @click="emit('toggleEngineering')"
-      >
-        {{ engineeringMode ? '返回投研模式' : '切换工程模式' }}
-      </button>
+    <header class="welcome">
+      <YunyanBrandHeader compact />
+      <h1>今天想研究什么？</h1>
+      <div class="workspace-pill" :title="workspaceRoot || workspaceLabel">
+        <Icon name="folder" size="sm" />
+        <span>{{ workspaceLabel }}</span>
+        <span class="workspace-location">本地 Work</span>
+      </div>
     </header>
 
-    <div class="welcome">
-      <span class="edition">{{ YUNYAN_BRAND.badge }}</span>
-      <h1>你好，开始今天的投研工作</h1>
-      <p class="tagline">{{ YUNYAN_BRAND.tagline }}</p>
-      <div class="workspace-pill">
-        <Icon name="folder" size="sm" />
-        <span class="workspace-label">{{ workspaceLabel }}</span>
-      </div>
-      <p v-if="engineeringMode && workspaceRoot" class="workspace-path">{{ workspaceRoot }}</p>
-    </div>
+    <nav class="data-sources" aria-label="金融数据源与建模插件">
+      <span class="section-label">数据与工具</span>
+      <button
+        v-for="label in dataSources"
+        :key="label"
+        type="button"
+        class="source-chip"
+        :class="{ enabled: enabledLabels.has(label) }"
+        :aria-label="`${label} · ${enabledLabels.has(label) ? '已启用' : '待接入'}，打开插件中心`"
+        :title="enabledLabels.has(label) ? '已启用 · 管理插件' : '待接入 · 查看插件'"
+        @click="emit('switchTab', 'plugins')"
+      >
+        <span class="status-dot" aria-hidden="true" />{{ label }}
+      </button>
+      <span class="source-status">{{ enabledLabels.size ? `${enabledLabels.size} 项已启用` : '添加你的数据源' }}</span>
+    </nav>
 
-    <div class="scenario-heading">
-      <h2>从一个研究任务开始</h2>
-      <span>选择场景，带入研究提示词</span>
-    </div>
-    <div class="scenario-grid">
+    <div class="scenario-grid" aria-label="金融研究场景">
       <button
         v-for="scenario in FINANCE_P0_SCENARIOS"
         :key="scenario.id"
         type="button"
         class="scenario-card"
+        :title="`${scenario.subtitle} · 预期产物：${scenario.expectedArtifacts.join('、')}`"
         @click="emit('selectPrompt', scenario.prompt, scenario.id)"
       >
-        <span class="scenario-meta">
-          <span class="scenario-icon"><Icon :name="scenario.icon" size="lg" /></span>
-          <span class="category">{{ scenario.category }}</span>
-          <span class="scenario-badge">{{ scenario.badge }}</span>
+        <span class="scenario-icon"><Icon :name="scenario.icon" size="md" /></span>
+        <span class="scenario-copy">
+          <span class="scenario-title">{{ scenario.title }}</span>
+          <span class="scenario-description">{{ scenario.subtitle }}</span>
+          <span class="output-badge">{{ scenario.expectedArtifacts.at(-1) }}</span>
         </span>
-        <span class="scenario-title">{{ scenario.title }}</span>
-        <span class="scenario-description">{{ scenario.subtitle }}</span>
-        <span class="artifact-list" aria-label="预期产物">
-          <span v-for="artifact in scenario.expectedArtifacts" :key="artifact" class="artifact-chip">
-            {{ artifact }}
-          </span>
-        </span>
-        <span class="scenario-cta">开始研究 <Icon name="arrow-right" size="sm" /></span>
+        <Icon name="arrow-right" size="sm" class="scenario-arrow" />
       </button>
     </div>
 
-    <nav class="quick-actions" aria-label="投研快捷入口">
-      <span class="quick-label">继续工作</span>
-      <button
-        v-for="tab in quickActions"
-        :key="tab.id"
-        type="button"
-        class="quick-action"
-        @click="emit('switchTab', tab.id)"
-      >
-        <Icon :name="tab.icon" size="sm" />
-        <span>{{ tab.label }}</span>
-        <Icon name="chevron-right" size="sm" />
+    <section class="specialists" aria-label="KHA 官方金融专家">
+      <div class="section-heading">
+        <h2>KHA 官方金融专家</h2>
+        <span class="cloud-badge"><Icon name="globe" size="sm" />云端 KHA</span>
+        <span v-if="khaConnected !== undefined" class="connection-state">{{ khaConnected ? '已连接' : '待连接' }}</span>
+      </div>
+      <div class="specialist-strip">
+        <button
+          v-for="agent in KHA_FEATURED_FINANCE_AGENTS"
+          :key="agent.id"
+          type="button"
+          class="specialist"
+          :title="`${agent.name} · ${agent.description}`"
+          @click="emit('launchKhaAgent', agent.id)"
+        >
+          <Icon :name="agent.icon" size="sm" />
+          <span>{{ agent.name }}</span>
+        </button>
+      </div>
+    </section>
+
+    <footer class="home-footer">
+      <span>从本地材料出发，让研究形成作品</span>
+      <button type="button" :aria-pressed="engineeringMode ?? false" @click="emit('toggleEngineering')">
+        {{ engineeringMode ? '返回投研模式' : '工程模式' }}<Icon name="chevron-right" size="sm" />
       </button>
-    </nav>
+    </footer>
   </section>
 </template>
 
@@ -95,219 +111,55 @@ const quickActions = YUNYAN_NAV_TABS.filter((tab) => tab.id !== 'work');
 .finance-home {
   box-sizing: border-box;
   width: 100%;
-  max-width: 1040px;
+  max-width: 820px;
   margin: 0 auto;
-  padding: var(--space-8);
+  padding: 24px 24px 12px;
   color: var(--color-text);
-  background: var(--color-surface);
   font-family: var(--font-ui);
-  font-size: var(--text-base);
+  font-size: var(--text-sm);
   container-type: inline-size;
 }
-.home-header,
-.scenario-heading,
-.scenario-meta,
-.quick-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-}
-.home-header,
-.scenario-heading {
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-.mode-toggle,
-.quick-action,
-.scenario-card {
-  font: inherit;
-  cursor: pointer;
-}
-.mode-toggle {
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-md);
-  color: var(--color-text-muted);
-  background: var(--color-surface-raised);
-  font-size: var(--text-sm);
-}
-.welcome {
-  padding: var(--space-10) 0 var(--space-8);
-}
-.edition {
-  color: var(--color-accent);
-  font-size: var(--text-xs);
-  font-weight: 600;
-  letter-spacing: 0.08em;
-}
-h1 {
-  margin: var(--space-3) 0;
-  font-size: var(--text-2xl);
-  font-weight: 650;
-  line-height: 1.4;
-  text-wrap: balance;
-}
-.tagline {
-  margin: 0 0 var(--space-5);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.7;
-}
-.workspace-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  box-sizing: border-box;
-  max-width: 100%;
-  padding: var(--space-2) var(--space-3);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  background: var(--color-well);
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-.workspace-label {
-  overflow-wrap: anywhere;
-}
-.workspace-path {
-  margin: var(--space-2) 0 0;
-  color: var(--color-text-faint);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  overflow-wrap: anywhere;
-}
-.scenario-heading {
-  margin-bottom: var(--space-4);
-}
-h2 {
-  margin: 0;
-  font-size: var(--text-base);
-  font-weight: 600;
-}
-.scenario-heading > span,
-.quick-label {
-  color: var(--color-text-faint);
-  font-size: var(--text-xs);
-}
-.scenario-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--space-4);
-}
-.scenario-card {
-  display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  gap: var(--space-3);
-  min-width: 0;
-  padding: var(--space-6);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-lg);
-  color: var(--color-text);
-  background: var(--color-surface-raised);
-  text-align: left;
-  transition: border-color 140ms ease, background-color 140ms ease;
-}
-.scenario-card:hover {
-  border-color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 3%, var(--color-surface-raised));
-}
-.scenario-card:focus-visible,
-.quick-action:focus-visible,
-.mode-toggle:focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 3px;
-}
-.scenario-meta {
-  flex-wrap: wrap;
-  font-size: var(--text-xs);
-}
-.scenario-icon {
-  display: inline-flex;
-  padding: var(--space-2);
-  border-radius: var(--radius-md);
-  color: var(--color-accent);
-  background: color-mix(in srgb, var(--color-accent) 10%, var(--color-surface-raised));
-}
-.category {
-  color: var(--color-text-muted);
-}
-.scenario-badge {
-  margin-left: auto;
-  color: var(--color-text-faint);
-}
-.scenario-title {
-  font-size: var(--text-lg);
-  font-weight: 600;
-  line-height: 1.5;
-}
-.scenario-description {
-  flex: 1;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-  line-height: 1.75;
-}
-.artifact-list {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-.artifact-chip {
-  padding: var(--space-1) var(--space-2);
-  border-radius: var(--radius-md);
-  background: var(--color-well);
-  color: var(--color-text-muted);
-  font-size: var(--text-xs);
-  line-height: 1.5;
-}
-.scenario-cta {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-top: var(--space-2);
-  color: var(--color-accent);
-  font-size: var(--text-sm);
-}
-.quick-actions {
-  flex-wrap: wrap;
-  margin-top: var(--space-6);
-  padding-top: var(--space-4);
-  border-top: 1px solid var(--color-line);
-}
-.quick-label {
-  margin-right: auto;
-}
-.quick-action {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: transparent;
-  color: var(--color-text-muted);
-  font-size: var(--text-sm);
-}
-.quick-action:hover,
-.mode-toggle:hover {
-  background: var(--color-hover);
-  color: var(--color-text);
-}
-@container (max-width: 580px) {
-  .scenario-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .scenario-card {
-    padding: var(--space-4);
-  }
-  .quick-label {
-    width: 100%;
-  }
+button { font: inherit; cursor: pointer; }
+button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
+.welcome { display: flex; flex-direction: column; align-items: center; gap: 12px; margin-bottom: 24px; }
+h1 { margin: 0; font-size: clamp(24px, 4cqi, 32px); line-height: 1.4; font-weight: 550; letter-spacing: -0.04em; }
+.workspace-pill { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; color: var(--color-text-muted); font-size: var(--text-xs); }
+.workspace-pill > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.workspace-location { flex: none; border-radius: 999px; padding: 3px 7px; background: var(--color-well); color: var(--color-text-faint); }
+.data-sources { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 7px; margin-bottom: 18px; }
+.section-label, .source-status { color: var(--color-text-faint); font-size: var(--text-xs); }
+.source-chip { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border: 1px solid color-mix(in srgb, var(--color-line) 65%, transparent); border-radius: 999px; background: transparent; color: var(--color-text-muted); font-size: var(--text-xs); }
+.status-dot { width: 4px; height: 4px; border-radius: 50%; background: var(--color-text-faint); }
+.enabled .status-dot { background: var(--color-success); }
+.source-chip:hover { border-color: var(--color-text-faint); background: var(--color-hover); }
+.scenario-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.scenario-card { display: flex; align-items: flex-start; gap: 12px; min-width: 0; padding: 16px; border: 1px solid color-mix(in srgb, var(--color-line) 65%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--color-surface-raised) 55%, transparent); color: var(--color-text); text-align: left; transition: transform 160ms ease, border-color 160ms ease, box-shadow 160ms ease; }
+.scenario-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--color-accent) 40%, var(--color-line)); box-shadow: 0 5px 20px color-mix(in srgb, var(--color-accent) 6%, transparent); }
+.scenario-icon { display: inline-flex; flex: none; padding: 8px; border-radius: 10px; background: var(--color-well); color: var(--color-text-muted); }
+.scenario-copy { display: flex; flex: 1; flex-direction: column; align-items: flex-start; gap: 6px; min-width: 0; }
+.scenario-title { font-weight: 550; line-height: 1.5; }
+.scenario-description { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--color-text-muted); font-size: var(--text-xs); line-height: 1.5; }
+.output-badge { padding: 2px 6px; border-radius: 5px; background: var(--color-well); color: var(--color-text-faint); font-size: 10px; line-height: 1.5; }
+.scenario-arrow { flex: none; margin-top: 3px; color: var(--color-text-faint); }
+.specialists { margin-top: 22px; }
+.section-heading { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+h2 { margin: 0; font-size: var(--text-xs); font-weight: 550; color: var(--color-text-muted); }
+.cloud-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: 999px; background: var(--color-well); color: var(--color-text-faint); font-size: 10px; }
+.connection-state { margin-left: auto; font-size: 10px; color: var(--color-text-faint); }
+.specialist-strip { display: flex; gap: 6px; flex-wrap: wrap; }
+.specialist { display: inline-flex; align-items: center; gap: 5px; padding: 7px 8px; border: 0; border-radius: 9px; background: transparent; color: var(--color-text-muted); font-size: var(--text-xs); }
+.specialist:hover { background: var(--color-hover); color: var(--color-text); }
+.home-footer { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; color: var(--color-text-faint); font-size: 10px; }
+.home-footer button { display: inline-flex; align-items: center; gap: 3px; padding: 4px; border: 0; border-radius: 5px; background: transparent; color: inherit; }
+.home-footer button:hover { color: var(--color-text); }
+@container (max-width: 480px) {
+  .scenario-grid { grid-template-columns: minmax(0, 1fr); }
+  .scenario-card { padding: 12px; }
+  .welcome { margin-bottom: 18px; }
+  .source-status { display: none; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .scenario-card {
-    transition: none;
-  }
+  .scenario-card { transition: none; }
+  .scenario-card:hover { transform: none; }
 }
 </style>
