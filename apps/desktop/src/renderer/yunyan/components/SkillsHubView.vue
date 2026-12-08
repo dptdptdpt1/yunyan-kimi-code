@@ -1,0 +1,141 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { Badge, Button, Icon, Input, Spinner } from '@moonshot-ai/app-ui';
+import type { HubSkillItem } from '../composables/useEnabledPlugins';
+
+const props = withDefaults(defineProps<{
+  skills: readonly HubSkillItem[];
+  loading?: boolean;
+  error?: string;
+  connected?: boolean;
+}>(), { loading: false, error: '', connected: false });
+
+const emit = defineEmits<{
+  refresh: [];
+  useSkillPrompt: [prompt: string, skillId: string];
+  openKhaConfig: [];
+}>();
+
+const categories = [
+  { id: 'business_finance', label: '金融与商业' },
+  { id: 'academic_research', label: '深度研究' },
+  { id: 'office_productivity', label: '办公提效' },
+  { id: 'featured', label: '精选' },
+  { id: 'all', label: '全部技能' },
+] as const;
+const category = ref<(typeof categories)[number]['id']>('business_finance');
+const search = ref('');
+const failedIcons = ref(new Set<string>());
+const visibleSkills = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase();
+  return props.skills.filter((skill) => {
+    const matchesCategory = category.value === 'all' || skill.categories?.includes(category.value);
+    const text = [skill.name, skill.display_name, skill.description].join(' ').toLocaleLowerCase();
+    return matchesCategory && (!query || text.includes(query));
+  });
+});
+
+function displayName(skill: HubSkillItem): string {
+  return skill.display_name?.trim() || skill.name;
+}
+
+function categoryLabel(skill: HubSkillItem): string {
+  return categories.find((item) => item.id !== 'all' && skill.categories?.includes(item.id))?.label
+    ?? skill.categories?.[0] ?? '通用技能';
+}
+</script>
+
+<template>
+  <section class="skills-hub" aria-label="技能库" :aria-busy="loading">
+    <header class="hub-heading">
+      <div class="heading-copy">
+        <div class="title-line"><h1>技能库</h1><Badge variant="soft">KHA 官方技能</Badge></div>
+        <p>从深度研究到办公提效，让专业方法成为你的日常能力</p>
+      </div>
+      <div class="heading-actions">
+        <Badge :variant="connected ? 'success' : 'neutral'" dot>{{ connected ? 'KHA 已连接' : 'KHA 未连接' }}</Badge>
+        <Button variant="secondary" size="sm" icon="refresh" :loading="loading" :disabled="!connected" @click="emit('refresh')">刷新</Button>
+      </div>
+    </header>
+
+    <div class="hub-toolbar">
+      <nav class="category-tabs" aria-label="技能分类">
+        <button v-for="item in categories" :key="item.id" type="button" :class="{ selected: category === item.id }" :aria-pressed="category === item.id" @click="category = item.id">{{ item.label }}</button>
+      </nav>
+      <div class="hub-search"><Icon name="search" size="sm" /><Input v-model="search" type="search" size="sm" aria-label="搜索技能" placeholder="搜索技能，如 价值投资 / 深度研究 / SOP" /></div>
+    </div>
+
+    <div v-if="error" class="hub-error" role="alert"><Icon name="microscope" size="sm" /><span>{{ error }}</span></div>
+    <div v-if="loading" class="hub-state" role="status"><Spinner size="lg" /><h2>正在加载技能</h2><p>正在获取 KHA 官方技能列表…</p></div>
+    <div v-else-if="!connected" class="hub-state">
+      <span class="state-icon"><Icon name="microscope" size="lg" /></span><h2>开启专业技能库</h2><p>配置 KHA 连接后，发现并使用云端官方技能。</p>
+      <Button variant="secondary" icon="settings" @click="emit('openKhaConfig')">配置 KHA 连接</Button>
+    </div>
+    <div v-else-if="error" class="hub-state"><h2>技能列表加载失败</h2><p>请检查连接配置后重新刷新。</p><Button variant="secondary" @click="emit('refresh')">重新加载</Button></div>
+    <template v-else-if="visibleSkills.length">
+      <p class="result-count" role="status">{{ visibleSkills.length }} 项技能</p>
+      <ul class="skill-grid">
+        <li v-for="skill in visibleSkills" :key="skill.id" class="skill-card">
+          <div class="card-heading">
+            <span class="skill-icon" aria-hidden="true">
+              <img v-if="skill.icon_url && !failedIcons.has(skill.icon_url)" :src="skill.icon_url" alt="" loading="lazy" @error="failedIcons.add(skill.icon_url)">
+              <span v-else>{{ Array.from(displayName(skill))[0]?.toLocaleUpperCase() }}</span>
+            </span>
+            <div class="skill-info"><h2>{{ displayName(skill) }}</h2><span v-if="skill.latest_version" class="version">{{ skill.latest_version }}</span></div>
+            <Badge class="category-chip" size="sm" variant="soft">{{ categoryLabel(skill) }}</Badge>
+          </div>
+          <p class="description" :title="skill.description">{{ skill.description || '暂无技能介绍' }}</p>
+          <footer class="card-footer"><span>官方技能</span><Button variant="secondary" size="sm" trailing-icon="chevron-right" :aria-label="`使用此技能：${displayName(skill)}`" @click="emit('useSkillPrompt', '请使用「' + displayName(skill) + '」技能帮我完成：', skill.id)">使用此技能</Button></footer>
+        </li>
+      </ul>
+    </template>
+    <div v-else class="hub-state" role="status">
+      <span class="state-icon"><Icon name="search" size="lg" /></span><h2>{{ search.trim() ? '未找到匹配的技能' : '当前分类暂无技能' }}</h2><p>试试其他关键词，或查看全部技能。</p>
+      <Button variant="secondary" size="sm" @click="search = ''; category = 'all'">查看全部技能</Button>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.skills-hub { box-sizing: border-box; display: flex; flex-direction: column; gap: var(--space-5); height: 100%; min-height: 0; overflow: auto; padding: var(--space-6); background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); }
+h1, h2, p { margin: 0; }
+h1 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.02em; }
+.hub-heading, .title-line, .heading-actions { display: flex; align-items: center; gap: var(--space-3); }
+.hub-heading { justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); }
+.heading-copy { min-width: 0; }
+.heading-copy > p { margin-top: var(--space-2); color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.6; }
+.heading-actions { flex-shrink: 0; }
+.hub-toolbar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-4); padding-bottom: var(--space-4); border-bottom: 1px solid var(--color-line); }
+.category-tabs { display: flex; flex-wrap: wrap; gap: var(--space-1); }
+.category-tabs button { padding: var(--space-2) var(--space-3); border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--text-sm); cursor: pointer; }
+.category-tabs button:hover { background: var(--color-hover); color: var(--color-text); }
+.category-tabs button.selected { background: var(--color-well); color: var(--color-text); font-weight: 600; border-color: var(--color-line); }
+.category-tabs button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+.hub-search { position: relative; flex: 0 1 320px; min-width: 0; }
+.hub-search > .kw-icon { position: absolute; z-index: 1; left: var(--space-3); top: 50%; transform: translateY(-50%); color: var(--color-text-faint); pointer-events: none; }
+.hub-search :deep(input) { box-sizing: border-box; padding-left: var(--space-8); background: var(--color-surface-raised); border-color: var(--color-line); }
+.result-count { font-size: var(--text-xs); color: var(--color-text-faint); }
+.skill-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); list-style: none; padding: 0; margin: 0; }
+.skill-card { display: flex; flex-direction: column; gap: var(--space-4); min-width: 0; padding: var(--space-5); border: 1px solid var(--color-line); border-radius: var(--radius-lg); background: var(--color-surface-raised); }
+.card-heading { display: flex; align-items: center; gap: var(--space-3); }
+.skill-icon { display: grid; place-items: center; width: 40px; height: 40px; flex: none; overflow: hidden; border-radius: var(--radius-md); background: var(--color-well); color: var(--color-accent); border: 1px solid var(--color-line); font-size: var(--text-lg); font-weight: 600; }
+.skill-icon img { width: 100%; height: 100%; object-fit: contain; }
+.skill-info { flex: 1; min-width: 0; }
+.skill-info h2 { font-size: var(--text-base); line-height: 1.5; overflow-wrap: anywhere; }
+.category-chip { max-width: 35%; height: auto; min-height: 18px; white-space: normal; overflow-wrap: anywhere; line-height: 1.5; }
+.version { display: block; margin-top: var(--space-1); color: var(--color-text-faint); font-size: var(--text-xs); overflow-wrap: anywhere; }
+.description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 3.2em; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.6; overflow-wrap: anywhere; }
+.card-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: auto; }
+.card-footer > span { color: var(--color-text-faint); font-size: var(--text-xs); }
+.hub-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); min-height: 260px; padding: var(--space-6); text-align: center; }
+.hub-state h2 { font-size: var(--text-lg); }
+.hub-state p { color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.6; }
+.state-icon { display: grid; place-items: center; width: 56px; height: 56px; border-radius: var(--radius-lg); background: var(--color-well); color: var(--color-text-muted); }
+.hub-error { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-3); border-radius: var(--radius-md); background: var(--color-danger-soft); color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .skills-hub { padding: var(--space-4); }
+  .skill-grid { grid-template-columns: minmax(0, 1fr); }
+  .hub-search { flex-basis: 100%; }
+  .skill-card { padding: var(--space-4); }
+}
+</style>
