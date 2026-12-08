@@ -25,6 +25,7 @@ import { useKhaChat } from './yunyan/composables/useKhaChat';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
 import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
 import PluginsHubView from './yunyan/components/PluginsHubView.vue';
+import WorkPluginsView from './yunyan/components/WorkPluginsView.vue';
 import SkillsHubView from './yunyan/components/SkillsHubView.vue';
 import { useDashboards } from './yunyan/composables/useDashboards';
 import ArtifactsDrawerPanel from './yunyan/components/ArtifactsDrawerPanel.vue';
@@ -65,7 +66,7 @@ import { sessionViewsStore, workspacesStore, modelsStore, notificationsStore, au
 import { FetchTurnFileContentKey, InsertPathMentionKey, ModelDisplayKey, OpenWithDefaultAppKey, ResolveSwarmMembersKey, RevealInFolderKey, SelectionContextMenuKey, SessionRatingKey, SubagentEffortKey } from '@moonshot-ai/app-client/contracts';
 import { OpenFileLinkKey, OpenHtmlFileInPanelKey, OpenLocalHtmlFileKey, OpenMarkdownImageKey, OpenSessionLinkKey, OpenSidebarBrowserUrlKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { getKimiWebApi } from './api';
-import { useConfirmDialog, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, usePlugins, useSelectionQuoteBubble, useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { runComposerMenuEdit } from '@moonshot-ai/app-composer/runtime';
 import { startMentionTooltip } from '@moonshot-ai/app-composer/transcript';
 import type { AttachmentEntry } from '@moonshot-ai/app-composer/features/attachment';
@@ -158,7 +159,19 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
-const { appMode, engineeringMode, navTab, setNavTab } = useWorkMode();
+const { appMode, engineeringMode, navTab, setAppMode, setNavTab } = useWorkMode();
+const localPlugins = usePlugins();
+const localPluginLabels = computed(() => {
+  if (!localPlugins.state.loaded && localPlugins.state.installed.length === 0) {
+    return ['Kimi Datasource', 'Word', 'Excel', '浏览器扩展'];
+  }
+  return localPlugins.state.installed
+    .filter((plugin) => plugin.enabled)
+    .map((plugin) => plugin.displayName);
+});
+watch([appMode, client.initialized], ([mode, initialized]) => {
+  if (mode === 'work' && initialized) void localPlugins.refresh();
+}, { immediate: true });
 const khaChat = useKhaChat();
 const dashboards = useDashboards();
 const catalog = useKhaCatalog();
@@ -182,6 +195,11 @@ const enabledPluginLabels = computed(() => enabledPluginNames.value.map((name) =
 const pendingKhaAgentId = ref<string | undefined>(undefined);
 const pendingKhaPrompt = ref<string | undefined>(undefined);
 
+function handleSwitchToCloudPlugins(): void {
+  setAppMode('chat');
+  setNavTab('plugins');
+}
+
 function handleLaunchKhaAgent(agentId: string, prompt?: string): void {
   pendingKhaAgentId.value = agentId;
   pendingKhaPrompt.value = prompt;
@@ -191,8 +209,8 @@ function handleLaunchKhaAgent(agentId: string, prompt?: string): void {
 onMounted(() => {
   if (catalog.connected.value) void catalog.loadCatalog();
 });
-watch(navTab, (tab) => {
-  if ((tab === 'plugins' && catalog.plugins.value.length === 0)
+watch([navTab, appMode], ([tab, mode]) => {
+  if ((mode === 'chat' && tab === 'plugins' && catalog.plugins.value.length === 0)
     || (tab === 'skills' && catalog.skills.value.length === 0)) {
     void catalog.loadCatalog();
   }
@@ -2677,7 +2695,7 @@ function openPr(url: string): void {
       :right-panel-open="showArtifactsDrawer || panel.panelVisible.value"
       :artifacts-open="showArtifactsDrawer"
       :artifacts-count="artifactsCount"
-      :enabled-plugin-labels="enabledPluginLabels"
+      :enabled-plugin-labels="localPluginLabels"
       :kha-connected="catalog.connected.value"
       @launch-kha-agent="handleLaunchKhaAgent"
       @toggle-artifacts="artifactsDrawerOpen = !artifactsDrawerOpen"
@@ -2726,8 +2744,13 @@ function openPr(url: string): void {
         @preview-artifact="handlePreviewKhaArtifact"
       />
     </KeepAlive>
+    <WorkPluginsView
+      v-if="navTab === 'plugins' && appMode === 'work'"
+      class="yunyan-main"
+      @switch-to-cloud-plugins="handleSwitchToCloudPlugins"
+    />
     <PluginsHubView
-      v-if="navTab === 'plugins'"
+      v-if="navTab === 'plugins' && appMode === 'chat'"
       class="yunyan-main"
       :plugins="catalog.plugins.value"
       :loading="catalog.loading.value"
@@ -2735,12 +2758,8 @@ function openPr(url: string): void {
       :connected="catalog.connected.value"
       @refresh="catalog.loadCatalog(true)"
       @use-plugin-prompt="(prompt) => {
-        if (appMode === 'chat') {
-          setNavTab('chat');
-          khaChat.draft.value = prompt;
-        } else {
-          handleHandoffToWork(prompt);
-        }
+        setNavTab('chat');
+        khaChat.draft.value = prompt;
       }"
       @open-settings="showSettings = true"
     />

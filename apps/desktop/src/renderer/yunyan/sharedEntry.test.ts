@@ -9,6 +9,7 @@ import ConversationPane from '../components/chat/ConversationPane.vue';
 import Sidebar from '../components/Sidebar.vue';
 import appSource from '../App.vue?raw';
 import PluginsHubView from './components/PluginsHubView.vue';
+import WorkPluginsView from './components/WorkPluginsView.vue';
 import SkillsHubView from './components/SkillsHubView.vue';
 import TaskCenterView from './components/TaskCenterView.vue';
 import YunyanChatView from './components/YunyanChatView.vue';
@@ -20,7 +21,7 @@ import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS } fr
 import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
 import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 
-const mocks = vi.hoisted(() => ({ client: null as unknown }));
+const mocks = vi.hoisted(() => ({ client: null as unknown, probePluginSupport: vi.fn(async () => {}) }));
 vi.mock('@moonshot-ai/app-client/client', () => ({
   sessionObservationOptions: () => ({}),
   turnFileChangesFetcher: () => async () => [],
@@ -48,6 +49,7 @@ vi.mock('@moonshot-ai/app-client/trace', () => ({ isTraceEnabled: () => true }))
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
   ChatPane: { render: () => null },
+  PluginsPanel: { render: () => h('div', { 'data-testid': 'native-plugins-panel' }) },
   RcDeviceSwitcher: { render: () => h('div', { 'data-testid': 'device-switcher' }) },
   SessionListPanel: defineComponent({
     emits: ['select', 'createInWorkspace'],
@@ -75,16 +77,22 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   WorkspaceRecentSessions: { render: () => null },
   WorkspaceTrustDialog: { render: () => null },
 }));
-vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@moonshot-ai/app-client/composables')>()),
-  useComposerAutoFocus: vi.fn(),
-  useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
-  useWorkspaceTrust: () => ({
-    trustDenied: ref(false), trustReadPending: ref(false), trustRejected: ref(false),
-    trustGateOpen: ref(false), busy: ref(false), trustWorkspace: vi.fn(), rejectTrust: vi.fn(),
-    gateSubmitForTrust: () => true,
-  }),
-}));
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@moonshot-ai/app-client/composables')>();
+  return {
+    ...actual,
+    usePlugins: (options?: Parameters<typeof actual.usePlugins>[0]) => ({
+      ...actual.usePlugins(options), probeSupport: mocks.probePluginSupport,
+    }),
+    useComposerAutoFocus: vi.fn(),
+    useEscInterrupt: () => ({ armed: ref(false), reset: vi.fn() }),
+    useWorkspaceTrust: () => ({
+      trustDenied: ref(false), trustReadPending: ref(false), trustRejected: ref(false),
+      trustGateOpen: ref(false), busy: ref(false), trustWorkspace: vi.fn(), rejectTrust: vi.fn(),
+      gateSubmitForTrust: () => true,
+    }),
+  };
+});
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -276,11 +284,11 @@ describe('shared research entry integration', () => {
   });
 
   it('shows the enabled plugin count in the Work tray and fills the PPT prompt without submitting', async () => {
-    enabledPluginLabels.value = ['Wind', '自定义数据源'];
+    enabledPluginLabels.value = ['Kimi Datasource', '自定义数据源'];
     mountPane();
     const tray = host.querySelector<HTMLButtonElement>('.work-plugin-tray')!;
     expect(tray.textContent).toContain('2 已启用');
-    expect(tray.title).toBe('Wind / 自定义数据源');
+    expect(tray.title).toBe('Kimi Datasource / 自定义数据源');
     host.querySelectorAll<HTMLButtonElement>('.scenario-chip')[4]!.click();
     await nextTick();
     expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toContain('投研 PPT');
@@ -473,7 +481,52 @@ describe('shared research entry integration', () => {
     expect(useWorkMode().appMode.value).toBe('work');
   });
 
-  it('renders the App catalog and task routes and hands their prompts back to the Work composer', async () => {
+  it.each(['work', 'chat'] as const)('renders only %s plugins through the App route', async (appMode) => {
+    const mode = useWorkMode();
+    mode.setAppMode(appMode);
+    mode.setNavTab('plugins');
+    const templates = appSource.match(/<(?:WorkPluginsView|PluginsHubView)\b[\s\S]*?\/>/g);
+    expect(templates).toHaveLength(2);
+    const handoff = vi.fn();
+    app = createApp({
+      components: { WorkPluginsView, PluginsHubView },
+      setup: () => ({
+        ...mode, catalog: useKhaCatalog(), khaChat: useKhaChat(), showSettings: ref(false),
+        handleHandoffToWork: handoff,
+        handleSwitchToCloudPlugins: () => {
+          mode.setAppMode('chat');
+          mode.setNavTab('plugins');
+        },
+      }),
+      render: compile(templates!.join('\n')),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelectorAll('.work-plugins')).toHaveLength(appMode === 'work' ? 1 : 0);
+    expect(host.querySelectorAll('.plugins-hub')).toHaveLength(appMode === 'chat' ? 1 : 0);
+    expect(host.querySelectorAll('[data-testid="native-plugins-panel"]')).toHaveLength(appMode === 'work' ? 1 : 0);
+    expect(mocks.probePluginSupport).toHaveBeenCalledTimes(appMode === 'work' ? 1 : 0);
+    mode.setAppMode('work');
+    mode.setNavTab('plugins');
+    await nextTick();
+    expect(host.querySelector('.work-plugins')).not.toBeNull();
+    expect(host.querySelector('.plugins-hub')).toBeNull();
+    expect(host.querySelector('h1')?.textContent).toBe('本地插件市场');
+    expect(host.textContent).toContain('Work · 本地底座');
+    expect(host.textContent).toContain('来自 KCD 官方插件市场与自定义/企业受管源');
+    const switchButton = host.querySelector<HTMLButtonElement>('.cloud-plugins-button')!;
+    expect(switchButton.textContent).toContain('前往云端 KHA 插件');
+    switchButton.click();
+    await nextTick();
+    expect(mode.appMode.value).toBe('chat');
+    expect(mode.navTab.value).toBe('plugins');
+    expect(host.querySelector('.work-plugins')).toBeNull();
+    expect(host.querySelector('[data-testid="native-plugins-panel"]')).toBeNull();
+    expect(host.querySelector('.plugins-hub')).not.toBeNull();
+    expect(handoff).not.toHaveBeenCalled();
+  });
+
+  it('hands skills and task prompts to Work and shows cloud catalog errors in Chat', async () => {
     const catalog = useKhaCatalog();
     catalog.plugins.value = [{ id: 'plugin-1', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] }];
     catalog.skills.value = [{ id: 'skill-1', name: 'valuation', display_name: '估值分析', categories: ['business_finance'] }];
@@ -509,7 +562,6 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.plugins-hub')).toBeNull();
     expect(host.querySelector('.skills-hub')).toBeNull();
     for (const [tab, selector, prompt] of [
-      ['plugins', '[aria-label="立即调用 Wind 数据"]', '请使用「Wind 数据」插件帮我查询并分析：'],
       ['skills', '[aria-label="使用此技能：估值分析"]', '请使用「估值分析」技能帮我完成：'],
     ] as const) {
       mode.setNavTab(tab);
@@ -535,7 +587,11 @@ describe('shared research entry integration', () => {
     expect(mode.appMode.value).toBe('work');
     expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(handoff.mock.calls.at(-1)![0]);
     expect(submit).not.toHaveBeenCalled();
+    mode.setAppMode('chat');
     mode.setNavTab('plugins');
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.plugins-hub .heading-actions button')!.click();
+    expect(loadCatalog).toHaveBeenLastCalledWith(true);
     catalog.error.value = '目录请求失败';
     await nextTick();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('目录请求失败');
@@ -545,6 +601,7 @@ describe('shared research entry integration', () => {
     catalog.loading.value = false;
     connected.value = false;
     for (const tab of ['plugins', 'skills'] as const) {
+      mode.setAppMode(tab === 'plugins' ? 'chat' : 'work');
       mode.setNavTab(tab);
       await nextTick();
       host.querySelector<HTMLButtonElement>(`.${tab}-hub .hub-state button`)!.click();
@@ -605,9 +662,11 @@ describe('shared research entry integration', () => {
     expect(appSource).toContain("tab === 'skills' && catalog.skills.value.length === 0");
     expect(appSource).toContain('enabledPluginNames.value.map');
     expect(appSource).toContain('plugin?.display_name?.trim() || pluginShortNames[name]');
+    expect(appSource).toMatch(/function handleSwitchToCloudPlugins\(\): void \{\s*setAppMode\('chat'\);\s*setNavTab\('plugins'\);/);
+    expect(appSource).toContain("mode === 'chat' && tab === 'plugins'");
     expect(appSource).toMatch(/function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): void \{\s*pendingKhaAgentId.value = agentId;\s*pendingKhaPrompt.value = prompt;\s*setNavTab\('chat'\);/);
     const conversation = appSource.match(/<ConversationPane\b[\s\S]*?\/>/)![0];
-    expect(conversation).toContain(':enabled-plugin-labels="enabledPluginLabels"');
+    expect(conversation).toContain(':enabled-plugin-labels="localPluginLabels"');
     expect(conversation).toContain(':kha-connected="catalog.connected.value"');
     expect(conversation).toContain('@launch-kha-agent="handleLaunchKhaAgent"');
     const chat = appSource.match(/<YunyanChatView\b[\s\S]*?\/>/)![0];
