@@ -3,6 +3,7 @@ export interface KhaClientConfig {
   apiKey: string;
   apiVersion?: string;
   fetchImpl?: typeof fetch;
+  signal?: AbortSignal;
 }
 
 export interface KhaAgent {
@@ -89,7 +90,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-export function readKhaConfig(): { baseUrl: string; apiKey: string; mode: 'kha' | 'local' } {
+export function readKhaConfig(): { baseUrl: string; apiKey: string } {
   const saved = localStorage.getItem(KHA_CONFIG_KEY);
   const config: unknown = saved === null ? {} : JSON.parse(saved);
   if (!isRecord(config)
@@ -103,7 +104,7 @@ export function readKhaConfig(): { baseUrl: string; apiKey: string; mode: 'kha' 
   const apiKey = (typeof config.apiKey === 'string' ? config.apiKey : typeof envKey === 'string' ? envKey : '').trim();
   const baseUrl = (typeof config.baseUrl === 'string' ? config.baseUrl : typeof envUrl === 'string' ? envUrl : '').trim()
     || KHA_DEFAULT_BASE_URL;
-  return { baseUrl, apiKey, mode: config.mode ?? (apiKey ? 'kha' : 'local') };
+  return { baseUrl, apiKey };
 }
 
 export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initialId?: string) {
@@ -183,13 +184,18 @@ export function createKhaClient(config: KhaClientConfig) {
   }
   const fetchImpl = config.fetchImpl ?? globalThis.fetch.bind(globalThis);
 
+  const requestBaseUrl = !config.fetchImpl && import.meta.env?.DEV
+    && baseUrl === 'https://api.moonshot.cn'
+    && typeof window !== 'undefined' && /^https?:/.test(window.location.origin)
+    ? `${window.location.origin}/__kha` : baseUrl;
+
   async function request(path: string, init: RequestInit = {}) {
     if (!config.apiKey.trim()) throw new Error('请先配置 KIMI_API_KEY');
     const headers = new Headers(init.headers);
     headers.set('Authorization', `Bearer ${config.apiKey.trim()}`);
     headers.set('kimi-api-version', config.apiVersion ?? '2026-09-01-beta');
     headers.set('Content-Type', 'application/json');
-    const response = await fetchImpl(`${baseUrl}${path}`, { ...init, headers });
+    const response = await fetchImpl(`${requestBaseUrl}${path}`, { ...init, signal: init.signal ?? config.signal, headers });
     if (!response.ok) {
       const detail = await response.text();
       throw new Error(`KHA ${response.status} ${response.statusText}${detail ? `: ${detail}` : ''}`);

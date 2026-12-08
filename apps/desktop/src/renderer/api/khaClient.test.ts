@@ -2,6 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
 import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent } from './khaClient';
 import { useKhaChat } from '../yunyan/composables/useKhaChat';
+import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
+
+vi.mock('../yunyan/composables/useKhaCatalog', () => ({
+  useKhaCatalog: () => ({ loadCatalog: vi.fn().mockResolvedValue(undefined) }),
+}));
 
 const agents = [{ id: 'research', name: 'Research', description: 'Research agent', tags: ['finance'] }];
 const session = { id: 'session-1', agent_id: 'research', status: 'idle' };
@@ -54,6 +59,7 @@ beforeEach(() => {
   vi.stubGlobal('localStorage', {
     getItem: (key: string) => storage.get(key) ?? null,
     setItem: (key: string, value: string) => { storage.set(key, value); },
+    removeItem: (key: string) => { storage.delete(key); },
   });
 });
 
@@ -65,6 +71,25 @@ afterEach(() => {
 });
 
 describe('KHA client HTTP contract', () => {
+  it.each([
+    { dev: true, origin: 'http://localhost:5174', baseUrl: 'https://api.moonshot.cn', injected: false, expected: 'http://localhost:5174/__kha' },
+    { dev: true, origin: 'https://localhost:5175', baseUrl: 'https://api.moonshot.cn/', injected: false, expected: 'https://localhost:5175/__kha' },
+    { dev: true, origin: 'http://localhost:5174', baseUrl: 'https://api.moonshot.cn', injected: true, expected: 'https://api.moonshot.cn' },
+    { dev: false, origin: 'http://localhost:5174', baseUrl: 'https://api.moonshot.cn', injected: false, expected: 'https://api.moonshot.cn' },
+    { dev: true, origin: 'null', baseUrl: 'https://api.moonshot.cn', injected: false, expected: 'https://api.moonshot.cn' },
+    { dev: true, origin: 'http://localhost:5174', baseUrl: 'https://example.test', injected: false, expected: 'https://example.test' },
+  ])('routes browser requests with $dev / $origin / $baseUrl / injected=$injected', async ({ dev, origin, baseUrl, injected, expected }) => {
+    vi.stubEnv('DEV', dev);
+    vi.stubGlobal('window', { location: { origin } });
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: agents }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const controller = new AbortController();
+    const client = createKhaClient({ baseUrl, apiKey: 'YOUR_API_KEY', signal: controller.signal, ...(injected ? { fetchImpl } : {}) });
+    await client.listAgents();
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe(`${expected}/v1/agents`);
+    expect(fetchImpl.mock.calls[0]?.[1]?.signal).toBe(controller.signal);
+  });
+
   it.each(['listAgents', 'listEnvironments', 'listPlugins', 'listSkills', 'listSessions'] as const)('loads all pages through %s with encoded query parameters', async (method) => {
     const { client, fetchImpl } = fixture();
     const first = method === 'listSessions' ? session : { id: 'first', name: 'First' };
@@ -334,13 +359,12 @@ describe('KHA chat state', () => {
     const chat = startChat();
     expect(chat.apiKey.value).toBe('ENV_API_KEY');
     expect(chat.baseUrl.value).toBe('https://dev.example.test');
-    expect(chat.mode.value).toBe('kha');
     expect(chat.selectedEnvironmentId.value).toBe(KHA_DEFAULT_ENVIRONMENT_ID);
     localStorage.setItem('yunyan.kha.config', JSON.stringify({ apiKey: 'SAVED_API_KEY', baseUrl: 'https://saved.example.test' }));
     expect(startChat().apiKey.value).toBe('SAVED_API_KEY');
     expect(startChat().baseUrl.value).toBe('https://saved.example.test');
     localStorage.setItem('yunyan.kha.config', JSON.stringify({ apiKey: '' }));
-    expect(startChat().mode.value).toBe('local');
+    expect(startChat().apiKey.value).toBe('');
   });
 
   it.each(['end_turn', 'error'] as const)('maps nested live events into chat state through %s', async (ending) => {
@@ -390,17 +414,72 @@ describe('KHA chat state', () => {
     expect(chat.lastUsage.value).toBeNull();
   });
 
-  it('persists config and explicit mode, defaults to local without a key, and reports invalid saved config', () => {
+  it('shares saved settings with mounted chats, restores environment defaults, and reports invalid config', () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'ENV_API_KEY');
     const chat = startChat();
-    expect(chat.mode.value).toBe('local');
+    const settings = startChat();
     expect(chat.baseUrl.value).toBe('https://api.moonshot.cn');
-    expect(chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' })).toBe(true);
-    expect(chat.mode.value).toBe('kha');
+    expect(settings.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' })).toBe(true);
+    expect(chat.apiKey.value).toBe('YOUR_API_KEY');
+    expect(chat.baseUrl.value).toBe('https://example.test');
     expect(startChat().apiKey.value).toBe('YOUR_API_KEY');
-    chat.mode.value = 'local';
-    expect(startChat().mode.value).toBe('local');
+    expect(settings.resetConfigToDefault()).toBe(true);
+    expect(chat.apiKey.value).toBe('ENV_API_KEY');
+    expect(chat.baseUrl.value).toBe('https://api.moonshot.cn');
+    expect(localStorage.getItem('yunyan.kha.config')).toBeNull();
     localStorage.setItem('yunyan.kha.config', '{broken');
     expect(startChat().error.value).not.toBe('');
+  });
+
+  it('requires cloud credentials even when the saved preference was local', async () => {
+    localStorage.setItem('yunyan.kha.config', JSON.stringify({ mode: 'local', apiKey: '' }));
+    const fetchImpl = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    await chat.sendMessage('research');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(chat.error.value).toContain('KIMI_API_KEY');
+  });
+
+  it('sends immediately with the featured agent while catalogs are pending and preserves the active conversation', async () => {
+    const catalogResponse = deferred<void>();
+    const created = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return created.promise;
+      await catalogResponse.promise;
+      return Response.json({ items: url.endsWith('/agents') ? agents : [{ id: 'env-loaded', name: 'agent_toolset_20261101' }] });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const loading = chat.refreshAgents();
+    const turn = chat.sendMessage('research now');
+    const creation = fetchImpl.mock.calls.find(([url]) => requestUrl(url).endsWith('/sessions'));
+    expect(JSON.parse(creation![1]!.body as string)).toEqual({
+      agent_id: KHA_FEATURED_FINANCE_AGENTS[0].id, environment_id: KHA_DEFAULT_ENVIRONMENT_ID,
+    });
+    catalogResponse.resolve();
+    await loading;
+    expect(chat.selectedAgentId.value).toBe(KHA_FEATURED_FINANCE_AGENTS[0].id);
+    expect(chat.selectedEnvironmentId.value).toBe(KHA_DEFAULT_ENVIRONMENT_ID);
+    expect(chat.messages.value[0]?.text).toBe('research now');
+    expect(chat.sending.value).toBe(true);
+    chat.abortStream();
+    created.resolve(Response.json(session));
+    await turn;
+    expect(chat.messages.value[1]?.error).toContain('已停止接收');
+  });
+
+  it('selects a real finance agent before a general agent on catalog load', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => Response.json({
+      items: requestUrl(input).endsWith('/agents') ? [{ id: 'general', name: 'General' }, ...agents] : [],
+    }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.refreshAgents();
+    expect(chat.selectedAgentId.value).toBe('research');
   });
 
   it('completes the five-step flow after SSE readiness, maps events, and exposes an artifact preview URL', async () => {

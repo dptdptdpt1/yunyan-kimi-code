@@ -10,6 +10,8 @@ import Sidebar from '../components/Sidebar.vue';
 import appSource from '../App.vue?raw';
 import PluginsHubView from './components/PluginsHubView.vue';
 import SkillsHubView from './components/SkillsHubView.vue';
+import YunyanChatView from './components/YunyanChatView.vue';
+import YunyanSettingsSection from './components/YunyanSettingsSection.vue';
 import { resetEnabledPluginsForTest } from './composables/useEnabledPlugins';
 import { resetCatalogForTest, useKhaCatalog } from './composables/useKhaCatalog';
 import { panelLauncherItems } from '../lib/panelLauncher';
@@ -92,6 +94,8 @@ const khaConnected = ref(false);
 
 beforeEach(() => {
   localStorage.clear();
+  vi.stubEnv('VITE_KHA_API_KEY', '');
+  vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');
   resetWorkModeForTest();
   resetEnabledPluginsForTest();
   resetCatalogForTest();
@@ -135,6 +139,7 @@ afterEach(() => {
   resetEnabledPluginsForTest();
   resetCatalogForTest();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
 });
 
 function mountPane(): void {
@@ -153,6 +158,70 @@ function mountPane(): void {
 }
 
 describe('shared research entry integration', () => {
+  it('keeps cloud Chat clean and sends missing-key and unauthorized users to Settings', async () => {
+    const openSettings = vi.fn();
+    const fetchImpl = vi.fn<typeof fetch>(async () => new Response('unauthorized', { status: 401 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    app = createApp(YunyanChatView, { onOpenSettings: openSettings });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelectorAll('.expert-card')).toHaveLength(5);
+    expect(host.querySelectorAll('.starter-prompts button')).toHaveLength(3);
+    expect(host.querySelector('.mode-pill')).toBeNull();
+    expect(host.querySelector('.config-panel')).toBeNull();
+    expect(host.textContent).not.toContain('转到本地');
+    expect(host.textContent).not.toContain('就绪');
+    host.querySelector<HTMLButtonElement>('.connection-notice button')!.click();
+    expect(openSettings).toHaveBeenCalledOnce();
+    expect(fetchImpl).not.toHaveBeenCalled();
+    app.unmount();
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    app = createApp(YunyanChatView, { onOpenSettings: openSettings });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await vi.waitFor(() => expect(host.querySelector('.connection-notice')?.textContent).toContain('认证失败'));
+    expect(host.querySelectorAll('.connection-notice')).toHaveLength(1);
+    expect(host.querySelector('.error-banner')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.connection-notice button')!.click();
+    expect(openSettings).toHaveBeenCalledTimes(2);
+  });
+
+  it('updates the mounted Chat from General settings, reports real catalog counts and restores defaults', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'ENV_API_KEY');
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).pathname;
+      return Response.json({ items: path.endsWith('/agents') ? [{ id: 'finance', name: '金融分析' }]
+        : path.endsWith('/plugins') ? [{ id: 'plugin', name: 'Plugin' }] : [] });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    app = createApp({ render: () => h('div', [h(YunyanChatView), h(YunyanSettingsSection)]) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.textContent).toContain('已使用默认环境配置');
+    host.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+    expect(useWorkMode().engineeringMode.value).toBe(true);
+    const baseUrl = host.querySelector<HTMLInputElement>('.connection-settings input[type="url"]')!;
+    const apiKey = host.querySelector<HTMLInputElement>('.connection-settings input[type="password"]')!;
+    baseUrl.value = 'https://saved.example.test';
+    baseUrl.dispatchEvent(new Event('input', { bubbles: true }));
+    apiKey.value = 'SAVED_API_KEY';
+    apiKey.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLFormElement>('.connection-settings')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(host.querySelector('.connection-result')?.textContent).toContain('1 个 Agent · 1 个插件'));
+    expect(JSON.parse(localStorage.getItem('yunyan.kha.config')!)).toEqual({ baseUrl: 'https://saved.example.test', apiKey: 'SAVED_API_KEY' });
+    expect(host.querySelector('.agent-select')?.textContent).toContain('金融分析');
+    expect(host.querySelector('.connection-notice')).toBeNull();
+    const savedCalls = fetchImpl.mock.calls.filter(([url]) => typeof url === 'string' && url.startsWith('https://saved.example.test/'));
+    expect(savedCalls.length).toBeGreaterThanOrEqual(4);
+    expect(savedCalls.every(([, init]) => new Headers(init?.headers).get('Authorization') === 'Bearer SAVED_API_KEY')).toBe(true);
+    host.querySelectorAll<HTMLButtonElement>('.connection-actions button')[1]!.click();
+    await vi.waitFor(() => expect(host.querySelector('.connection-result')?.textContent).toContain('连接成功'));
+    expect(localStorage.getItem('yunyan.kha.config')).toBeNull();
+    expect(baseUrl.value).toBe('https://example.test');
+    expect(apiKey.value).toBe('ENV_API_KEY');
+    expect(host.textContent).toContain('已使用默认环境配置');
+  });
+
   it('fills and focuses a research prompt for review without submitting, including exposed handoffs', async () => {
     mountPane();
     host.querySelector<HTMLButtonElement>('.scenario-card')!.click();
@@ -233,7 +302,8 @@ describe('shared research entry integration', () => {
     expect(useWorkMode().navTab.value).toBe('work');
     expect(host.querySelectorAll('.yunyan-nav button')).toHaveLength(4);
     expect(host.querySelector('[data-testid="device-switcher"]')).toBeNull();
-    host.querySelector<HTMLButtonElement>('.engineering-toggle')!.click();
+    expect(host.querySelector('.engineering-toggle')).toBeNull();
+    useWorkMode().setEngineeringMode(true);
     await nextTick();
     expect(useWorkMode().engineeringMode.value).toBe(true);
     expect(host.querySelector('[data-testid="device-switcher"]')).not.toBeNull();
@@ -268,6 +338,7 @@ describe('shared research entry integration', () => {
     expect(templates).toHaveLength(2);
     const mode = useWorkMode();
     const connected = ref(true);
+    const showSettings = ref(false);
     const handoff = vi.fn(async (prompt: string) => {
       mode.setNavTab('work');
       await nextTick();
@@ -275,7 +346,7 @@ describe('shared research entry integration', () => {
     });
     const routes = defineComponent({
       components: { PluginsHubView, SkillsHubView },
-      setup: () => ({ ...mode, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff }),
+      setup: () => ({ ...mode, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff }),
       render: compile(templates!.join('\n')),
     });
     app = createApp({
@@ -320,7 +391,9 @@ describe('shared research entry integration', () => {
       mode.setNavTab(tab);
       await nextTick();
       host.querySelector<HTMLButtonElement>(`.${tab}-hub .hub-state button`)!.click();
-      expect(mode.navTab.value).toBe('chat');
+      expect(showSettings.value).toBe(true);
+      expect(mode.navTab.value).toBe(tab);
+      showSettings.value = false;
     }
   });
 
@@ -338,6 +411,8 @@ describe('shared research entry integration', () => {
     const chat = appSource.match(/<YunyanChatView\b[\s\S]*?\/>/)![0];
     expect(chat).toContain(':initial-agent-id="pendingKhaAgentId"');
     expect(chat).toContain(':initial-prompt="pendingKhaPrompt"');
+    expect(chat).toContain('@open-settings="showSettings = true"');
+    expect(chat).not.toContain('handoff-to-local-work');
     for (const handler of ['handleCreateSession', 'handleCreateSessionInWorkspace', 'handleSelectSession']) {
       expect(appSource).toMatch(new RegExp(`function ${handler}\\([\\s\\S]*?\\): void \\{\\s*setNavTab\\('work'\\);`));
     }

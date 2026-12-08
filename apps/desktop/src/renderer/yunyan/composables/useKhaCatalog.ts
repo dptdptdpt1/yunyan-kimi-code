@@ -65,7 +65,7 @@ function loadCatalog(force = false): Promise<void> {
   loading.value = true;
   error.value = '';
   const client = createKhaClient({
-    ...config, fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
+    ...config, signal: controller.signal,
   });
   pending = (async () => {
     const failures: string[] = [];

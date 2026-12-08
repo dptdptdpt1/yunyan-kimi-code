@@ -2710,7 +2710,7 @@ function openPr(url: string): void {
         class="yunyan-main"
         :initial-agent-id="pendingKhaAgentId"
         :initial-prompt="pendingKhaPrompt"
-        @handoff-to-local-work="handleHandoffToWork"
+        @open-settings="showSettings = true"
         @preview-artifact="handlePreviewKhaArtifact"
       />
     </KeepAlive>
@@ -2723,7 +2723,7 @@ function openPr(url: string): void {
       :connected="catalog.connected.value"
       @refresh="catalog.loadCatalog(true)"
       @use-plugin-prompt="(prompt) => handleHandoffToWork(prompt)"
-      @open-kha-config="setNavTab('chat')"
+      @open-settings="showSettings = true"
     />
     <SkillsHubView
       v-if="navTab === 'skills'"
@@ -2734,7 +2734,7 @@ function openPr(url: string): void {
       :connected="catalog.connected.value"
       @refresh="catalog.loadCatalog(true)"
       @use-skill-prompt="(prompt) => handleHandoffToWork(prompt)"
-      @open-kha-config="setNavTab('chat')"
+      @open-settings="showSettings = true"
     />
     <ResearchDashboardView
       v-if="navTab === 'dashboard'"

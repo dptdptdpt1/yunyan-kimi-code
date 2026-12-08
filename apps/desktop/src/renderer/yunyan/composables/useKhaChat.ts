@@ -1,6 +1,10 @@
 import { onScopeDispose, ref, watch } from 'vue';
+import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
+import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
 import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
+
+const configRevision = ref(0);
 
 export interface KhaChatMessage {
   id: string;
@@ -10,6 +14,7 @@ export interface KhaChatMessage {
   toolCalls: { name: string; status: 'running' | 'done' | 'error'; summary?: string }[];
   artifacts: KhaArtifact[];
   error?: string;
+  usage?: KhaUsage;
 }
 
 function errorText(reason: unknown): string {
@@ -37,7 +42,6 @@ function eventText(data: Record<string, unknown>, contentType: 'text' | 'thinkin
 }
 
 export function useKhaChat() {
-  const mode = ref<'kha' | 'local'>('local');
   const baseUrl = ref(KHA_DEFAULT_BASE_URL);
   const apiKey = ref('');
   const agents = ref<KhaAgent[]>([]);
@@ -66,7 +70,6 @@ export function useKhaChat() {
     createKhaClient(cfg);
     baseUrl.value = cfg.baseUrl;
     apiKey.value = cfg.apiKey;
-    mode.value = cfg.mode;
   } catch (reason) {
     error.value = errorText(reason);
   }
@@ -104,14 +107,6 @@ export function useKhaChat() {
     error.value = '';
   }
 
-  watch(mode, () => {
-    startNewSession();
-    try {
-      localStorage.setItem(KHA_CONFIG_KEY, JSON.stringify({ baseUrl: baseUrl.value, apiKey: apiKey.value, mode: mode.value }));
-    } catch (reason) {
-      error.value = `无法保存 KHA 配置：${errorText(reason)}`;
-    }
-  }, { flush: 'sync' });
   watch(selectedAgentId, startNewSession, { flush: 'sync' });
   watch(selectedEnvironmentId, startNewSession, { flush: 'sync' });
 
@@ -119,26 +114,43 @@ export function useKhaChat() {
     selectedAgentId.value = agentId;
   }
 
+  watch(configRevision, () => {
+    agentsController?.abort();
+    agentsController = undefined;
+    loadingAgents.value = false;
+    startNewSession();
+    const cfg = readKhaConfig();
+    baseUrl.value = cfg.baseUrl;
+    apiKey.value = cfg.apiKey;
+    agents.value = [];
+    environments.value = [];
+    selectedEnvironmentId.value = KHA_DEFAULT_ENVIRONMENT_ID;
+    selectedAgentId.value = '';
+  }, { flush: 'sync' });
+
   function saveConfig(cfg: { baseUrl: string; apiKey: string }): boolean {
     try {
-      const next = { baseUrl: cfg.baseUrl.trim() || KHA_DEFAULT_BASE_URL, apiKey: cfg.apiKey.trim() };
+      const next = { baseUrl: cfg.baseUrl.trim(), apiKey: cfg.apiKey.trim() };
+      if (!next.baseUrl) throw new Error('请填写 KHA Base URL');
       createKhaClient(next);
-      const nextMode = next.apiKey ? 'kha' : 'local';
-      localStorage.setItem(KHA_CONFIG_KEY, JSON.stringify({ ...next, mode: nextMode }));
-      agentsController?.abort();
-      agentsController = undefined;
-      loadingAgents.value = false;
-      startNewSession();
-      baseUrl.value = next.baseUrl;
-      apiKey.value = next.apiKey;
-      mode.value = nextMode;
-      agents.value = [];
-      environments.value = [];
-      selectedEnvironmentId.value = KHA_DEFAULT_ENVIRONMENT_ID;
-      selectedAgentId.value = '';
+      localStorage.setItem(KHA_CONFIG_KEY, JSON.stringify(next));
+      configRevision.value += 1;
+      void useKhaCatalog().loadCatalog(true);
       return true;
     } catch (reason) {
       error.value = `无法保存 KHA 配置：${errorText(reason)}`;
+      return false;
+    }
+  }
+
+  function resetConfigToDefault(): boolean {
+    try {
+      localStorage.removeItem(KHA_CONFIG_KEY);
+      configRevision.value += 1;
+      void useKhaCatalog().loadCatalog(true);
+      return true;
+    } catch (reason) {
+      error.value = `无法恢复 KHA 默认配置：${errorText(reason)}`;
       return false;
     }
   }
@@ -152,12 +164,13 @@ export function useKhaChat() {
     try {
       const client = createKhaClient({
         baseUrl: baseUrl.value, apiKey: apiKey.value,
-        fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
+        signal: controller.signal,
       });
       const [result, availableEnvironments] = await Promise.all([client.listAgents(), client.listEnvironments()]);
       if (controller.signal.aborted) return;
       agents.value = result;
       environments.value = availableEnvironments;
+      if (messages.value.length) return;
       if (selectedEnvironmentId.value === KHA_DEFAULT_ENVIRONMENT_ID
         || !availableEnvironments.some((environment) => environment.id === selectedEnvironmentId.value)) {
         selectedEnvironmentId.value = availableEnvironments.find((environment) => environment.name.includes('20261101'))?.id
@@ -165,7 +178,9 @@ export function useKhaChat() {
           ?? KHA_DEFAULT_ENVIRONMENT_ID;
       }
       if (!result.some((agent) => agent.id === selectedAgentId.value)) {
-        selectedAgentId.value = result[0]?.id ?? '';
+        selectedAgentId.value = result.find((agent) => KHA_FEATURED_FINANCE_AGENTS.some((featured) => featured.id === agent.id))?.id
+          ?? result.find((agent) => /金融|投研|financial|finance/i.test([agent.name, agent.description, ...(agent.tags ?? [])].join(' ')))?.id
+          ?? result[0]?.id ?? '';
       }
     } catch (reason) {
       if (!controller.signal.aborted) error.value = errorText(reason);
@@ -179,11 +194,12 @@ export function useKhaChat() {
 
   async function sendMessage(text: string) {
     const prompt = text.trim();
-    if (!prompt || sending.value || loadingAgents.value) return;
-    if (mode.value !== 'kha' || !apiKey.value.trim() || !selectedAgentId.value) {
-      error.value = mode.value === 'local' ? '请转到本地 Work 执行' : '请配置 KIMI_API_KEY 并选择 Agent';
+    if (!prompt || sending.value) return;
+    if (!apiKey.value.trim()) {
+      error.value = '请先配置 KIMI_API_KEY';
       return;
     }
+    if (!selectedAgentId.value) selectedAgentId.value = KHA_FEATURED_FINANCE_AGENTS[0].id;
     const turn = ++generation;
     const controller = new AbortController();
     const artifactController = new AbortController();
@@ -206,10 +222,10 @@ export function useKhaChat() {
     try {
       const config = { baseUrl: baseUrl.value, apiKey: apiKey.value };
       const artifactClient = createKhaClient({
-        ...config, fetchImpl: (input, init) => fetch(input, { ...init, signal: artifactController.signal }),
+        ...config, signal: artifactController.signal,
       });
       const client = createKhaClient({
-        ...config, fetchImpl: (input, init) => fetch(input, { ...init, signal: controller.signal }),
+        ...config, signal: controller.signal,
       });
       if (!sessionId.value) {
         const session = await client.createSession({ agentId: selectedAgentId.value, environmentId: selectedEnvironmentId.value });
@@ -275,6 +291,7 @@ export function useKhaChat() {
           if (!usage || typeof usage.input_tokens !== 'number' || typeof usage.output_tokens !== 'number'
             || typeof usage.total_tokens !== 'number') throw new Error('KHA 会话用量格式无效');
           lastUsage.value = { input_tokens: usage.input_tokens, output_tokens: usage.output_tokens, total_tokens: usage.total_tokens };
+          response.usage = lastUsage.value;
         } else if (event.type === 'session.error') {
           const detail = record(data.error)?.message ?? data.message ?? data.error;
           response.error = typeof detail === 'string' ? detail : 'KHA 会话执行失败';
@@ -386,7 +403,7 @@ export function useKhaChat() {
   });
 
   return {
-    mode, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, artifacts,
-    loadingAgents, sending, error, saveConfig, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
+    configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, artifacts,
+    loadingAgents, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
   };
 }

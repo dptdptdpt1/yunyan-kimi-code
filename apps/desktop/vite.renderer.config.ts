@@ -30,6 +30,13 @@ export default defineConfig({
   publicDir: fileURLToPath(new URL('./src/renderer/public', import.meta.url)),
   server: {
     host: '127.0.0.1',
+    proxy: {
+      '/__kha': {
+        target: 'https://api.moonshot.cn',
+        changeOrigin: true,
+        rewrite: (path: string) => path.replace(/^\/__kha/, ''),
+      },
+    },
     port: 5174,
     strictPort: false,
   },

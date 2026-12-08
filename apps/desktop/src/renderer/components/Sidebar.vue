@@ -39,7 +39,7 @@ import type { SessionCreatedSource } from '../../shared/track-events';
 import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
-const { appMode, setAppMode, engineeringMode, navTab, setNavTab, toggleEngineeringMode } = useWorkMode();
+const { appMode, setAppMode, engineeringMode, navTab, setNavTab } = useWorkMode();
 
 const { vibrancy } = useVibrancy();
 
@@ -483,9 +483,6 @@ function onLogoClick(): void {
             @open-feedback="emit('openFeedback')"
           />
         </div>
-        <button class="engineering-toggle" type="button" :aria-pressed="engineeringMode" @click="toggleEngineeringMode()">
-          {{ engineeringMode ? '退出工程模式' : '工程模式' }}
-        </button>
         <IconButton
           class="side-footer-settings"
           size="sm"
@@ -551,11 +548,10 @@ function onLogoClick(): void {
 .yunyan-mode button { flex: 1; border: 0; border-radius: 7px; padding: 4px var(--space-3); background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .yunyan-mode button[aria-pressed='true'] { background: var(--color-surface); color: var(--color-text); box-shadow: 0 1px 3px #0000000d; }
 .yunyan-nav { display: grid; flex: none; gap: var(--space-1); padding: var(--space-1) var(--space-3); }
-.yunyan-nav button, .engineering-toggle { border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
+.yunyan-nav button { border: 0; border-radius: var(--radius-md); background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
 .yunyan-nav button { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-1) var(--space-3); text-align: left; white-space: nowrap; }
-.yunyan-nav button:hover, .engineering-toggle:hover { background: var(--color-hover); color: var(--color-text); }
+.yunyan-nav button:hover { background: var(--color-hover); color: var(--color-text); }
 .yunyan-nav button[aria-current='page'] { background: var(--color-hover); color: var(--color-text); }
-.engineering-toggle { flex: none; padding: var(--space-1) var(--space-2); font-size: var(--text-xs); }
 
 .side {
   background: var(--color-sidebar-bg);
@@ -622,6 +618,8 @@ function onLogoClick(): void {
   container-name: sidebar-header;
 }
 .side.macos-desktop .ch {
+  flex: none;
+  min-height: 52px;
   padding-left: 80px;
   -webkit-app-region: drag;
 }

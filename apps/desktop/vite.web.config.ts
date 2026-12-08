@@ -115,6 +115,11 @@ export default defineConfig({
     port: webPort,
     strictPort: false,
     proxy: {
+      '/__kha': {
+        target: 'https://api.moonshot.cn',
+        changeOrigin: true,
+        rewrite: (path: string) => path.replace(/^\/__kha/, ''),
+      },
       '/api/v1': { target: serverTarget, changeOrigin: true, ws: true },
       '/api/v2': { target: serverTarget, changeOrigin: true },
     },

@@ -50,6 +50,22 @@ afterEach(() => {
 });
 
 describe('KHA catalog', () => {
+  it('loads runtime catalogs through the same-origin development proxy with cancellation', async () => {
+    vi.stubEnv('DEV', true);
+    vi.stubEnv('VITE_KHA_BASE_URL', 'https://api.moonshot.cn');
+    vi.stubGlobal('window', { location: { origin: 'http://localhost:5174' } });
+    const fetchImpl = successfulFetch();
+    vi.stubGlobal('fetch', fetchImpl);
+    await useKhaCatalog().loadCatalog(true);
+    expect(fetchImpl.mock.calls.map(([url]) => url)).toEqual([
+      'http://localhost:5174/__kha/v1/agents',
+      'http://localhost:5174/__kha/v1/plugins',
+      'http://localhost:5174/__kha/v1/skills',
+      'http://localhost:5174/__kha/v1/environments',
+    ]);
+    expect(fetchImpl.mock.calls.every(([, init]) => init?.signal instanceof AbortSignal)).toBe(true);
+  });
+
   it('shares state and pending loads, starts all four requests in parallel, and caches until forced', async () => {
     const gate = deferred<void>();
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {

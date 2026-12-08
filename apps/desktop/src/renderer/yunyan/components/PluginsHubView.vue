@@ -13,7 +13,7 @@ const props = withDefaults(defineProps<{
 const emit = defineEmits<{
   refresh: [];
   usePluginPrompt: [prompt: string, pluginName: string];
-  openKhaConfig: [];
+  openSettings: [];
 }>();
 
 const { enabledCount, isPluginEnabled, setPluginEnabled } = useEnabledPlugins();
@@ -68,7 +68,7 @@ function displayName(plugin: HubPluginItem): string {
     <div v-else-if="!connected" class="hub-state">
       <span class="state-icon"><Icon name="mcp" size="lg" /></span>
       <h2>连接你的专业数据源</h2><p>配置 KHA 连接后，浏览金融数据库与通用办公插件。</p>
-      <Button variant="secondary" icon="settings" @click="emit('openKhaConfig')">配置 KHA 连接</Button>
+      <Button variant="secondary" icon="settings" @click="emit('openSettings')">配置 KHA 连接</Button>
     </div>
     <div v-else-if="error" class="hub-state"><h2>插件列表加载失败</h2><p>请检查连接配置后重新刷新。</p><Button variant="secondary" @click="emit('refresh')">重新加载</Button></div>
     <template v-else-if="visiblePlugins.length">
