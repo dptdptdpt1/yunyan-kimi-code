@@ -16,6 +16,7 @@ import { resetEnabledPluginsForTest } from './composables/useEnabledPlugins';
 import { resetCatalogForTest, useKhaCatalog } from './composables/useKhaCatalog';
 import { panelLauncherItems } from '../lib/panelLauncher';
 import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS } from './config/brand';
+import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
 import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 
 const mocks = vi.hoisted(() => ({ client: null as unknown }));
@@ -24,6 +25,7 @@ vi.mock('@moonshot-ai/app-client/client', () => ({
   turnFileChangesFetcher: () => async () => [],
   useKimiWebClient: () => mocks.client,
 }));
+vi.mock('../components/chat/ChatDock.vue', () => ({ default: { render: () => null } }));
 vi.mock('../components/UpdateIndicator.vue', () => ({ default: { render: () => null } }));
 vi.mock('../components/DebugMenu.vue', () => ({ default: { render: () => null } }));
 vi.mock('../components/UserMenu.vue', () => ({ default: { render: () => null } }));
@@ -67,7 +69,7 @@ vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
     },
   }),
   ConversationToc: { render: () => null },
-  KimiMascotPeek: { render: () => null },
+  KimiMascotPeek: { render: () => h('div', { 'data-testid': 'mascot' }) },
   OpenInMenu: { render: () => null },
   WorkspaceRecentSessions: { render: () => null },
   WorkspaceTrustDialog: { render: () => null },
@@ -96,6 +98,7 @@ beforeEach(() => {
   localStorage.clear();
   vi.stubEnv('VITE_KHA_API_KEY', '');
   vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');
+  resetKhaChatForTest();
   resetWorkModeForTest();
   resetEnabledPluginsForTest();
   resetCatalogForTest();
@@ -135,6 +138,7 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host.remove();
+  resetKhaChatForTest();
   resetWorkModeForTest();
   resetEnabledPluginsForTest();
   resetCatalogForTest();
@@ -165,8 +169,10 @@ describe('shared research entry integration', () => {
     app = createApp(YunyanChatView, { onOpenSettings: openSettings });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
-    expect(host.querySelectorAll('.expert-card')).toHaveLength(5);
-    expect(host.querySelectorAll('.starter-prompts button')).toHaveLength(3);
+    expect(host.querySelectorAll('.expert-chip')).toHaveLength(6);
+    expect(host.querySelector('.chat-toolbar')).toBeNull();
+    expect(host.querySelector('.composer .agent-select')).not.toBeNull();
+    expect(host.querySelector('.chat-wordmark')?.textContent).toBe('云研');
     expect(host.querySelector('.mode-pill')).toBeNull();
     expect(host.querySelector('.config-panel')).toBeNull();
     expect(host.textContent).not.toContain('转到本地');
@@ -175,6 +181,7 @@ describe('shared research entry integration', () => {
     expect(openSettings).toHaveBeenCalledOnce();
     expect(fetchImpl).not.toHaveBeenCalled();
     app.unmount();
+    resetKhaChatForTest();
     vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
     app = createApp(YunyanChatView, { onOpenSettings: openSettings });
     app.use(createKimiI18n({ locale: 'zh' }));
@@ -224,7 +231,7 @@ describe('shared research entry integration', () => {
 
   it('fills and focuses a research prompt for review without submitting, including exposed handoffs', async () => {
     mountPane();
-    host.querySelector<HTMLButtonElement>('.scenario-card')!.click();
+    host.querySelector<HTMLButtonElement>('.scenario-chip')!.click();
     await nextTick();
     const input = host.querySelector<HTMLTextAreaElement>('textarea')!;
     expect(input.value).toBe(FINANCE_P0_SCENARIOS[0]!.prompt);
@@ -237,38 +244,74 @@ describe('shared research entry integration', () => {
     expect(submit).not.toHaveBeenCalled();
   });
 
-  it('connects quick navigation and the artifact header action, and restores the engineering header', async () => {
+  it('keeps the empty Work home minimal and restores engineering controls from Settings', async () => {
     mountPane();
-    host.querySelector<HTMLButtonElement>('.source-chip')!.click();
+    expect(host.querySelector('.work-wordmark')?.textContent).toContain('云研WORK');
+    expect(host.querySelectorAll('.scenario-chip')).toHaveLength(6);
+    expect(host.querySelector('[data-testid="mascot"]')).toBeNull();
+    expect(host.querySelector('.ch-artifacts')).toBeNull();
+    expect(host.querySelector('.home-footer')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.work-plugin-tray')!.click();
     expect(useWorkMode().navTab.value).toBe('plugins');
+    host.querySelectorAll<HTMLButtonElement>('.scenario-chip')[5]!.click();
+    expect(useWorkMode().navTab.value).toBe('dashboard');
+    useWorkMode().setEngineeringMode(true);
+    await nextTick();
+    expect(host.querySelector('.finance-home')).toBeNull();
+    expect(host.querySelector('[data-testid="mascot"]')).not.toBeNull();
+  });
+
+  it('keeps the artifact header action on conversations and hides it in engineering mode', async () => {
+    (mocks.client as { sessionLoading: { value: boolean } }).sessionLoading.value = true;
+    mountPane();
     const artifacts = host.querySelector<HTMLButtonElement>('.ch-artifacts')!;
     expect(artifacts.textContent).toContain('2');
     expect(artifacts.getAttribute('aria-expanded')).toBe('true');
     artifacts.click();
     expect(toggleArtifacts).toHaveBeenCalledOnce();
-    host.querySelector<HTMLButtonElement>('.home-footer button')!.click();
+    useWorkMode().setEngineeringMode(true);
     await nextTick();
-    expect(useWorkMode().engineeringMode.value).toBe(true);
-    expect(host.querySelector('.finance-home')).toBeNull();
     expect(host.querySelector('.ch-artifacts')).toBeNull();
-    expect(host.querySelector('.ch-terminal')).not.toBeNull();
   });
 
-  it('shows enabled plugin labels and connection state, and forwards a featured agent launch', async () => {
+  it('shows the enabled plugin count in the Work tray and fills the PPT prompt without submitting', async () => {
     enabledPluginLabels.value = ['Wind', '自定义数据源'];
-    khaConnected.value = true;
     mountPane();
-    expect([...host.querySelectorAll('.source-chip.enabled')].map((chip) => chip.textContent?.trim()))
-      .toEqual(['Wind', '自定义数据源']);
-    expect(host.querySelector('.connection-state')?.textContent).toBe('已连接');
-    host.querySelector<HTMLButtonElement>('.specialist')!.click();
-    expect(launchKhaAgent).toHaveBeenCalledWith(KHA_FEATURED_FINANCE_AGENTS[0].id, undefined);
+    const tray = host.querySelector<HTMLButtonElement>('.work-plugin-tray')!;
+    expect(tray.textContent).toContain('2 已启用');
+    expect(tray.title).toBe('Wind / 自定义数据源');
+    host.querySelectorAll<HTMLButtonElement>('.scenario-chip')[4]!.click();
+    await nextTick();
+    expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toContain('投研 PPT');
     expect(submit).not.toHaveBeenCalled();
-    khaConnected.value = false;
+    expect(host.querySelector('.specialists')).toBeNull();
     enabledPluginLabels.value = [];
     await nextTick();
-    expect(host.querySelector('.connection-state')?.textContent).toBe('待连接');
-    expect(host.querySelector('.source-chip.enabled')).toBeNull();
+    expect(tray.textContent).not.toContain('已启用');
+  });
+
+  it('selects each official finance expert and keeps Chat mode when opening plugins', async () => {
+    useWorkMode().setAppMode('chat');
+    app = createApp(YunyanChatView, { enabledPluginLabels: ['Wind', 'iFinD', '天眼查'] });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const input = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    input.value = '请分析行业前景';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    const chips = host.querySelectorAll<HTMLButtonElement>('.expert-chip');
+    expect([...chips].map((chip) => chip.textContent?.trim())).toEqual(['深度研究', '投研建模', '投资分析', '晨报监控', '组合复盘', 'PPT']);
+    for (const [index, agent] of KHA_FEATURED_FINANCE_AGENTS.entries()) {
+      chips[index]!.click();
+      await nextTick();
+      expect(useKhaChat().selectedAgentId.value).toBe(agent.id);
+      expect(input.value).toBe('请分析行业前景');
+      expect(chips[index]!.getAttribute('aria-pressed')).toBe('true');
+      expect([...chips].filter((chip) => chip.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
+    }
+    expect(host.querySelector('.plugin-tray')?.textContent).toContain('WindiFinD天眼查');
+    host.querySelector<HTMLButtonElement>('.plugin-tray')!.click();
+    expect(useWorkMode().navTab.value).toBe('plugins');
+    expect(useWorkMode().appMode.value).toBe('chat');
   });
 
   it('switches all six destinations through the Work/Chat capsule and compact Work navigation', async () => {
@@ -280,7 +323,7 @@ describe('shared research entry integration', () => {
     expect([...modeButtons].map((button) => button.textContent)).toEqual(['Work', 'Chat']);
     expect(modeButtons[0]!.getAttribute('aria-pressed')).toBe('true');
     const navButtons = host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button');
-    expect([...navButtons].map((button) => button.textContent?.trim())).toEqual(['金融看板', '插件中心', '技能库', '定时任务']);
+    expect([...navButtons].map((button) => button.textContent?.trim())).toEqual(['看板', '插件', '技能', '任务中心']);
     for (const [index, tab] of ['dashboard', 'plugins', 'skills', 'tasks'].entries()) {
       navButtons[index]!.click();
       await nextTick();
@@ -296,7 +339,11 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('chat');
     expect(modeButtons[1]!.getAttribute('aria-pressed')).toBe('true');
-    expect(host.querySelector('.yunyan-nav')).toBeNull();
+    expect([...host.querySelectorAll('.yunyan-nav button')].map((button) => button.textContent?.trim())).toEqual(['插件', '任务中心']);
+    expect(host.querySelector('.test-session')).toBeNull();
+    expect(host.querySelector('.test-workspace')).toBeNull();
+    expect(host.querySelector('.search')).toBeNull();
+    expect(host.querySelector('.cloud-sessions')).not.toBeNull();
     modeButtons[0]!.click();
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('work');
@@ -309,7 +356,7 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('[data-testid="device-switcher"]')).not.toBeNull();
   });
 
-  it.each(['plugins', 'skills', 'dashboard', 'tasks', 'chat'] as const)(
+  it.each(['plugins', 'skills', 'dashboard', 'tasks'] as const)(
     'returns from %s to Work when opening or creating a session', async (tab) => {
       const select = vi.fn();
       const create = vi.fn();
@@ -328,6 +375,62 @@ describe('shared research entry integration', () => {
       expect(createInWorkspace).toHaveBeenCalledWith('workspace-1');
     },
   );
+
+  it('keeps Chat active when starting a new conversation from the sidebar', async () => {
+    const create = vi.fn();
+    useWorkMode().setAppMode('chat');
+    app = createApp(Sidebar, { onCreate: create });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    useKhaChat().draft.value = '尚未发送的研究问题';
+    host.querySelector<HTMLButtonElement>('.sidebar-actions button')!.click();
+    await nextTick();
+    expect(useWorkMode().navTab.value).toBe('chat');
+    expect(create).not.toHaveBeenCalled();
+    expect(useKhaChat().draft.value).toBe('');
+  });
+
+  it('lists and selects only cloud sessions in Chat, and never emits local create on a new conversation', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).pathname;
+      return Response.json({ items: path.endsWith('/sessions') ? [{
+        id: 'cloud-session', title: '云端研究', agent_id: KHA_FEATURED_FINANCE_AGENTS[1].id,
+        status: 'completed', updated_at: '2026-12-01T00:00:00Z',
+      }] : path.endsWith('/agents') ? KHA_FEATURED_FINANCE_AGENTS : [] });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const create = vi.fn();
+    const select = vi.fn();
+    useWorkMode().setAppMode('chat');
+    app = createApp({ render: () => h('div', [h(Sidebar, { onCreate: create, onSelect: select }), h(YunyanChatView)]) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await vi.waitFor(() => expect(host.querySelector('.cloud-session')?.textContent).toBe('云端研究'));
+    expect(host.querySelector('.test-session')).toBeNull();
+    expect(host.querySelector('.test-workspace')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.cloud-session')!.click();
+    await nextTick();
+    expect(useKhaChat().sessionId.value).toBe('cloud-session');
+    expect(host.querySelector('.chat-toolbar')?.textContent).toContain('金融投研建模助手');
+    expect(host.querySelector('.history-notice')).not.toBeNull();
+    host.querySelector<HTMLButtonElement>('.btn-new-cloud-chat')!.click();
+    await nextTick();
+    expect(useWorkMode().navTab.value).toBe('chat');
+    expect(useWorkMode().appMode.value).toBe('chat');
+    expect(useKhaChat().sessionId.value).toBeNull();
+    expect(host.querySelector('.chat-home')).not.toBeNull();
+    expect(host.querySelector('.cloud-session')?.textContent).toBe('云端研究');
+    expect(create).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    useWorkMode().setAppMode('work');
+    await nextTick();
+    expect(host.querySelector('.test-session')).not.toBeNull();
+    expect(host.querySelector('.cloud-sessions')).toBeNull();
+    host.querySelector<HTMLButtonElement>('.btn-new-chat')!.click();
+    expect(create).toHaveBeenCalledOnce();
+    expect(useWorkMode().appMode.value).toBe('work');
+  });
 
   it('renders the App catalog routes and hands their prompts back to the Work composer', async () => {
     const catalog = useKhaCatalog();
@@ -411,6 +514,10 @@ describe('shared research entry integration', () => {
     const chat = appSource.match(/<YunyanChatView\b[\s\S]*?\/>/)![0];
     expect(chat).toContain(':initial-agent-id="pendingKhaAgentId"');
     expect(chat).toContain(':initial-prompt="pendingKhaPrompt"');
+    expect(chat).toContain(':enabled-plugin-labels="enabledPluginLabels"');
+    expect(appSource).toContain("!engineeringMode.value && source === 'shortcut' && id === 'searchSessions'");
+    expect(appSource).toContain("runShortcutAction('newSession', source)");
+    expect(appSource).toMatch(/case 'newSession':\s*if \(appMode.value === 'chat'\) \{\s*khaChat.startNewSession\(\);\s*setNavTab\('chat'\);\s*break;/);
     expect(chat).toContain('@open-settings="showSettings = true"');
     expect(chat).not.toContain('handoff-to-local-work');
     for (const handler of ['handleCreateSession', 'handleCreateSessionInWorkspace', 'handleSelectSession']) {

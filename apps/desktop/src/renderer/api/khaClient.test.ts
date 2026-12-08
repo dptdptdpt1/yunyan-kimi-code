@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, type EffectScope } from 'vue';
 import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent } from './khaClient';
-import { useKhaChat } from '../yunyan/composables/useKhaChat';
+import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
 
 vi.mock('../yunyan/composables/useKhaCatalog', () => ({
@@ -53,6 +53,7 @@ function streamEvent(type: string, data: Record<string, unknown>, id = '') {
 }
 
 beforeEach(() => {
+  resetKhaChatForTest();
   vi.stubEnv('VITE_KHA_API_KEY', '');
   vi.stubEnv('VITE_KHA_BASE_URL', '');
   const storage = new Map<string, string>();
@@ -64,6 +65,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  resetKhaChatForTest();
   for (const scope of scopes.splice(0)) scope.stop();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
@@ -353,6 +355,46 @@ describe('KHA incremental SSE', () => {
 });
 
 describe('KHA chat state', () => {
+  it('shares cloud state after a consumer unmounts and selects remote summaries without inventing history', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: [
+      { ...session, title: '已有研究', updated_at: '2026-01-02T00:00:00Z' },
+    ] })));
+    const first = startChat();
+    await first.refreshSessions();
+    expect(first.sessions.value).toEqual([{ id: session.id, title: '已有研究', agentId: 'research', updatedAt: '2026-01-02T00:00:00Z', status: 'idle' }]);
+    scopes.at(-1)!.stop();
+    const second = startChat();
+    expect(second).toBe(first);
+    second.selectSession(session.id);
+    expect(first.sessionId.value).toBe(session.id);
+    expect(first.selectedAgentId.value).toBe('research');
+    expect(first.sessionTitle.value).toBe('已有研究');
+    expect(first.historyUnavailable.value).toBe(true);
+    expect(first.messages.value).toEqual([]);
+    second.startNewSession();
+    expect(first.sessionId.value).toBeNull();
+    expect(first.sessions.value).toHaveLength(1);
+  });
+
+  it('reports history failures and discards a previous account history response', async () => {
+    const history = deferred<Response>();
+    const fetchImpl = vi.fn<typeof fetch>().mockReturnValueOnce(history.promise)
+      .mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const loading = chat.refreshSessions();
+    chat.saveConfig({ baseUrl: 'https://other.example.test', apiKey: 'OTHER_API_KEY' });
+    history.resolve(Response.json({ items: [session] }));
+    await loading;
+    expect(chat.sessions.value).toEqual([]);
+    await chat.refreshSessions();
+    expect(chat.sessionsError.value).toContain('503');
+    expect(chat.loadingSessions.value).toBe(false);
+  });
+
   it('uses environment defaults and gives saved configuration priority', () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'ENV_API_KEY');
     vi.stubEnv('VITE_KHA_BASE_URL', 'https://dev.example.test');
@@ -361,9 +403,11 @@ describe('KHA chat state', () => {
     expect(chat.baseUrl.value).toBe('https://dev.example.test');
     expect(chat.selectedEnvironmentId.value).toBe(KHA_DEFAULT_ENVIRONMENT_ID);
     localStorage.setItem('yunyan.kha.config', JSON.stringify({ apiKey: 'SAVED_API_KEY', baseUrl: 'https://saved.example.test' }));
+    resetKhaChatForTest();
     expect(startChat().apiKey.value).toBe('SAVED_API_KEY');
     expect(startChat().baseUrl.value).toBe('https://saved.example.test');
     localStorage.setItem('yunyan.kha.config', JSON.stringify({ apiKey: '' }));
+    resetKhaChatForTest();
     expect(startChat().apiKey.value).toBe('');
   });
 
@@ -403,6 +447,7 @@ describe('KHA chat state', () => {
     expect(JSON.parse(fetchImpl.mock.calls[0]?.[1]?.body as string)).toEqual({ agent_id: 'research', environment_id: KHA_DEFAULT_ENVIRONMENT_ID });
     expect(chat.messages.value[1]).toMatchObject({ text: '联通', thinking: '分析中', toolCalls: [{ name: 'search', status: 'done', summary: '找到资料' }], artifacts: [artifact] });
     expect(chat.sessionTitle.value).toBe('联通研究');
+    expect(chat.sessions.value[0]).toMatchObject({ id: session.id, title: '联通研究', agentId: 'research', status: ending === 'end_turn' ? 'idle' : 'error' });
     expect(chat.lastUsage.value).toEqual(usage);
     expect(chat.sending.value).toBe(false);
     expect(chat.sessionStatus.value).toBe(ending === 'end_turn' ? 'idle' : 'error');
@@ -428,6 +473,7 @@ describe('KHA chat state', () => {
     expect(chat.baseUrl.value).toBe('https://api.moonshot.cn');
     expect(localStorage.getItem('yunyan.kha.config')).toBeNull();
     localStorage.setItem('yunyan.kha.config', '{broken');
+    resetKhaChatForTest();
     expect(startChat().error.value).not.toBe('');
   });
 
@@ -533,10 +579,16 @@ describe('KHA chat state', () => {
     expect(chat.sending.value).toBe(false);
     expect(chat.error.value).toBe('');
     expect(chat.artifacts.value).toEqual([artifact]);
+    expect(chat.sessions.value[0]).toMatchObject({ id: session.id, title: '研究公司', agentId: 'research', status: 'completed' });
+    chat.startNewSession();
+    chat.selectSession(session.id);
+    expect(chat.messages.value[1]?.text).toBe('研究结论');
+    expect(chat.artifacts.value).toEqual([artifact]);
+    expect(chat.historyUnavailable.value).toBe(false);
     expect(cancel).toHaveBeenCalledOnce();
     await expect(chat.downloadArtifact(artifact)).resolves.toEqual({ name: artifact.name, contentType: 'text/markdown', objectUrl: 'blob:example' });
     expect(createUrl).toHaveBeenCalledOnce();
-    scopes.at(-1)!.stop();
+    resetKhaChatForTest();
     expect(revokeUrl).toHaveBeenCalledWith('blob:example');
   });
 
@@ -613,7 +665,7 @@ describe('KHA chat state', () => {
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     const preview = chat.downloadArtifact(artifact);
-    scopes.at(-1)!.stop();
+    resetKhaChatForTest();
     download.resolve(new Response('report'));
     await expect(preview).resolves.toBeUndefined();
     expect(createUrl).not.toHaveBeenCalled();

@@ -5,11 +5,12 @@ import { Button, Icon, Select, useImeComposition } from '@moonshot-ai/app-ui';
 import type { KhaArtifact } from '../../api/khaClient';
 import { useKhaChat } from '../composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
-import YunyanBrandHeader from './YunyanBrandHeader.vue';
+import { useWorkMode } from '../composables/useWorkMode';
 
 const props = defineProps<{
   initialAgentId?: string;
   initialPrompt?: string;
+  enabledPluginLabels?: readonly string[];
 }>();
 
 const emit = defineEmits<{
@@ -19,11 +20,12 @@ const emit = defineEmits<{
 
 const {
   configRevision, apiKey, agents, selectedAgentId,
-  messages, artifacts, loadingAgents, sending, error,
+  messages, draft, artifacts, loadingAgents, sending, error, sessionId, historyUnavailable,
   refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
 } = useKhaChat();
+const { setNavTab } = useWorkMode();
+const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
 const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
-const draft = ref('');
 const composerInput = ref<HTMLTextAreaElement>();
 const messageList = ref<HTMLElement>();
 const followLatest = ref(true);
@@ -47,11 +49,6 @@ const selectedAgent = computed({
   get: () => selectedAgentId.value,
   set: (id: string) => selectAgent(id),
 });
-const starterPrompts = [
-  '用 Wind/iFinD 对比宁德时代与比亚迪近 3 年毛利率与估值',
-  '生成一份半导体设备龙头 Q3 财报速读与关键指标表',
-  '帮我搭一份简化 DCF 估值模型假设框架',
-];
 const lastPrompt = computed(() => messages.value.findLast((message) => message.role === 'user')?.text ?? '');
 const needsSettings = computed(() => !apiKey.value.trim() || /KHA 401\b/.test(error.value));
 const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !needsSettings.value);
@@ -60,17 +57,11 @@ const toolLabels = { running: '执行中', done: '已完成', error: '失败 / �
 function agentRank(agent: { id: string; name: string; tags?: string[] }) {
   const officialIndex = KHA_FEATURED_FINANCE_AGENTS.findIndex((item) => item.id === agent.id);
   if (officialIndex >= 0) return officialIndex;
-  return /金融|投研|financial|finance/i.test([agent.name, ...(agent.tags ?? [])].join(' ')) ? 5 : 6;
+  return /金融|投研|financial|finance/i.test([agent.name, ...(agent.tags ?? [])].join(' ')) ? featuredAgents.length : featuredAgents.length + 1;
 }
 
 function selectAgent(id: string) {
   selectedAgentId.value = id;
-}
-
-async function useStarterPrompt(prompt: string) {
-  draft.value = prompt;
-  if (canSend.value) await submit();
-  else composerInput.value?.focus();
 }
 
 async function submit() {
@@ -119,6 +110,8 @@ function onScroll() {
   if (list) followLatest.value = list.scrollHeight - list.scrollTop - list.clientHeight < 80;
 }
 
+watch(messages, () => { followLatest.value = true; });
+
 watch(messages, async () => {
   if (!followLatest.value) return;
   await nextTick();
@@ -140,51 +133,15 @@ watch(configRevision, () => {
 </script>
 
 <template>
-  <section class="kha-chat" aria-label="云研对话">
-    <header class="chat-toolbar">
-      <Select
-        v-model="selectedAgent"
-        class="agent-select"
-        :options="agentOptions"
-        :disabled="sending"
-        :placeholder="loadingAgents ? '加载 Agent…' : '选择 Agent'"
-        aria-label="选择云端 Agent"
-        size="sm"
-      />
+  <section class="kha-chat" :class="{ 'chat-home': !hasConversation }" aria-label="云研对话">
+    <header v-if="hasConversation" class="chat-toolbar">
+      <span>{{ agentOptions.find((agent) => agent.value === selectedAgentId)?.label || '云端对话' }}</span>
       <Button variant="ghost" size="sm" icon="plus" @click="startNewSession">新会话</Button>
     </header>
+    <h1 v-else class="chat-wordmark">云研</h1>
 
-    <div ref="messageList" class="message-list" role="log" aria-label="对话消息" @scroll="onScroll">
-      <div v-if="!messages.length" class="empty-state">
-        <YunyanBrandHeader compact />
-        <h1>让专业研究，从对话开始</h1>
-        <p>选择你的研究搭档，把问题变成报告、模型与洞察。</p>
-        <div class="experts-heading">
-          <span>KHA 官方金融专家</span>
-          <span class="cloud-label"><Icon name="globe" size="sm" />云端 KHA</span>
-        </div>
-        <div class="expert-grid">
-          <button
-            v-for="agent in featuredAgents"
-            :key="agent.id"
-            type="button"
-            class="expert-card"
-            :class="{ selected: selectedAgentId === agent.id }"
-            :aria-pressed="selectedAgentId === agent.id"
-            :disabled="sending"
-            @click="selectAgent(agent.id)"
-          >
-            <Icon :name="KHA_FEATURED_FINANCE_AGENTS.find((item) => item.id === agent.id)?.icon ?? 'robot'" size="md" />
-            <span class="expert-name">{{ agent.name }}</span>
-            <span class="expert-description" :title="agent.description">{{ agent.description || '与你一起探索研究问题' }}</span>
-          </button>
-        </div>
-        <div class="starter-prompts" aria-label="研究问题示例">
-          <button v-for="prompt in starterPrompts" :key="prompt" type="button" @click="useStarterPrompt(prompt)">
-            <Icon name="side-chat" size="sm" /><span>{{ prompt }}</span><Icon name="arrow-up" size="sm" />
-          </button>
-        </div>
-      </div>
+    <div v-if="hasConversation" ref="messageList" class="message-list" role="log" aria-label="对话消息" @scroll="onScroll">
+      <p v-if="historyUnavailable" class="history-notice" role="status">已选择此云端会话。历史消息暂不可读取，可以继续发送问题。</p>
       <article v-for="message in messages" :key="message.id" class="message" :class="message.role">
         <div class="message-role">{{ message.role === 'user' ? '你' : agentOptions.find((agent) => agent.value === selectedAgentId)?.label || 'KHA' }}</div>
         <div v-if="message.role === 'user'" class="user-text">{{ message.text }}</div>
@@ -235,42 +192,68 @@ watch(configRevision, () => {
         v-model="draft"
         rows="2"
         aria-label="研究任务"
-        placeholder="描述你的研究问题，或交给专家一项任务…"
+        placeholder="输入研究问题，或选择下方金融专家…"
         @keydown="onKeydown"
         @compositionstart="handleCompositionStart"
         @compositionend="handleCompositionEnd"
       />
       <div class="composer-actions">
-        <span class="keyboard-hint">Enter 发送 · Shift+Enter 换行</span>
+        <div class="agent-picker">
+        <Select
+          v-model="selectedAgent"
+          class="agent-select"
+          :options="agentOptions"
+          :disabled="sending"
+          :placeholder="loadingAgents ? '加载专家…' : '选择金融专家'"
+          aria-label="选择云端 Agent"
+          size="sm"
+        />
+        </div>
         <Button v-if="sending" variant="secondary" size="sm" icon="stop" @click="abortStream">停止接收</Button>
         <button v-else type="submit" class="send-button" aria-label="发送" :disabled="!canSend"><Icon name="arrow-up" size="md" /></button>
       </div>
     </form>
+    <template v-if="!hasConversation">
+      <button type="button" class="plugin-tray" :title="enabledPluginLabels?.join(' / ')" @click="setNavTab('plugins')">
+        <Icon name="plugin" size="sm" /><span>插件</span>
+        <span v-for="label in enabledPluginLabels?.slice(0, 3)" :key="label" class="plugin-badge">{{ label }}</span>
+        <span v-if="(enabledPluginLabels?.length ?? 0) > 3">+{{ enabledPluginLabels!.length - 3 }}</span>
+      </button>
+      <nav class="expert-shortcuts" aria-label="金融专家">
+        <button
+          v-for="agent in featuredAgents"
+          :key="agent.id"
+          type="button"
+          class="expert-chip"
+          :aria-pressed="selectedAgentId === agent.id"
+          :title="agent.name"
+          @click="selectAgent(agent.id)"
+        ><Icon :name="agent.icon" size="sm" />{{ agent.label }}</button>
+      </nav>
+    </template>
   </section>
 </template>
 
 <style scoped>
-.kha-chat { display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
-.chat-toolbar { display: flex; align-items: center; gap: 8px; padding: 10px 20px; }
+.kha-chat { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: var(--color-surface); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
+.chat-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 20px; }
 button:focus-visible, textarea:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 3px; }
 button:disabled { opacity: 0.5; cursor: default; }
-.agent-select { flex: 0 1 240px; min-width: 0; margin-right: auto; }
+.agent-picker { flex: 0 1 auto; max-width: calc(100% - 90px); min-width: 0; margin-right: auto; }
+.agent-picker :deep(.ui-select) { width: auto; }
+.agent-picker :deep(.ui-select__trigger) { border-color: transparent; border-radius: 999px; padding: 0 8px; font-size: 11px; }
 .message-list { flex: 1; min-height: 0; overflow: auto; padding: 16px max(24px, calc((100% - 780px) / 2)); scrollbar-gutter: stable; }
-.empty-state { display: flex; flex-direction: column; align-items: center; justify-content: center; box-sizing: border-box; min-height: 100%; max-width: 780px; margin: auto; padding: 24px 0; text-align: center; color: var(--color-text-muted); }
-.empty-state h1 { margin: 18px 0 8px; color: var(--color-text); font-size: clamp(24px, 4cqi, 30px); line-height: 1.4; font-weight: 550; letter-spacing: -0.04em; }
-.empty-state > p { margin: 0 0 28px; font-size: var(--text-sm); line-height: 1.6; }
-.experts-heading { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; width: 100%; margin-bottom: 10px; color: var(--color-text-faint); font-size: var(--text-xs); }
-.cloud-label { display: inline-flex; align-items: center; gap: 5px; }
-.expert-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; width: 100%; }
-.expert-card { display: flex; flex-direction: column; align-items: flex-start; gap: 10px; min-width: 0; padding: 14px 12px; border: 1px solid color-mix(in srgb, var(--color-line) 65%, transparent); border-radius: 14px; background: color-mix(in srgb, var(--color-surface-raised) 55%, transparent); color: var(--color-text-muted); font: inherit; text-align: left; cursor: pointer; transition: border-color 160ms ease, background-color 160ms ease; }
-.expert-card:hover, .expert-card.selected { border-color: color-mix(in srgb, var(--color-accent) 45%, var(--color-line)); background: var(--color-hover); }
-.expert-card.selected > .icon { color: var(--color-accent); }
-.expert-name { color: var(--color-text); font-size: var(--text-xs); font-weight: 550; line-height: 1.5; overflow-wrap: anywhere; }
-.expert-description { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 2; -webkit-box-orient: vertical; color: var(--color-text-faint); font-size: 10px; line-height: 1.6; }
-.starter-prompts { display: flex; flex-direction: column; gap: 4px; width: 100%; margin-top: 20px; }
-.starter-prompts button { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 10px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: var(--text-xs); line-height: 1.6; text-align: left; cursor: pointer; }
-.starter-prompts button:hover { background: var(--color-hover); color: var(--color-text); }
-.starter-prompts button > span { flex: 1; }
+.chat-wordmark { flex: none; margin: 0 0 24px; height: 56px; color: var(--color-text); font-size: 44px; font-weight: 850; line-height: 56px; letter-spacing: -0.06em; text-align: center; }
+.chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0; }
+.chat-home > * { flex-shrink: 0; }
+.chat-home .composer { width: min(640px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }
+.chat-home .connection-notice, .chat-home .error-banner { order: 1; width: min(640px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
+.plugin-tray { display: flex; align-items: center; gap: 9px; width: min(608px, calc(100% - 64px)); margin: -8px auto 0; padding: 15px 16px 9px; border: 0; border-radius: 0 0 18px 18px; background: var(--color-well); color: var(--color-text-muted); font: inherit; font-size: 11px; text-align: left; cursor: pointer; }
+.plugin-badge { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; }
+.expert-shortcuts { display: flex; justify-content: safe center; gap: 8px; max-width: calc(100% - 40px); margin: 24px auto 0; padding: 2px; overflow-x: auto; }
+.expert-chip { display: inline-flex; align-items: center; flex: none; gap: 5px; padding: 6px 10px; border: 1px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; line-height: 1.2; white-space: nowrap; cursor: pointer; }
+.expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
+.history-notice { color: var(--color-text-faint); font-size: 12px; }
 .message { margin: 0 0 28px; overflow-wrap: anywhere; line-height: 1.7; }
 .message-role { margin-bottom: 8px; font-size: var(--text-xs); color: var(--color-text-faint); }
 .user { width: fit-content; max-width: 85%; margin-left: auto; padding: 12px 18px; border-radius: 20px 20px 6px 20px; background: var(--color-well); }
@@ -296,22 +279,11 @@ button:disabled { opacity: 0.5; cursor: default; }
 .composer:focus-within { border-color: color-mix(in srgb, var(--color-text-faint) 50%, var(--color-line)); }
 .composer textarea { display: block; box-sizing: border-box; width: 100%; max-height: 200px; resize: vertical; border: none; border-radius: 20px; padding: 16px; background: transparent; color: var(--color-text); font: inherit; font-size: var(--text-sm); line-height: 1.6; }
 .composer textarea::placeholder { color: var(--color-text-faint); }
-.composer-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 6px 12px 12px; }
+.composer-actions { display: flex; align-items: center; gap: 8px; padding: 6px 12px 12px; }
 .send-button { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border: 0; border-radius: 50%; background: var(--color-text); color: var(--color-surface); cursor: pointer; }
-.keyboard-hint { margin-right: auto; color: var(--color-text-faint); font-size: 10px; }
-@container (max-width: 680px) {
-  .expert-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .keyboard-hint { display: none; }
-  .composer-actions { justify-content: flex-end; }
-}
 @container (max-width: 440px) {
-  .expert-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .message-list { padding: 12px; }
   .chat-toolbar { padding: 10px 12px; }
   .composer { margin: 8px 12px 12px; }
-  .empty-state { padding: 12px 0; }
-}
-@media (prefers-reduced-motion: reduce) {
-  .expert-card { transition: none; }
 }
 </style>

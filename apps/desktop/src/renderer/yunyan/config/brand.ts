@@ -66,10 +66,10 @@ export const FINANCE_P0_SCENARIOS: readonly FinanceScenarioTemplate[] = [
 export const YUNYAN_NAV_TABS = [
   { id: 'work', label: '投研工作台', icon: 'folder' },
   { id: 'chat', label: 'Chat 模式', icon: 'side-chat' },
-  { id: 'dashboard', label: '金融看板', icon: 'histogram' },
-  { id: 'plugins', label: '插件中心', icon: 'plugin' },
-  { id: 'skills', label: '技能库', icon: 'skill' },
-  { id: 'tasks', label: '定时任务', icon: 'clock' },
+  { id: 'dashboard', label: '看板', icon: 'histogram' },
+  { id: 'plugins', label: '插件', icon: 'plugin' },
+  { id: 'skills', label: '技能', icon: 'skill' },
+  { id: 'tasks', label: '任务中心', icon: 'clock' },
 ] as const satisfies readonly { id: YunyanNavTab; label: string; icon: IconName }[];
 
 export const YUNYAN_WORK_SIDEBAR_TABS = YUNYAN_NAV_TABS.filter(
@@ -80,31 +80,43 @@ export const KHA_FEATURED_FINANCE_AGENTS = [
   {
     id: 'agent_01m34x68nge6d8t2kcmethdmtp',
     name: '金融深度研究助手',
+    label: '深度研究',
     description: 'Word 深度研报 + 投研 PPT',
     icon: 'microscope',
   },
   {
     id: 'agent_01m34x5ygre7gbx8da8tws9yve',
     name: '金融投研建模助手',
+    label: '投研建模',
     description: '可编辑 Excel 财务模型',
     icon: 'histogram',
   },
   {
     id: 'agent_01m1bdeqtgf8wscmw8vtsra3te',
     name: '金融投资分析助手',
+    label: '投资分析',
     description: 'A/港/美股估值与组合风控',
     icon: 'target',
   },
   {
     id: 'agent_01m34x6haxed0ay43sbkwbsb6e',
     name: '金融晨报监控助手',
+    label: '晨报监控',
     description: '持仓早报与财报点评',
     icon: 'clock',
   },
   {
+    id: 'agent_01m34x73pgeq3bxy1x7a2hvhqc',
+    name: '金融组合复盘助手',
+    label: '组合复盘',
+    description: '投资组合复盘与风险分析',
+    icon: 'histogram',
+  },
+  {
     id: 'agent_01kzb7rbrbe4gtq3rpa86m97rp',
     name: 'PPT 助手',
+    label: 'PPT',
     description: '高保真可编辑 .pptx',
     icon: 'file-text',
   },
-] as const satisfies readonly { id: string; name: string; description: string; icon: IconName }[];
+] as const satisfies readonly { id: string; name: string; label: string; description: string; icon: IconName }[];

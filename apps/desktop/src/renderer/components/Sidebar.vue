@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { useKhaChat } from '../yunyan/composables/useKhaChat';
 import { useWorkMode } from '../yunyan/composables/useWorkMode';
 import { YUNYAN_WORK_SIDEBAR_TABS } from '../yunyan/config/brand';
 import YunyanBrandHeader from '../yunyan/components/YunyanBrandHeader.vue';
@@ -40,6 +41,21 @@ import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@
 
 const { t } = useI18n();
 const { appMode, setAppMode, engineeringMode, navTab, setNavTab } = useWorkMode();
+
+const khaChat = useKhaChat();
+watch([appMode, khaChat.configRevision], ([mode]) => {
+  if (mode === 'chat' && khaChat.apiKey.value) void khaChat.refreshSessions();
+}, { immediate: true });
+
+function createCloudSession() {
+  khaChat.startNewSession();
+  setNavTab('chat');
+}
+
+function selectCloudSession(id: string) {
+  khaChat.selectSession(id);
+  setNavTab('chat');
+}
 
 const { vibrancy } = useVibrancy();
 
@@ -114,16 +130,18 @@ const panelRef = ref<InstanceType<typeof SessionListPanel> | null>(null);
 
 const showSearch = ref(false);
 const sessionSearchKeys = computed(() => resolvedBindingKeys('searchSessions'));
-const newChatKeys = computed(() => resolvedBindingKeys('newSession'));
+const newChatKeys = computed(() => resolvedBindingKeys(engineeringMode.value ? 'newSession' : 'searchSessions'));
 const settingsTooltip = computed(() => shortcutTooltip(t('settings.title'), 'openSettings'));
 const collapseTooltip = computed(() => shortcutTooltip(t('sidebar.collapseSidebar'), 'toggleSidebar'));
 
 function openSearch(): void {
+  if (appMode.value !== 'work') return;
   void client.loadAllSessions();
   showSearch.value = true;
 }
 
 function toggleSearch(): void {
+  if (appMode.value !== 'work') return;
   if (showSearch.value) {
     showSearch.value = false;
   } else {
@@ -252,7 +270,7 @@ function folderDropReset(): void {
 }
 
 function onFolderDragEnter(event: DragEvent): void {
-  if (!canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
+  if (appMode.value !== 'work' || !canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
   event.preventDefault();
   event.stopPropagation();
   folderDropDepth.value += 1;
@@ -260,21 +278,21 @@ function onFolderDragEnter(event: DragEvent): void {
 }
 
 function onFolderDragOver(event: DragEvent): void {
-  if (!canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
+  if (appMode.value !== 'work' || !canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
   event.preventDefault();
   event.stopPropagation();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'copy';
 }
 
 function onFolderDragLeave(event: DragEvent): void {
-  if (!canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
+  if (appMode.value !== 'work' || !canDropWorkspaceFolders() || !looksLikeFolderDrag(event)) return;
   folderDropDepth.value = Math.max(0, folderDropDepth.value - 1);
   if (folderDropDepth.value === 0) folderDropActive.value = false;
 }
 
 function onFolderDrop(event: DragEvent): void {
   folderDropReset();
-  if (!canDropWorkspaceFolders()) return;
+  if (appMode.value !== 'work' || !canDropWorkspaceFolders()) return;
   const paths = extractDroppedFolderPaths(event);
   if (paths.length === 0) return;
   event.preventDefault();
@@ -393,7 +411,7 @@ function onLogoClick(): void {
           <!-- Desktop-only 分叉块（与 UpdateIndicator 同块，docs/native-divergence.md）：
                统一的 debug 入口（原 Canary 徽章），
                dev / canary 构建才渲染。 -->
-          <DebugMenu />
+          <DebugMenu v-if="engineeringMode" />
           <IconButton
             v-if="!isMacosDesktop"
             class="ch-collapse"
@@ -409,7 +427,7 @@ function onLogoClick(): void {
         </div>
       </div>
 
-      <RcDeviceSwitcher v-if="engineeringMode" />
+      <RcDeviceSwitcher v-if="engineeringMode && appMode === 'work'" />
 
       <!-- Sidebar actions share one container so New chat and Search are true
            sibling controls. The optional workspace action occupies column 2. -->
@@ -417,28 +435,33 @@ function onLogoClick(): void {
         <button type="button" :aria-pressed="appMode === 'work'" @click="setAppMode('work')">Work</button>
         <button type="button" :aria-pressed="appMode === 'chat'" @click="setAppMode('chat')">Chat</button>
       </div>
-      <nav v-if="appMode === 'work'" class="yunyan-nav" aria-label="云研导航">
+      <div class="sidebar-actions">
+        <button v-if="appMode === 'work'" class="btn-new-chat" type="button" @click.stop="setNavTab('work'); emit('create')">
+          <Icon name="chat-new" />
+          <span>{{ engineeringMode ? t('sidebar.newChat') : '新建任务' }}</span>
+          <Kbd :keys="newChatKeys" />
+        </button>
+        <button v-else class="btn-new-chat btn-new-cloud-chat" type="button" @click.stop="createCloudSession">
+          <Icon name="chat-new" /><span>新建会话</span><Kbd :keys="newChatKeys" />
+        </button>
+      </div>
+      <nav class="yunyan-nav" aria-label="云研导航">
         <button
-          v-for="tab in YUNYAN_WORK_SIDEBAR_TABS"
+          v-for="tab in YUNYAN_WORK_SIDEBAR_TABS.filter((item) => appMode === 'work' || item.id === 'plugins' || item.id === 'tasks')"
           :key="tab.id"
           type="button"
           :aria-current="navTab === tab.id ? 'page' : undefined"
-          @click="setNavTab(navTab === tab.id ? 'work' : tab.id)"
+          @click="setNavTab(navTab === tab.id ? appMode : tab.id)"
         >
           <Icon :name="tab.icon" size="sm" />
           <span>{{ tab.label }}</span>
         </button>
       </nav>
-      <div class="sidebar-actions">
-        <button class="btn-new-chat" type="button" @click.stop="setNavTab('work'); emit('create')">
-          <Icon name="chat-new" />
-          <span>{{ engineeringMode ? t('sidebar.newChat') : '新建任务' }}</span>
-          <Kbd :keys="newChatKeys" />
-        </button>
+      <div v-if="appMode === 'work'" class="sidebar-actions">
         <button class="search" type="button" @click="onSearchButtonClick">
           <Icon class="search-icon" name="search" />
           <span class="search-input">{{ t('sidebar.search') }}</span>
-          <Kbd :keys="sessionSearchKeys" />
+          <Kbd v-if="engineeringMode" :keys="sessionSearchKeys" />
         </button>
       </div>
 
@@ -447,7 +470,7 @@ function onLogoClick(): void {
            skips them and pins statusTab to 'open'. Flat/grouped is a display
            switch inside the two session tabs (the section label's switcher
            below). -->
-      <div v-if="sidebarTabs" class="status-tabs">
+      <div v-if="appMode === 'work' && sidebarTabs" class="status-tabs">
         <SegmentedControl
           class="status-seg"
           size="sm"
@@ -458,6 +481,7 @@ function onLogoClick(): void {
       </div>
 
       <SessionListPanel
+        v-if="appMode === 'work'"
         ref="panelRef"
         :status-tab="statusTab"
         :can-edit-workspace="true"
@@ -472,6 +496,24 @@ function onLogoClick(): void {
         @generate-title="(id, done) => emit('generateTitle', id, done)"
         @delete-workspace="(id) => emit('deleteWorkspace', id)"
       />
+
+      <section v-else class="cloud-sessions" aria-label="云端对话" :aria-busy="khaChat.loadingSessions.value">
+        <div class="cloud-sessions-heading">
+          <span>对话</span>
+          <button type="button" aria-label="刷新云端对话" :disabled="khaChat.loadingSessions.value || !khaChat.apiKey.value" @click="khaChat.refreshSessions"><Icon name="refresh" size="sm" /></button>
+        </div>
+        <p v-if="khaChat.sessionsError.value" class="cloud-sessions-error" role="alert">{{ khaChat.sessionsError.value }}</p>
+        <button
+          v-for="session in khaChat.sessions.value"
+          :key="session.id"
+          type="button"
+          class="cloud-session"
+          :aria-current="khaChat.sessionId.value === session.id ? 'page' : undefined"
+          :title="session.title"
+          @click="selectCloudSession(session.id)"
+        >{{ session.title }}</button>
+        <p v-if="!khaChat.sessions.value.length && !khaChat.sessionsError.value" class="cloud-sessions-empty">{{ khaChat.loadingSessions.value ? '正在加载对话…' : '暂无云端对话' }}</p>
+      </section>
 
       <!-- Footer: account area (user menu) pinned under the session list, with
            the settings entry pinned at its right edge. -->
@@ -528,7 +570,7 @@ function onLogoClick(): void {
     </Transition>
     <!-- Session search dialog (Cmd/Ctrl+K) -->
     <SearchSessionsDialog
-      v-if="showSearch"
+      v-if="appMode === 'work' && showSearch"
       :sessions="sessions"
       :workspaces="searchWorkspaces"
       :active-id="activeId"
@@ -540,10 +582,17 @@ function onLogoClick(): void {
 </template>
 
 <style scoped>
-.side.macos-desktop .yunyan-sidebar-brand { display: flex; }
+.side.macos-desktop .yunyan-sidebar-brand { display: none; }
 .side.macos-desktop .yunyan-sidebar-brand :deep(.mode-badge) { display: none; }
 .side.macos-desktop .yunyan-sidebar-brand :deep(.brand-mark) { width: 20px; height: 20px; }
 
+.cloud-sessions { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; }
+.cloud-sessions-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: var(--color-text-faint); font-size: 11px; }
+.cloud-sessions-heading button { display: grid; place-items: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.cloud-session { display: block; width: 100%; padding: 7px 9px; overflow: hidden; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); font: inherit; font-size: 12px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.cloud-session:hover, .cloud-session[aria-current='page'] { background: var(--color-hover); }
+.cloud-sessions-empty, .cloud-sessions-error { font-size: 11px; color: var(--color-text-faint); overflow-wrap: anywhere; }
+.cloud-sessions-error { color: var(--color-danger); }
 .yunyan-mode { display: flex; flex: none; gap: 2px; margin: var(--space-2) var(--space-3); padding: 3px; border-radius: 9px; background: var(--color-hover); }
 .yunyan-mode button { flex: 1; border: 0; border-radius: 7px; padding: 4px var(--space-3); background: transparent; color: var(--color-text-muted); font: inherit; font-size: 12px; cursor: pointer; }
 .yunyan-mode button[aria-pressed='true'] { background: var(--color-surface); color: var(--color-text); box-shadow: 0 1px 3px #0000000d; }

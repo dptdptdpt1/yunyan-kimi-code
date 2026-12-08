@@ -1,10 +1,33 @@
-import { onScopeDispose, ref, watch } from 'vue';
+import { effectScope, onScopeDispose, ref, watch } from 'vue';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
 import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
 
-const configRevision = ref(0);
+let singleton: ReturnType<typeof createKhaChat> | undefined;
+let scope: ReturnType<typeof effectScope> | undefined;
+
+export interface KhaSessionSummary {
+  id: string;
+  title: string;
+  agentId: string;
+  updatedAt: string;
+  status: string;
+}
+
+export function useKhaChat() {
+  if (!singleton) {
+    scope = effectScope(true);
+    singleton = scope.run(createKhaChat)!;
+  }
+  return singleton;
+}
+
+export function resetKhaChatForTest(): void {
+  scope?.stop();
+  scope = undefined;
+  singleton = undefined;
+}
 
 export interface KhaChatMessage {
   id: string;
@@ -41,7 +64,8 @@ function eventText(data: Record<string, unknown>, contentType: 'text' | 'thinkin
   return '';
 }
 
-export function useKhaChat() {
+function createKhaChat() {
+  const configRevision = ref(0);
   const baseUrl = ref(KHA_DEFAULT_BASE_URL);
   const apiKey = ref('');
   const agents = ref<KhaAgent[]>([]);
@@ -49,10 +73,23 @@ export function useKhaChat() {
   const environments = ref<KhaEnvironment[]>([]);
   const selectedEnvironmentId = ref(KHA_DEFAULT_ENVIRONMENT_ID);
   const sessionId = ref<string | null>(null);
+  const sessions = ref<KhaSessionSummary[]>([]);
+  const loadingSessions = ref(false);
+  const sessionsError = ref('');
+  const historyUnavailable = ref(false);
+  const sessionCache = new Map<string, {
+    messages: KhaChatMessage[];
+    artifacts: KhaArtifact[];
+    lastEventId?: string;
+    environmentId: string;
+    historyUnavailable: boolean;
+  }>();
+  let sessionsController: AbortController | undefined;
   const sessionTitle = ref('');
   const lastUsage = ref<KhaUsage | null>(null);
   const sessionStatus = ref<'idle' | 'running' | 'completed' | 'error'>('idle');
   const messages = ref<KhaChatMessage[]>([]);
+  const draft = ref('');
   const artifacts = ref<KhaArtifact[]>([]);
   const loadingAgents = ref(false);
   const sending = ref(false);
@@ -96,7 +133,15 @@ export function useKhaChat() {
   }
 
   function startNewSession() {
+    if (sessionId.value) {
+      sessionCache.set(sessionId.value, {
+        messages: messages.value, artifacts: artifacts.value, lastEventId,
+        environmentId: selectedEnvironmentId.value, historyUnavailable: historyUnavailable.value,
+      });
+    }
     abortStream();
+    historyUnavailable.value = false;
+    draft.value = '';
     sessionId.value = null;
     sessionTitle.value = '';
     lastUsage.value = null;
@@ -107,8 +152,74 @@ export function useKhaChat() {
     error.value = '';
   }
 
-  watch(selectedAgentId, startNewSession, { flush: 'sync' });
-  watch(selectedEnvironmentId, startNewSession, { flush: 'sync' });
+  function selectSession(id: string) {
+    if (sessionId.value === id) return;
+    const session = sessions.value.find((item) => item.id === id);
+    if (!session) {
+      sessionsError.value = '找不到此云端会话，请刷新对话列表。';
+      return;
+    }
+    startNewSession();
+    const cached = sessionCache.get(id);
+    selectedAgentId.value = session.agentId;
+    if (cached) selectedEnvironmentId.value = cached.environmentId;
+    sessionTitle.value = session.title;
+    sessionId.value = id;
+    messages.value = cached?.messages ?? [];
+    artifacts.value = cached?.artifacts ?? [];
+    lastEventId = cached?.lastEventId;
+    lastUsage.value = messages.value.at(-1)?.usage ?? null;
+    historyUnavailable.value = cached?.historyUnavailable ?? true;
+  }
+
+  function updateSessionSummary() {
+    const id = sessionId.value;
+    if (!id) return;
+    const previous = sessions.value.find((item) => item.id === id);
+    sessions.value = [{
+      id, title: sessionTitle.value || previous?.title || '新会话',
+      agentId: selectedAgentId.value, updatedAt: new Date().toISOString(), status: sessionStatus.value,
+    }, ...sessions.value.filter((item) => item.id !== id)];
+  }
+
+  watch([sessionTitle, sessionStatus], updateSessionSummary, { flush: 'sync' });
+
+  async function refreshSessions() {
+    sessionsController?.abort();
+    const controller = new AbortController();
+    sessionsController = controller;
+    loadingSessions.value = true;
+    sessionsError.value = '';
+    const before = new Map(sessions.value.map((session) => [session.id, session]));
+    try {
+      const client = createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value, signal: controller.signal });
+      const result = await client.listSessions();
+      if (controller.signal.aborted) return;
+      const changed = sessions.value.filter((session) => before.get(session.id) !== session || session.id === sessionId.value);
+      const changedIds = new Set(changed.map((session) => session.id));
+      sessions.value = [...changed, ...result.filter((session) => !changedIds.has(session.id)).map((session) => {
+        const metadata = record(session);
+        return {
+          id: session.id, agentId: session.agent_id, status: session.status,
+          title: typeof metadata?.title === 'string' && metadata.title.trim() ? metadata.title : '未命名会话',
+          updatedAt: typeof metadata?.updated_at === 'string' ? metadata.updated_at : session.created_at ?? '',
+        };
+      })].toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+    } catch (reason) {
+      if (!controller.signal.aborted) sessionsError.value = errorText(reason);
+    } finally {
+      if (sessionsController === controller) {
+        loadingSessions.value = false;
+        sessionsController = undefined;
+      }
+    }
+  }
+
+  watch([selectedAgentId, selectedEnvironmentId], () => {
+    const prompt = draft.value;
+    startNewSession();
+    draft.value = prompt;
+  }, { flush: 'sync' });
 
   function selectAgent(agentId: string) {
     selectedAgentId.value = agentId;
@@ -116,9 +227,15 @@ export function useKhaChat() {
 
   watch(configRevision, () => {
     agentsController?.abort();
+    sessionsController?.abort();
+    sessionsController = undefined;
+    loadingSessions.value = false;
+    sessionsError.value = '';
+    sessions.value = [];
     agentsController = undefined;
     loadingAgents.value = false;
     startNewSession();
+    sessionCache.clear();
     const cfg = readKhaConfig();
     baseUrl.value = cfg.baseUrl;
     apiKey.value = cfg.apiKey;
@@ -170,7 +287,7 @@ export function useKhaChat() {
       if (controller.signal.aborted) return;
       agents.value = result;
       environments.value = availableEnvironments;
-      if (messages.value.length) return;
+      if (messages.value.length || sessionId.value) return;
       if (selectedEnvironmentId.value === KHA_DEFAULT_ENVIRONMENT_ID
         || !availableEnvironments.some((environment) => environment.id === selectedEnvironmentId.value)) {
         selectedEnvironmentId.value = availableEnvironments.find((environment) => environment.name.includes('20261101'))?.id
@@ -231,6 +348,8 @@ export function useKhaChat() {
         const session = await client.createSession({ agentId: selectedAgentId.value, environmentId: selectedEnvironmentId.value });
         if (turn !== generation) return;
         sessionId.value = session.id;
+        sessionTitle.value = prompt.slice(0, 80);
+        updateSessionSummary();
       }
       controller.signal.throwIfAborted();
       const id = sessionId.value;
@@ -398,12 +517,15 @@ export function useKhaChat() {
     disposed = true;
     abortStream();
     agentsController?.abort();
+    sessionsController?.abort();
+    sessionCache.clear();
     for (const objectUrl of objectUrls) URL.revokeObjectURL(objectUrl);
     objectUrls.clear();
   });
 
   return {
-    configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, artifacts,
+    configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
+    sessions, loadingSessions, sessionsError, historyUnavailable, refreshSessions, selectSession,
     loadingAgents, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
   };
 }

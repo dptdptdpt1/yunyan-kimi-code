@@ -21,6 +21,7 @@ import { useI18n } from 'vue-i18n';
 import Sidebar from './components/Sidebar.vue';
 import { useWorkMode } from './yunyan/composables/useWorkMode';
 import { YUNYAN_BRAND } from './yunyan/config/brand';
+import { useKhaChat } from './yunyan/composables/useKhaChat';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
 import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
 import PluginsHubView from './yunyan/components/PluginsHubView.vue';
@@ -157,7 +158,8 @@ let offAuthRequired: (() => void) | null = null;
 
 useMenuDragRegions();
 const client = useKimiWebClient();
-const { engineeringMode, navTab, setNavTab } = useWorkMode();
+const { appMode, engineeringMode, navTab, setNavTab } = useWorkMode();
+const khaChat = useKhaChat();
 const dashboards = useDashboards();
 const catalog = useKhaCatalog();
 const { enabledPluginNames } = useEnabledPlugins();
@@ -623,6 +625,10 @@ const SESSION_INTENT_BY_ACTION_SOURCE: Record<'shortcut' | 'menu' | 'button', Se
 };
 
 function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'button'): void {
+  if (!engineeringMode.value && source === 'shortcut' && id === 'searchSessions') {
+    runShortcutAction('newSession', source);
+    return;
+  }
   track('action_invoked', { action: id, source });
   switch (id) {
     case 'openSettings':
@@ -650,6 +656,11 @@ function runShortcutAction(id: AppActionId, source: 'shortcut' | 'menu' | 'butto
       sidebarRef.value?.toggleSearch();
       break;
     case 'newSession':
+      if (appMode.value === 'chat') {
+        khaChat.startNewSession();
+        setNavTab('chat');
+        break;
+      }
       setSessionIntent(SESSION_INTENT_BY_ACTION_SOURCE[source]);
       handleCreateSession();
       break;
@@ -2710,6 +2721,7 @@ function openPr(url: string): void {
         class="yunyan-main"
         :initial-agent-id="pendingKhaAgentId"
         :initial-prompt="pendingKhaPrompt"
+        :enabled-plugin-labels="enabledPluginLabels"
         @open-settings="showSettings = true"
         @preview-artifact="handlePreviewKhaArtifact"
       />

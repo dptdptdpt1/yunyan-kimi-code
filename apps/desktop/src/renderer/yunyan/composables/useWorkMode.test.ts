@@ -68,6 +68,21 @@ describe('useWorkMode', () => {
     },
   );
 
+  it('keeps cloud mode on shared plugin and task pages, including after reload', () => {
+    const mode = useWorkMode();
+    mode.setAppMode('chat');
+    for (const tab of ['plugins', 'tasks'] as const) {
+      mode.setNavTab(tab);
+      expect(mode.appMode.value).toBe('chat');
+    }
+    resetWorkModeForTest();
+    const restored = useWorkMode();
+    expect(restored.navTab.value).toBe('tasks');
+    expect(restored.appMode.value).toBe('chat');
+    restored.setAppMode('work');
+    expect(restored.navTab.value).toBe('work');
+  });
+
   it('sets and toggles engineering mode while updating office mode', () => {
     const mode = useWorkMode();
     mode.setEngineeringMode(true);
@@ -87,7 +102,7 @@ describe('useWorkMode', () => {
     mode.setNavTab('dashboard');
     mode.setEngineeringMode(true);
     expect(JSON.parse(values.get(STORAGE_KEY) ?? 'null')).toEqual({
-      navTab: 'dashboard', engineeringMode: true,
+      navTab: 'dashboard', appMode: 'work', engineeringMode: true,
     });
     resetWorkModeForTest();
     const restored = useWorkMode();

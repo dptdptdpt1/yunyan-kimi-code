@@ -61,7 +61,7 @@ import TurnFeedbackActions from '../feedback/TurnFeedbackActions.vue';
 import TurnFeedbackStatus from '../feedback/TurnFeedbackStatus.vue';
 
 const { t } = useI18n();
-const { engineeringMode, setNavTab, toggleEngineeringMode } = useWorkMode();
+const { engineeringMode, setNavTab } = useWorkMode();
 
 const props = defineProps<{
   sessionId?: string;
@@ -868,9 +868,9 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
 </script>
 
 <template>
-  <section ref="conversationRootRef" class="con" :class="{ mobile }">
+  <section ref="conversationRootRef" class="con" :class="{ mobile, 'office-home': !engineeringMode && turns.length === 0 && !sessionLoading }">
     <ChatHeader
-      v-if="!mobile && (!engineeringMode || !(turns.length === 0 && !sessionLoading))"
+      v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :artifacts-open="artifactsOpen"
       :artifacts-count="artifactsCount"
       @toggle-artifacts="emit('toggleArtifacts')"
@@ -917,18 +917,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
         <div class="content-wrap" :class="[mobile ? 'align-mobile' : 'align-center']" :style="contentWrapStyle">
           <template v-if="turns.length === 0 && !sessionLoading">
             <div class="empty-spacer" />
-            <YunyanFinanceHome
-              v-if="!engineeringMode"
-              :workspace-name="activeWorkspaceLabel"
-              :workspace-root="panelRoots.root"
-              :engineering-mode="engineeringMode"
-              :enabled-plugin-labels="enabledPluginLabels"
-              :kha-connected="khaConnected"
-              @launch-kha-agent="(agentId, prompt) => emit('launchKhaAgent', agentId, prompt)"
-              @select-prompt="onSelectFinancePrompt"
-              @switch-tab="setNavTab"
-              @toggle-engineering="toggleEngineeringMode"
-            />
+            <YunyanFinanceHome v-if="!engineeringMode" />
             <WorkspaceHome
               v-else-if="showWorkspaceHome"
               :workspace-name="activeWorkspaceLabel"
@@ -956,7 +945,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
                     @click.stop="toggleWsPick"
                   >
                     <WorkspaceIcon :host-id="activeHostId" status="all" />
-                    <span class="ws-chip-name">{{ activeWorkspaceLabel }}</span>
+                    <span class="ws-chip-name">{{ engineeringMode ? activeWorkspaceLabel : '选择项目' }}</span>
                     <Icon class="chip-trigger-chev" name="chevron-down" size="sm" />
                   </button>
                 </Tooltip>
@@ -1008,14 +997,17 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
               </div>
               <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
-                <span>{{ t('conversation.addWorkspace') }}</span>
+                <span>{{ engineeringMode ? t('conversation.addWorkspace') : '选择项目' }}</span>
               </button>
-              <template v-if="hasWorkspaces">
+              <template v-if="engineeringMode && hasWorkspaces">
                 <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />
                 <CreateSourceBranchPicker :workspace-id="activeWorkspaceId" />
               </template>
-              <HostNotice class="empty-host-notice" :host-id="activeHostId" />
-              <KimiMascotPeek ref="mascotRef" class="ws-mascot" />
+              <HostNotice v-if="engineeringMode" class="empty-host-notice" :host-id="activeHostId" />
+              <button v-if="!engineeringMode" type="button" class="work-plugin-tray" :title="enabledPluginLabels?.join(' / ')" @click="setNavTab('plugins')">
+                <Icon name="plugin" size="sm" /><span>插件</span><span v-if="enabledPluginLabels?.length">{{ enabledPluginLabels.length }} 已启用</span>
+              </button>
+              <KimiMascotPeek v-if="engineeringMode" ref="mascotRef" class="ws-mascot" />
             </div>
             <Composer
               ref="emptyComposerRef"
@@ -1037,6 +1029,12 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
               @login="emit('login')"
               @configure-model="emit('configureModel')"
             />
+            <YunyanFinanceHome
+              v-if="!engineeringMode"
+              section="shortcuts"
+              @select-prompt="onSelectFinancePrompt"
+              @switch-tab="setNavTab"
+            />
             <!-- Backdrop must live outside the composer card (container-type
                  captures position:fixed). -->
             <div v-if="wsPickOpen" class="ws-backdrop" @click="closeWsPick()" />
@@ -1044,7 +1042,7 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
                  fixed vertical middle whether or not the list exists. -->
             <div class="empty-spacer empty-tail">
               <WorkspaceRecentSessions
-                v-if="showWorkspaceHome && recentSessions.length > 0"
+                v-if="engineeringMode && showWorkspaceHome && recentSessions.length > 0"
                 :sessions="recentSessions"
               />
             </div>
@@ -1338,6 +1336,17 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
   }
 }
 
+.office-home .content-wrap { max-width: 700px; }
+.office-home .work-wordmark { order: 1; }
+.office-home .empty-composer { order: 2; }
+.office-home .ws-pill-row { order: 3; align-items: center; gap: 16px; height: 36px; margin: -8px 28px 0; padding: 8px 14px 0; border-radius: 0 0 18px 18px; background: var(--color-well); }
+.office-home .finance-shortcuts { order: 4; }
+.office-home .empty-tail { order: 5; }
+.office-home .ws-pill-row .chip-trigger { height: 24px; margin: 0; padding: 0; border: 0; background: transparent; font-size: 11px; color: var(--color-text-muted); }
+.office-home .ws-chip-name { font-weight: 400; }
+.office-home .empty-composer :deep(.composer-card) { border-radius: 20px; box-shadow: 0 3px 12px #00000008; }
+.office-home .empty-composer:not(.expanded) :deep(.ph) { min-height: 2lh; }
+.work-plugin-tray { display: inline-flex; align-items: center; gap: 6px; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 11px; cursor: pointer; }
 .empty-spacer { flex: 1; }
 .empty-tail {
   min-height: 0;
