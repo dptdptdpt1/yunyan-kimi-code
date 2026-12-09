@@ -73,7 +73,9 @@ Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保�
 - 升级下载使用暂存的原始发布文件；升级完成后，在各平台的新进程中额外检查真实 GitCode 通道，不重定向请求。三个平台均成功返回 `latest`，请求 URL 不含 `noCache` 查询参数。该检查发生在通道仍为 1.6.1 时，验证的是实际网络连通性和新版客户端不会降级。
 - [国内镜像校验与发布，第 2 次执行](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48246506189/attempts/2)：15 个附件全部通过完整匿名下载、摘要及大小校验，随后两个通道清单切换为 1.6.2，版本标记为 Latest。该校验及发布步骤耗时约 119 秒。三个安装包随后在本机完整匿名下载，SHA-256 与大小均匹配。
 - 本次首轮自动同步已完成源码、标签和小文件；大文件阶段在约 6 分半时被主动取消，没有等到上传成功或超时结论。大文件由本机补传后完成上述校验，因此此发布结果本身不能证明大文件已实现无人值守上传。正式工作流继续使用 GitHub → GitCode 直接同步。
-- [大文件直传专项验收](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48249901946)：GitHub Ubuntu runner 使用正式上传路径上传 317,843,968 字节（约 303 MiB）的原始源码包，在 1200.0 秒时以 `TimeoutError` 失败，未进入回读校验。测试结束后确认没有残留测试附件，两个客户端清单仍为 1.6.2。小文件自动上传和 GitCode → GitHub 完整下载已通过，但大文件 GitHub → GitCode 直传未通过。此日志不含已发送字节数，尚不能区分低吞吐、连接停滞或等待服务端响应；未增加自动重试、延长超时或改成本机同步。
+- [大文件直传专项验收](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48249901946)：GitHub Ubuntu runner 使用正式上传路径上传 317,843,968 字节（约 303 MiB）的原始源码包，在 1200.0 秒时以 `TimeoutError` 失败，未进入回读校验。测试结束后确认没有残留测试附件，两个客户端清单仍为 1.6.2。
+- [客户端对照诊断与 TCP BBR 修复](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48254156195)：在默认 CUBIC 拥塞控制下，Node 和 curl 上传 16 MiB 均在 120 秒超时（速率约 45–100 KB/s），确认为高 RTT（~220 ms）跨境丢包引发的 TCP CUBIC 拥塞坍缩。在镜像工作流中启用 `fq` + `bbr` 后，[对照复测](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48255772581) 16 MiB 上传降至 6.1 秒（Node）/ 7.2 秒（curl）。
+- [BBR 修复后的大文件直传验收](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48256680251/attempts/2)：317,843,968 字节（约 303 MiB）的 `Windows-Bash-Sources.tar` 上传耗时 **28.8 秒**（约 11.0 MB/s），匿名回读 SHA-256 校验耗时 **36.2 秒**，并自动清理临时测试附件。GitHub → GitCode 大文件自动直传已验收通过。
 
 安装包 SHA-256：
 
