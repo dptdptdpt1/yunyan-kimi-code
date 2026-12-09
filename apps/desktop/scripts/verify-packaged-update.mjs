@@ -171,7 +171,8 @@ try {
   const checked = await page.evaluate(() => window.kimiDesktop.checkForUpdates());
   assert.equal(checked.outcome, 'available', JSON.stringify(checked));
   await page.locator('.upd-pill').click({ timeout: 30_000 });
-  const updateButton = page.getByRole('button', { name: /^(Update|更新)$/ });
+  const updateDialog = page.getByRole('dialog').filter({ has: page.locator('.upd-foot') });
+  const updateButton = updateDialog.getByRole('button', { name: /^(Update|更新)$/ });
   await expect(updateButton).toBeVisible();
   await page.screenshot({ path: join(evidenceDir, '01-update-available.png') });
   await updateButton.click();
@@ -180,9 +181,9 @@ try {
     assert.notEqual(status.state, 'error', JSON.stringify(status));
     return status.state;
   }, { timeout: 240_000, message: 'Download, checksum and prepare the real update package' }).toBe('downloaded');
-  const restart = page.getByRole('button', { name: /^(Restart to update|重启更新)$/ });
-  await expect(restart).toBeVisible();
   report.statuses = await page.evaluate(() => window.acceptanceStatuses);
+  const restart = updateDialog.getByRole('button', { name: /^(Restart to update|重启更新)$/ });
+  await expect(restart).toBeVisible();
   assert.ok(report.statuses.some((status) => status.state === 'downloading'));
   assert.ok(report.statuses.some((status) => status.state === 'downloaded' && status.version === candidate.version));
   assert.equal(await sha256(installedAsar), report.baselineAsar, 'The installed version must not change before Restart to update');
@@ -233,7 +234,7 @@ try {
   if (mac) {
     for (const entry of await readdir(installed)) {
       const path = join(installed, entry, 'install.log');
-      if (entry.startsWith('.yunyan-update-') && existsSync(path)) await copyFile(path, join(evidenceDir, `${entry}.log`));
+      if (entry.startsWith('.yunyan-update-') && existsSync(path)) await copyFile(path, join(evidenceDir, `${entry.slice(1)}.log`));
     }
   }
   if (application) await application.close();
