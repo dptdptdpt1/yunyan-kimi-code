@@ -155,17 +155,15 @@ try {
     session.fromPartition('electron-updater', { cache: false }).webRequest.onBeforeRequest(filter, redirect);
     session.defaultSession.webRequest.onBeforeRequest(filter, redirect);
   }, { releaseBase, origin });
-  await page.evaluate(() => {
-    window.kimiDesktop.setOnboarded();
-    window.kimiDesktop.setTheme('dark');
-  });
+  const welcome = page.getByRole('dialog', { name: 'Welcome to Kimi Code', exact: true });
+  await welcome.getByRole('button', { name: 'Moon dark', exact: true }).click({ timeout: 60_000 });
+  await welcome.getByRole('button', { name: 'Skip', exact: true }).click();
+  await expect(welcome).toBeHidden();
   const uiState = join(before.userData, 'ui-state.json');
   await expect.poll(async () => JSON.parse(await readFile(uiState, 'utf8')), { timeout: 30_000 }).toMatchObject({ onboarded: true, colorScheme: 'dark' });
   const marker = randomUUID();
   const markerPath = join(before.userData, 'upgrade-acceptance-data.txt');
   await writeFile(markerPath, marker);
-  await page.reload();
-  await page.waitForFunction(() => typeof window.kimiDesktop?.getUpdateStatus === 'function');
   await page.evaluate(() => {
     window.acceptanceStatuses = [];
     window.kimiDesktop.onUpdateStatus((status) => window.acceptanceStatuses.push(status));
@@ -217,6 +215,8 @@ try {
   assert.equal(after.theme, 'dark');
   assert.equal(await readFile(markerPath, 'utf8'), marker);
   assert.equal(JSON.parse(await readFile(uiState, 'utf8')).onboarded, true);
+  await expect(page.locator('body')).toContainText('Chat', { timeout: 60_000 });
+  await expect(page.locator('.wizard')).toBeHidden();
   await page.screenshot({ path: join(evidenceDir, '03-updated-application.png') });
   assert.ok(report.downloads.some((download) => download.name === `YunyanWork-${candidate.version}${suffix}`));
   report.passed = true;
