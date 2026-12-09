@@ -251,6 +251,26 @@ describe('shared research entry integration', () => {
     expect(openSettings).toHaveBeenCalledTimes(2);
   });
 
+  it.each(['错误粘贴内容', '   '])('keeps saved credentials and reports invalid settings before testing the connection: %s', async (invalidKey) => {
+    const saved = JSON.stringify({ baseUrl: 'https://example.test', apiKey: 'SAVED_API_KEY' });
+    localStorage.setItem('yunyan.kha.config', saved);
+    const fetchImpl = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchImpl);
+    app = createApp(YunyanSettingsSection);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const apiKey = host.querySelector<HTMLInputElement>('.connection-settings input[type="password"]')!;
+    apiKey.value = invalidKey;
+    apiKey.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLFormElement>('.connection-settings')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent)
+      .toContain(invalidKey.trim() ? 'KIMI_API_KEY 包含非法字符' : '请填写 KIMI_API_KEY'));
+    expect(localStorage.getItem('yunyan.kha.config')).toBe(saved);
+    expect(useKhaChat().apiKey.value).toBe('SAVED_API_KEY');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(host.querySelector('.connection-result')).toBeNull();
+  });
+
   it('updates the mounted Chat from General settings, reports real catalog counts and restores defaults', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'ENV_API_KEY');
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
@@ -467,6 +487,95 @@ describe('shared research entry integration', () => {
     expect(useWorkMode().appMode.value).toBe('chat');
   });
 
+  it('refreshes mounted experts after configuration and clears old load errors after another entry succeeds', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ items: [{ id: 'expert', name: '云端专家' }] }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = useKhaChat();
+    app = createApp(ExpertsHubView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+    expect(host.textContent).toContain('配置 KHA 连接后查看云端专家');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' })).toBe(true);
+    await vi.waitFor(() => expect(host.querySelectorAll('.expert-card')).toHaveLength(1));
+    expect(host.textContent).not.toContain('配置 KHA 连接后查看云端专家');
+    fetchImpl.mockRejectedValue(new Error('offline'));
+    host.querySelector<HTMLButtonElement>('.hub-heading button')!.click();
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('offline'));
+    fetchImpl.mockImplementation(async () => Response.json({ items: [{ id: 'expert', name: '云端专家' }] }));
+    await chat.refreshAgents();
+    await nextTick();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelectorAll('.expert-card')).toHaveLength(1);
+    chat.error.value = '会话发送失败';
+    await nextTick();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    chat.resetConfigToDefault();
+    await nextTick();
+    expect(host.textContent).toContain('配置 KHA 连接后查看云端专家');
+    expect(host.querySelectorAll('.expert-card')).toHaveLength(0);
+  });
+
+  it.each(['plugins', 'skills'] as const)('keeps %s configuration, authentication and loading states in sync through the App route', async (kind) => {
+    const label = kind === 'plugins' ? '插件' : '技能';
+    const resource = kind === 'plugins' ? 'Plugins' : 'Skills';
+    let failure = '';
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const path = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
+      if (failure === 'offline') throw new Error('offline');
+      if (failure === 'unauthorized') return new Response('unauthorized', { status: 401 });
+      if (failure === 'other' && path.endsWith('/environments')) return new Response('unavailable', { status: 503 });
+      return Response.json({ items: [{ id: 'resource', name: '云端资源', categories: ['finance', 'business_finance'] }] });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = useKhaChat();
+    const catalog = useKhaCatalog();
+    const mode = useWorkMode();
+    mode.setAppMode('chat');
+    mode.setNavTab(kind);
+    const templates = appSource.match(/<(?:PluginsHubView|SkillsHubView)\b[\s\S]*?\/>/g)!;
+    app = createApp({
+      components: { PluginsHubView, SkillsHubView },
+      setup: () => ({ ...mode, catalog, khaChat: chat, showSettings: ref(false) }),
+      render: compile(templates.join('\n')),
+    });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await catalog.loadCatalog();
+    await nextTick();
+    expect(host.querySelector('.hub-state')?.textContent).toContain('配置 KHA 连接');
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' })).toBe(true);
+    const card = kind === 'plugins' ? '.plugin-card' : '.skill-card';
+    await vi.waitFor(() => expect(host.querySelectorAll(card)).toHaveLength(1));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('.hub-state')).toBeNull();
+    failure = 'other';
+    await catalog.loadCatalog(true);
+    await nextTick();
+    expect(catalog.error.value).toContain('Environments');
+    expect(host.querySelectorAll(card)).toHaveLength(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    failure = 'offline';
+    await catalog.loadCatalog(true);
+    await nextTick();
+    expect(host.querySelector('.hub-state')?.textContent).toContain(`${label}列表加载失败`);
+    expect(host.querySelector('.hub-state')?.textContent).not.toContain('配置 KHA 连接');
+    expect(host.querySelector<HTMLButtonElement>('.heading-actions button')?.disabled).toBe(false);
+    failure = 'unauthorized';
+    await catalog.loadCatalog(true);
+    await nextTick();
+    expect(host.querySelector('.hub-state')?.textContent).toContain('KHA 认证失败');
+    failure = '';
+    host.querySelector<HTMLButtonElement>('.heading-actions button')!.click();
+    await vi.waitFor(() => expect(host.querySelectorAll(card)).toHaveLength(1));
+    expect(catalog.resourceErrors.value[resource]).toBe('');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.querySelector('.hub-state')).toBeNull();
+  });
+
   it('shows every cloud expert, resolves details and starts a fresh conversation with the draft preserved', async () => {
     const chat = useKhaChat();
     chat.apiKey.value = 'YOUR_API_KEY';
@@ -541,9 +650,9 @@ describe('shared research entry integration', () => {
     app = createApp({ render: () => mode.navTab.value === 'experts'
       ? h(ExpertsHubView)
       : mode.navTab.value === 'plugins'
-        ? h(PluginsHubView, { plugins: catalog.plugins.value, connected: true, onUsePluginPrompt: useResource })
+        ? h(PluginsHubView, { plugins: catalog.plugins.value, connected: true, configured: true, onUsePluginPrompt: useResource })
         : mode.navTab.value === 'skills'
-          ? h(SkillsHubView, { skills: catalog.skills.value, connected: true, onUseSkillPrompt: useResource })
+          ? h(SkillsHubView, { skills: catalog.skills.value, connected: true, configured: true, onUseSkillPrompt: useResource })
           : null,
     });
     app.use(createKimiI18n({ locale: 'zh' }));
@@ -878,6 +987,7 @@ describe('shared research entry integration', () => {
   });
 
   it('hands skill prompts to Chat, task prompts to Work and shows cloud catalog errors in Chat', async () => {
+    useKhaChat().apiKey.value = 'YOUR_API_KEY';
     const catalog = useKhaCatalog();
     catalog.plugins.value = [{ id: 'plugin-1', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] }];
     catalog.skills.value = [{ id: 'skill-1', name: 'valuation', display_name: '估值分析', categories: ['business_finance'] }];
@@ -948,7 +1058,7 @@ describe('shared research entry integration', () => {
     await nextTick();
     host.querySelector<HTMLButtonElement>('.plugins-hub .heading-actions button')!.click();
     expect(loadCatalog).toHaveBeenLastCalledWith(true);
-    catalog.error.value = '目录请求失败';
+    catalog.resourceErrors.value.Plugins = '目录请求失败';
     await nextTick();
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('目录请求失败');
     catalog.loading.value = true;
@@ -956,6 +1066,7 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.plugins-hub')?.getAttribute('aria-busy')).toBe('true');
     catalog.loading.value = false;
     connected.value = false;
+    useKhaChat().apiKey.value = '';
     for (const tab of ['plugins', 'skills'] as const) {
       mode.setAppMode('chat');
       mode.setNavTab(tab);
@@ -972,6 +1083,8 @@ describe('shared research entry integration', () => {
     ['plugins', '插件', '[aria-label="立即调用 Wind 数据"]', 'Wind 数据'],
     ['skills', '技能', '[aria-label="使用此技能：估值分析"]', '请使用「估值分析」技能帮我完成：'],
   ] as const)('hands %s prompts to cloud Chat through the App route without entering Work', async (tab, label, selector, prompt) => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ items: [] })));
+    useKhaChat().apiKey.value = 'YOUR_API_KEY';
     const mode = useWorkMode();
     mode.setAppMode('chat');
     const catalog = useKhaCatalog();

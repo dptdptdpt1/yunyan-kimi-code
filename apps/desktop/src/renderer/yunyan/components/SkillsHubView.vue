@@ -12,6 +12,7 @@ const props = withDefaults(defineProps<{
   loading?: boolean;
   error?: string;
   connected?: boolean;
+  configured: boolean;
 }>(), { loading: false, error: '', connected: false });
 
 const emit = defineEmits<{
@@ -71,7 +72,7 @@ function categoryLabel(skill: HubSkillItem): string {
       </div>
       <div class="heading-actions">
         <Badge :variant="connected ? 'success' : 'neutral'" dot>{{ connected ? 'KHA 已连接' : 'KHA 未连接' }}</Badge>
-        <Button variant="secondary" size="sm" icon="refresh" :loading="loading" :disabled="!connected" @click="emit('refresh')">刷新</Button>
+        <Button variant="secondary" size="sm" icon="refresh" :loading="loading" :disabled="!configured" @click="emit('refresh')">刷新</Button>
       </div>
     </header>
 
@@ -84,10 +85,11 @@ function categoryLabel(skill: HubSkillItem): string {
 
     <div v-if="error" class="hub-error" role="alert"><Icon name="microscope" size="sm" /><span>{{ error }}</span></div>
     <div v-if="loading" class="hub-state" role="status"><Spinner size="lg" /><h2>正在加载技能</h2><p>正在获取 KHA 官方技能列表…</p></div>
-    <div v-else-if="!connected" class="hub-state">
+    <div v-else-if="!configured" class="hub-state">
       <span class="state-icon"><Icon name="microscope" size="lg" /></span><h2>开启专业技能库</h2><p>配置 KHA 连接后，发现并使用云端官方技能。</p>
       <Button variant="secondary" icon="settings" @click="emit('openSettings')">配置 KHA 连接</Button>
     </div>
+    <div v-else-if="/KHA 401\b/.test(error)" class="hub-state"><h2>KHA 认证失败</h2><p>请检查 API Key 后重新加载。</p><Button variant="secondary" @click="emit('openSettings')">检查 KHA 配置</Button></div>
     <div v-else-if="error" class="hub-state"><h2>技能列表加载失败</h2><p>请检查连接配置后重新刷新。</p><Button variant="secondary" @click="emit('refresh')">重新加载</Button></div>
     <template v-else-if="visibleSkills.length">
       <p class="result-count" role="status">{{ visibleSkills.length }} 项技能</p>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Button, Dialog, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
 import type { KhaAgent } from '../../api/khaClient';
@@ -15,7 +15,7 @@ const { setNavTab, openCatalogResource } = useWorkMode();
 const { rankedAgents, featuredAgents, childAgentIds } = useKhaExperts();
 const search = ref('');
 const detailId = ref('');
-const loadError = ref('');
+const loadError = chat.agentsError;
 const detail = computed(() => chat.agents.value.find((agent) => agent.id === detailId.value));
 const detailOpen = computed({ get: () => Boolean(detail.value), set: (open: boolean) => { if (!open) detailId.value = ''; } });
 const busy = computed(() => chat.sending.value || chat.loadingHistory.value);
@@ -25,11 +25,7 @@ const visibleAgents = computed(() => {
 });
 const model = computed(() => typeof detail.value?.model === 'string' ? detail.value.model : detail.value?.model?.id);
 
-async function refresh() {
-  loadError.value = '';
-  await chat.refreshAgents();
-  loadError.value = chat.error.value;
-}
+const refresh = chat.refreshAgents;
 
 function openBinding(kind: 'plugins' | 'skills', id: string, version?: string) {
   detailId.value = '';
@@ -46,9 +42,9 @@ function startConversation(agent: KhaAgent) {
   emit('startConversation', agent.id);
 }
 
-onMounted(() => {
-  if (!chat.agents.value.length && !chat.loadingAgents.value) void refresh();
-});
+watch(chat.configRevision, () => {
+  if (chat.apiKey.value && !chat.agents.value.length && !chat.loadingAgents.value) void refresh();
+}, { immediate: true });
 </script>
 
 <template>
@@ -64,7 +60,7 @@ onMounted(() => {
     <div class="catalog-scroll"><div class="catalog-content">
       <header class="hub-heading">
         <div class="heading-copy"><h1>专家</h1><p>选择适合的专家，开始你的研究与创作</p></div>
-        <Button variant="secondary" size="sm" :disabled="chat.loadingAgents.value" @click="refresh">刷新</Button>
+        <Button variant="secondary" size="sm" :disabled="!chat.apiKey.value || chat.loadingAgents.value" @click="refresh">刷新</Button>
       </header>
       <div class="expert-toolbar">
         <span role="status">{{ visibleAgents.length }} 位专家</span>
@@ -74,6 +70,7 @@ onMounted(() => {
       <p v-if="busy" class="busy-hint" role="status">当前对话正在处理，请结束后再开始专家对话。</p>
       <div v-if="chat.loadingAgents.value" class="hub-state" role="status"><Spinner size="lg" /><p>正在加载专家…</p></div>
       <div v-else-if="!chat.apiKey.value" class="hub-state"><p>配置 KHA 连接后查看云端专家</p><Button variant="secondary" @click="emit('openSettings')">配置 KHA 连接</Button></div>
+      <div v-else-if="/KHA 401\b/.test(loadError)" class="hub-state"><p>KHA 认证失败，请检查连接配置。</p><Button variant="secondary" @click="emit('openSettings')">检查 KHA 配置</Button></div>
       <ul v-else-if="visibleAgents.length" class="expert-grid">
         <li v-for="agent in visibleAgents" :key="agent.id" class="expert-card">
           <div class="card-heading">

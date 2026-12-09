@@ -2802,8 +2802,9 @@ function openPr(url: string): void {
       class="yunyan-main"
       :plugins="catalog.plugins.value"
       :loading="catalog.loading.value"
-      :error="catalog.error.value"
-      :connected="catalog.connected.value"
+      :error="catalog.resourceErrors.value.Plugins"
+      :connected="catalog.connected.value && !catalog.resourceErrors.value.Plugins"
+      :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
       @use-plugin-prompt="(prompt) => {
         setNavTab('chat');
@@ -2822,8 +2823,9 @@ function openPr(url: string): void {
       class="yunyan-main"
       :skills="catalog.skills.value"
       :loading="catalog.loading.value"
-      :error="catalog.error.value"
-      :connected="catalog.connected.value"
+      :error="catalog.resourceErrors.value.Skills"
+      :connected="catalog.connected.value && !catalog.resourceErrors.value.Skills"
+      :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
       @use-skill-prompt="(prompt) => {
         setNavTab('chat');

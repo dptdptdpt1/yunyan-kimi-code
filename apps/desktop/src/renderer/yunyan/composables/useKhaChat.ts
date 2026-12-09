@@ -102,6 +102,7 @@ function createKhaChat() {
   const draft = ref('');
   const artifacts = ref<KhaArtifact[]>([]);
   const loadingAgents = ref(false);
+  const agentsError = ref('');
   const sending = ref(false);
   const error = ref('');
   let activeController: AbortController | undefined;
@@ -299,6 +300,7 @@ function createKhaChat() {
     sessions.value = [];
     agentsController = undefined;
     loadingAgents.value = false;
+    agentsError.value = '';
     startNewSession();
     sessionCache.clear();
     const cfg = readKhaConfig();
@@ -314,6 +316,7 @@ function createKhaChat() {
     try {
       const next = { baseUrl: cfg.baseUrl.trim(), apiKey: cfg.apiKey.trim() };
       if (!next.baseUrl) throw new Error('请填写 KHA Base URL');
+      if (!next.apiKey) throw new Error('请填写 KIMI_API_KEY');
       createKhaClient(next);
       localStorage.setItem(KHA_CONFIG_KEY, JSON.stringify(next));
       configRevision.value += 1;
@@ -342,6 +345,7 @@ function createKhaChat() {
     const controller = new AbortController();
     agentsController = controller;
     loadingAgents.value = true;
+    agentsError.value = '';
     error.value = '';
     try {
       const client = createKhaClient({
@@ -365,7 +369,10 @@ function createKhaChat() {
           ?? result[0]?.id ?? '';
       }
     } catch (reason) {
-      if (!controller.signal.aborted) error.value = errorText(reason);
+      if (!controller.signal.aborted) {
+        agentsError.value = errorText(reason);
+        error.value = agentsError.value;
+      }
     } finally {
       if (agentsController === controller) {
         loadingAgents.value = false;
@@ -599,6 +606,6 @@ function createKhaChat() {
   return {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession,
-    loadingAgents, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
+    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
   };
 }

@@ -238,6 +238,10 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
 }
 
 export function createKhaClient(config: KhaClientConfig) {
+  const apiKey = config.apiKey.trim();
+  if (apiKey && !/^[\x21-\x7E]+$/.test(apiKey)) {
+    throw new Error('KIMI_API_KEY 包含非法字符。请粘贴有效密钥，不要包含中文、全角符号、空格或换行。');
+  }
   const baseUrl = (config.baseUrl.trim() || KHA_DEFAULT_BASE_URL).replace(/\/+$/, '');
   const url = new URL(baseUrl);
   if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
@@ -252,9 +256,9 @@ export function createKhaClient(config: KhaClientConfig) {
   const requestBaseUrl = desktopProxy || devProxy ? `${window.location.origin}/__kha` : baseUrl;
 
   async function request(path: string, init: RequestInit = {}) {
-    if (!config.apiKey.trim()) throw new Error('请先配置 KIMI_API_KEY');
+    if (!apiKey) throw new Error('请先配置 KIMI_API_KEY');
     const headers = new Headers(init.headers);
-    headers.set('Authorization', `Bearer ${config.apiKey.trim()}`);
+    headers.set('Authorization', `Bearer ${apiKey}`);
     headers.set('kimi-api-version', config.apiVersion ?? '2026-09-01-beta');
     headers.set('Content-Type', 'application/json');
     if (desktopProxy) headers.set('x-kimi-kha-proxy', '1');

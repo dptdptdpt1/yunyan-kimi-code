@@ -7,6 +7,7 @@ const skills = ref<KhaSkill[]>([]);
 const environments = ref<KhaEnvironment[]>([]);
 const loading = ref(false);
 const error = ref('');
+const resourceErrors = ref({ Agents: '', Plugins: '', Skills: '', Environments: '' });
 const reachedServer = ref(false);
 const connected = computed(() => reachedServer.value);
 const financeAgents = computed(() => agents.value
@@ -31,6 +32,7 @@ function resetCatalog(): void {
   environments.value = [];
   loading.value = false;
   error.value = '';
+  resourceErrors.value = { Agents: '', Plugins: '', Skills: '', Environments: '' };
   reachedServer.value = false;
 }
 
@@ -43,6 +45,7 @@ function loadCatalog(force = false): Promise<void> {
   } catch (reason) {
     resetCatalog();
     error.value = reason instanceof Error ? reason.message : String(reason);
+    resourceErrors.value = { Agents: error.value, Plugins: error.value, Skills: error.value, Environments: error.value };
     return Promise.resolve();
   }
   const nextKey = JSON.stringify([config.baseUrl, config.apiKey]);
@@ -64,13 +67,14 @@ function loadCatalog(force = false): Promise<void> {
   loaded = false;
   loading.value = true;
   error.value = '';
+  resourceErrors.value = { Agents: '', Plugins: '', Skills: '', Environments: '' };
   const client = createKhaClient({
     ...config, signal: controller.signal,
   });
   pending = (async () => {
     const failures: string[] = [];
     let successful = 0;
-    async function load<T>(label: string, request: Promise<T[]>, target: { value: T[] }) {
+    async function load<T>(label: keyof typeof resourceErrors.value, request: Promise<T[]>, target: { value: T[] }) {
       try {
         const items = await request;
         if (controller.signal.aborted) return;
@@ -80,7 +84,8 @@ function loadCatalog(force = false): Promise<void> {
       } catch (reason) {
         if (controller.signal.aborted) return;
         target.value = [];
-        failures.push(`${label}：${reason instanceof Error ? reason.message : String(reason)}`);
+        resourceErrors.value[label] = `${label}：${reason instanceof Error ? reason.message : String(reason)}`;
+        failures.push(resourceErrors.value[label]);
         error.value = failures.join('\n');
         throw reason;
       }
@@ -103,7 +108,7 @@ function loadCatalog(force = false): Promise<void> {
 
 export function useKhaCatalog() {
   return {
-    agents, plugins, skills, environments, loading, error, connected,
+    agents, plugins, skills, environments, loading, error, resourceErrors, connected,
     financeAgents, financePlugins, productivityPlugins, loadCatalog,
   };
 }

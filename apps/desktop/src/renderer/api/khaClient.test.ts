@@ -301,6 +301,20 @@ describe('KHA client HTTP contract', () => {
     expect(() => createKhaClient({ baseUrl: 'file:///tmp', apiKey: 'YOUR_API_KEY' })).toThrow('HTTP(S)');
     expect(fetchImpl).not.toHaveBeenCalled();
   });
+
+  it.each(['错误粘贴内容', 'KEY，VALUE', 'KEY VALUE', 'KEY\nVALUE', 'KEY\tVALUE', 'KEY\u200bVALUE', 'KEY\u0000VALUE', 'KEY\u007fVALUE'])('rejects invalid credential characters without exposing the key: %s', (apiKey) => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    expect(() => createKhaClient({ baseUrl: 'https://example.test', apiKey, fetchImpl }))
+      .toThrow('KIMI_API_KEY 包含非法字符。请粘贴有效密钥，不要包含中文、全角符号、空格或换行。');
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  it('trims surrounding whitespace from valid credentials', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ items: [] }));
+    const client = createKhaClient({ baseUrl: 'https://example.test', apiKey: ' \nYOUR_API_KEY\t ', fetchImpl });
+    await client.listAgents();
+    expect(new Headers(fetchImpl.mock.calls[0]![1]?.headers).get('Authorization')).toBe('Bearer YOUR_API_KEY');
+  });
 });
 
 describe('KHA incremental SSE', () => {
