@@ -1,4 +1,8 @@
-# Kimi Code CLI
+# Yunyan Work
+
+An independent desktop adaptation of Kimi Code. This repository is not an official Moonshot AI distribution. Desktop packages and updates use [this repository's Releases](https://github.com/dptdptdpt1/yunyan-kimi-code/releases); see the [release guide](apps/desktop/RELEASING.md) for setup and current platform support. The following sections describe the upstream CLI.
+
+## Kimi Code CLI
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Docs](https://img.shields.io/badge/docs-online-blue)](https://moonshotai.github.io/kimi-code/en/) <br>
 [Documentation](https://moonshotai.github.io/kimi-code/en/) · [Issues](https://github.com/MoonshotAI/kimi-code/issues) · [中文](README.zh-CN.md)

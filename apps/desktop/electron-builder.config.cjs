@@ -129,8 +129,9 @@ module.exports = {
     ? null
     : [
         {
-          provider: 'generic',
-          url: 'https://code.kimi.com/kimi-code/desktop/',
+          provider: 'github',
+          owner: 'dptdptdpt1',
+          repo: 'yunyan-kimi-code',
           channel: canary ? 'canary' : 'latest',
         },
       ],

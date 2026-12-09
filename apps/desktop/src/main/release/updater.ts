@@ -4,10 +4,9 @@ import { autoUpdater } from 'electron-updater';
 
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
-import { fetchConfiguredUpdateChannel } from './configuredChannel';
 import { isPreviewVersion } from './release-channel';
 import { isPrPreviewActive } from './pr-preview-runtime';
-import { refreshServerRegion, serverRegionProfile, whenServerRegionSource } from '../server/region';
+import { whenServerRegionSource } from '../server/region';
 import { isUpdateAutoDownloadEnabled, setUpdateAutoDownloadEnabled } from '../app/ui-state';
 import { markQuitting, sendToRenderer } from '../window/window-registry';
 import { trackDesktopEvent } from '../diagnostics/track';
@@ -527,8 +526,10 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   };
 }
 
-function releaseNotesBase(): string {
-  return `${serverRegionProfile().cdnBase}/desktop/`;
+const RELEASE_REPOSITORY = { owner: 'dptdptdpt1', repo: 'yunyan-kimi-code' };
+
+function releaseNotesBase(version: string): string {
+  return `https://github.com/${RELEASE_REPOSITORY.owner}/${RELEASE_REPOSITORY.repo}/releases/download/v${encodeURIComponent(version)}/`;
 }
 
 export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> {
@@ -536,7 +537,7 @@ export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> 
   await Promise.all(
     (['zh', 'en'] as const).map(async (lang) => {
       try {
-        const response = await net.fetch(`${releaseNotesBase()}binaries/${version}/changelog.${lang}.md`);
+        const response = await net.fetch(`${releaseNotesBase(version)}changelog.${lang}.md`);
         if (response.ok) {
           notes[lang] = await response.text();
         }
@@ -549,19 +550,16 @@ export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> 
 let controller: UpdateController | null = null;
 
 export function initAutoUpdater(restart: UpdateRestartDeps): void {
-  if (isPreviewVersion(app.getVersion()) || isPrPreviewActive()) {
+  if (!app.isPackaged || isPreviewVersion(app.getVersion()) || isPrPreviewActive()) {
     return;
   }
-  const versionChannel = updateChannelFromVersion(app.getVersion());
-  let channel = versionChannel;
-  let channelResolved = false;
-  if (channel === 'canary') autoUpdater.allowPrerelease = true;
+  const channel = updateChannelFromVersion(app.getVersion());
+  autoUpdater.allowPrerelease = channel === 'canary';
   autoUpdater.allowDowngrade = false;
+  autoUpdater.setFeedURL({ provider: 'github', ...RELEASE_REPOSITORY, channel });
   const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
-  autoUpdater.isUpdateSupported = (info) => {
-    const expectedVersionChannel = channel === 'canary' ? 'canary' : 'latest';
-    return updateChannelFromVersion(info.version) === expectedVersionChannel && isSupported(info);
-  };
+  autoUpdater.isUpdateSupported = (info) =>
+    updateChannelFromVersion(info.version) === channel && isSupported(info);
   controller = startAutoUpdater({
     updater: autoUpdater,
     send: (status) => sendToRenderer(IPC.updateStatus, status),
@@ -571,24 +569,7 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
       resolvedChannel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
     autoDownload: isUpdateAutoDownloadEnabled(),
     fetchNotes: fetchReleaseNotes,
-    resolveFeedUrl: async () => {
-      const region = await refreshServerRegion();
-      return `${serverRegionProfile(region).cdnBase}/desktop/`;
-    },
-    updateChannel: versionChannel,
-    resolveUpdateChannel: versionChannel === 'latest'
-      ? async () => {
-          try {
-            const configured = await fetchConfiguredUpdateChannel();
-            channel = configured === 'canary' || configured === 'stable' ? configured : 'latest';
-            if (channel === 'canary') autoUpdater.allowPrerelease = true;
-            channelResolved = true;
-            return channel;
-          } catch {
-            return channelResolved ? channel : null;
-          }
-        }
-      : undefined,
+    updateChannel: channel,
   });
 }
 

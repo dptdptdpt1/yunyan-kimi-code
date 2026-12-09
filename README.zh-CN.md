@@ -1,4 +1,8 @@
-# Kimi Code CLI
+# 云研 Work
+
+基于 Kimi Code 的独立桌面改造项目，不是 Moonshot AI 官方发行版。桌面安装包及更新使用[本仓库 Releases](https://github.com/dptdptdpt1/yunyan-kimi-code/releases)，发布配置与支持范围见[发布说明](apps/desktop/RELEASING.zh-CN.md)。以下内容为上游 CLI 介绍。
+
+## Kimi Code CLI
 
 [![License](https://img.shields.io/badge/license-MIT-blue)](LICENSE) [![Docs](https://img.shields.io/badge/docs-online-blue)](https://moonshotai.github.io/kimi-code/zh/)
 

@@ -711,8 +711,8 @@ describe('fetchReleaseNotes (production fetch)', () => {
     );
 
     const notes = await fetchReleaseNotes('1.2.3');
-    expect(netFetchMock).toHaveBeenCalledWith('https://code.kimi.com/kimi-code/desktop/binaries/1.2.3/changelog.zh.md');
-    expect(netFetchMock).toHaveBeenCalledWith('https://code.kimi.com/kimi-code/desktop/binaries/1.2.3/changelog.en.md');
+    expect(netFetchMock).toHaveBeenCalledWith('https://github.com/dptdptdpt1/yunyan-kimi-code/releases/download/v1.2.3/changelog.zh.md');
+    expect(netFetchMock).toHaveBeenCalledWith('https://github.com/dptdptdpt1/yunyan-kimi-code/releases/download/v1.2.3/changelog.en.md');
     expect(notes).toEqual({ zh: '- 中文' });
   });
 
