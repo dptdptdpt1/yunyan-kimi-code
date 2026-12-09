@@ -5644,6 +5644,15 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   expect(JSON.stringify(await kap.turns(source.id))).toContain('widget_view');
   expect(JSON.stringify(await kap.turns(source.id))).toContain(widget.id);
   const placements = (await list()).canvases.map(canvas => canvas.placements[0]!);
+  await action({ operation: 'update_placement', canvas_id: 'board-a', mount_id: placements[0]!.id, layout: { mode: 'grid', x: 4, y: 5, w: 6, h: 9 } });
+  await action({ operation: 'update_placement', canvas_id: 'board-b', mount_id: placements[1]!.id, layout: { mode: 'free', x: 120, y: 160, w: 420, h: 320 } });
+  await expect(action({ operation: 'update_placement', canvas_id: 'board-a', mount_id: placements[0]!.id, layout: { mode: 'grid', x: 10, y: 0, w: 6, h: 9 } })).rejects.toThrow();
+  await action({ operation: 'ensure_canvas', canvas_id: 'untitled', title: 'Untitled', untitled: true });
+  await action({ operation: 'place_widget', canvas_id: 'untitled', widget_id: widget.id });
+  expect((await list()).canvases.find(canvas => canvas.id === 'untitled')).toMatchObject({ title: 'Interactive counter', untitled: false });
+  await action({ operation: 'rename_widget', widget_id: widget.id, title: 'Study counter' });
+  expect((await list()).canvases[0]!.title).toBe('Board A');
+
   expect(placements[0]!.widget_id).toBe(placements[1]!.widget_id);
   expect(placements[0]!.id).not.toBe(placements[1]!.id);
   await action({ operation: 'save_input', widget_id: widget.id, input: { count: 2 } });
@@ -5666,6 +5675,17 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   expect(restored.widgets[0]).toMatchObject({ id: widget.id, input: { count: 2 }, html_revision: 2 });
   expect(restored.canvases[0]!.placements[0]!.view_state).toEqual({ tab: 'details' });
   expect(restored.canvases[1]!.placements[0]!.view_state).toEqual({});
+  expect(restored.canvases[0]!.placements[0]!.layout).toEqual({ mode: 'grid', x: 4, y: 5, w: 6, h: 9 });
+  expect(restored.canvases[1]!.placements[0]!.layout).toEqual({ mode: 'free', x: 120, y: 160, w: 420, h: 320 });
+  const beforeTidy = await list();
+  await action({ operation: 'tidy_canvas', canvas_id: 'board-a' });
+  const afterTidy = await list();
+  expect(afterTidy.canvases[0]!.placements[0]).toEqual({ ...beforeTidy.canvases[0]!.placements[0], layout: { mode: 'grid', x: 0, y: 0, w: 6, h: 9 } });
+  expect(afterTidy.widgets).toEqual(beforeTidy.widgets);
+  expect(afterTidy.bindings).toEqual(beforeTidy.bindings);
+  await action({ operation: 'tidy_canvas', canvas_id: 'board-b' });
+  expect((await list()).canvases[1]!.placements[0]!.layout).toEqual({ mode: 'grid', x: 0, y: 0, w: 5, h: 8 });
+
   expect(restored.sessions).toContainEqual({ session_id: source.id, canvas_id: 'board-a' });
   const taskNow = async () => (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
   const runWithArtifact = async (hold: string, artifact: unknown, input?: Record<string, unknown>) => {

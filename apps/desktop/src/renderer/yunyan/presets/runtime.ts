@@ -119,6 +119,7 @@ export function presetRuntime(config: PresetRuntimeConfig): void {
         inputListeners.forEach(callback => callback());
       }
       if (config.asset) {
+        if (typeof response.title === 'string') widget.title = response.title;
         const data = response.data === undefined ? {} : { main: response.data };
         if (JSON.stringify(widget.data) !== JSON.stringify(data)) { widget.data = data; dataListeners.forEach(callback => callback(widget.data)); }
         if (typeof response.status === 'string' && widget.status !== response.status) { widget.status = response.status; statusListeners.forEach(callback => callback(widget.status)); }
@@ -146,6 +147,9 @@ export function presetRuntime(config: PresetRuntimeConfig): void {
     else if (event instanceof ErrorEvent) report(event.message);
   }, true);
   window.addEventListener('unhandledrejection', event => report(event.reason));
+  const updateSizeTier = () => { document.documentElement.dataset.daimonSizeTier = innerWidth < 300 || innerHeight < 220 ? 'compact' : innerWidth >= 760 && innerHeight >= 500 ? 'expanded' : 'regular'; };
+  window.addEventListener('resize', updateSizeTier);
+  updateSizeTier();
   if (config.autoSubmit) document.addEventListener('DOMContentLoaded', () => { void widget.emit('submit'); }, { once: true });
   if (config.persistent) document.addEventListener('DOMContentLoaded', () => {
     const measure = () => parent.postMessage({ type: 'kimi-preset-size', token: config.token, height: Math.ceil(document.body.scrollHeight) }, '*');

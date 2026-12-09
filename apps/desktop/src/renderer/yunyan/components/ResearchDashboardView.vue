@@ -127,18 +127,20 @@ const focusedId = ref<string | null>(null);
 const showPresets = ref(false);
 const showPrompt = ref(false);
 const prompt = ref('');
-const gridVisible = ref(false);
+const organizing = ref(false);
+const layoutStatus = ref('');
 const expandedBoard = ref(false);
 const financeRefresh = ref(0);
 const promptPlaceholder = '结合你的技能，用易懂的话介绍能搭建的「小组件」和「小组件任务」。先问我几个问题、确认具体需求后，再搭建一个放进新「看板」';
 const toolbarButtons = [
   { id: 'edit', label: '编辑看板', path: 'm4 15 1-4L14 2l4 4-9 9-5 1Zm8-11 4 4M4 19h14' },
-  { id: 'grid', label: '切换网格辅助线', path: 'M3 3h14v14H3zM3 8h14M3 12h14M8 3v14M12 3v14' },
+  { id: 'grid', label: '整理看板', path: 'M3 3h14v14H3zM3 8h14M3 12h14M8 3v14M12 3v14' },
   { id: 'refresh', label: '刷新看板', path: 'M17 7a7 7 0 1 0 0 7M17 2v5h-5' },
   { id: 'expand', label: '展开看板', path: 'M4 9V4h5M16 11v5h-5' },
   { id: 'more', label: '更多看板操作', path: 'M4 10h.1M10 10h.1M16 10h.1' },
 ];
 watch(activeBoardId, () => {
+  layoutStatus.value = '';
   closeWidgetMenu();
   closeBoardMenu();
   showPrompt.value = !activeBoardPreset.value && visibleDashboards.value.length === 0;
@@ -148,7 +150,7 @@ async function createBoard(): Promise<void> {
   const board = addBoard();
   prompt.value = promptPlaceholder;
   showPrompt.value = true;
-  try { await work.act({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name }); } catch (cause) { boardActionError.value = cause instanceof Error ? cause.message : String(cause); }
+  try { await work.act({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name, untitled: true }); } catch (cause) { boardActionError.value = cause instanceof Error ? cause.message : String(cause); }
 }
 function submitPrompt(): void {
   const text = prompt.value.trim();
@@ -156,9 +158,14 @@ function submitPrompt(): void {
   createWidget(text);
   prompt.value = '';
 }
+async function organize(): Promise<void> {
+  if (!activeBoardId.value || organizing.value) return;
+  organizing.value = true;
+  try { boardActionError.value = ''; await work.act({ operation: 'tidy_canvas', canvas_id: activeBoardId.value }); layoutStatus.value = '已整理'; } catch (cause) { boardActionError.value = cause instanceof Error ? cause.message : String(cause); } finally { organizing.value = false; }
+}
 function toolbarAction(id: string, event: MouseEvent): void {
   if (id === 'edit') showPrompt.value = !showPrompt.value;
-  if (id === 'grid') gridVisible.value = !gridVisible.value;
+  if (id === 'grid') void organize();
   if (id === 'refresh') void refreshBoard();
   if (id === 'expand') expandedBoard.value = !expandedBoard.value;
   if (id === 'more') void toggleBoardMenu(event, 'right');
@@ -280,7 +287,7 @@ onBeforeUnmount(() => {
     </nav>
     <p v-if="boardActionError" role="alert">{{ boardActionError }}</p>
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
-    <div id="active-board-panel" class="board-content" :class="{ 'show-grid': gridVisible }" :role="embedded ? 'region' : 'tabpanel'" :aria-label="embedded ? activeBoardName : undefined" :aria-labelledby="embedded ? undefined : `tab-${activeBoardId}`">
+    <div id="active-board-panel" class="board-content" :role="embedded ? 'region' : 'tabpanel'" :aria-label="embedded ? activeBoardName : undefined" :aria-labelledby="embedded ? undefined : `tab-${activeBoardId}`">
       <OriginalPresetBoard v-if="activeBoardPreset" :preset="activeBoardPreset" :refresh-token="financeRefresh" @open-board="openPresetBoard" @create-with-prompt="createWidget" />
       <div v-if="pendingTasks.length" class="board-tasks" aria-label="看板生成任务">
         <article v-for="task in pendingTasks" :key="task.sessionId" class="board-task">
@@ -343,7 +350,7 @@ onBeforeUnmount(() => {
         <button v-for="preset in presets" :key="preset.title" type="button" @click="createWidget(preset.prompt)"><strong>{{ preset.title }}</strong><span>{{ preset.description }}</span></button>
         <button type="button" @click="setActiveBoard('onboarding')">浏览看板模板 <span>从一个喜欢的模板开始</span></button>
       </div>
-      <div class="floating-toolbar" role="toolbar" aria-label="看板工具栏"><button v-for="item in toolbarButtons" :key="item.id" type="button" :class="{ active: item.id === 'edit' && showPrompt }" :aria-label="item.id === 'expand' && expandedBoard ? '收起看板' : item.label" :title="item.label" :aria-pressed="item.id === 'edit' ? showPrompt : item.id === 'grid' ? gridVisible : item.id === 'expand' ? expandedBoard : item.id === 'more' ? boardMenuOpen : undefined" :disabled="item.id === 'refresh' && boardLoading" @click="toolbarAction(item.id, $event)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" :stroke-width="item.id === 'more' ? 2 : 1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="item.path" /></svg></button></div>
+      <span v-if="layoutStatus" role="status">{{ layoutStatus }}</span><div class="floating-toolbar" role="toolbar" aria-label="看板工具栏"><button v-for="item in toolbarButtons" :key="item.id" type="button" :class="{ active: item.id === 'edit' && showPrompt }" :aria-label="item.id === 'expand' && expandedBoard ? '收起看板' : item.label" :title="item.label" :aria-pressed="item.id === 'edit' ? showPrompt : item.id === 'expand' ? expandedBoard : item.id === 'more' ? boardMenuOpen : undefined" :disabled="(item.id === 'refresh' && boardLoading) || (item.id === 'grid' && (organizing || !assetCanvas?.placements.length))" @click="toolbarAction(item.id, $event)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" :stroke-width="item.id === 'more' ? 2 : 1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="item.path" /></svg></button></div>
       <form v-if="showPrompt" class="prompt-card" @submit.prevent="submitPrompt"><textarea v-model="prompt" :placeholder="promptPlaceholder" aria-label="描述你想搭建的小组件" rows="2" @keydown.enter.exact.prevent="!$event.isComposing && submitPrompt()" /><div class="prompt-footer"><button type="button" aria-label="选择小组件模板" @click="showPresets = !showPresets"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button><span class="prompt-hint">描述需求，让 Kimi 帮你搭建</span><button type="submit" class="send-prompt" aria-label="发送小组件需求" :disabled="!prompt.trim() || creating"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 15V5m-4 4 4-4 4 4" /></svg></button></div></form>
     </div>
   </section>

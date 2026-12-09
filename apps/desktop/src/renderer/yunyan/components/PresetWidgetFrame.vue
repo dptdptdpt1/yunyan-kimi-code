@@ -46,7 +46,7 @@ watch(() => `${props.board}/${props.widget.id}`, (namespace, _, onCleanup) => {
 function syncState(): void {
   try {
     const storage = props.assetId ? asset.value?.storage ?? {} : readPresetStorage(`${props.board}/${props.widget.id}`);
-    const state: unknown = JSON.parse(JSON.stringify({ type: 'kimi-preset-state', token, storage, input: asset.value?.input, data: asset.value?.data, status: asset.value?.status, viewState: placement.value?.view_state, theme: isDark.value ? 'dark' : 'light' }));
+    const state: unknown = JSON.parse(JSON.stringify({ type: 'kimi-preset-state', token, title: props.widget.title, storage, input: asset.value?.input, data: asset.value?.data, status: asset.value?.status, viewState: placement.value?.view_state, theme: isDark.value ? 'dark' : 'light' }));
     frame.value?.contentWindow?.postMessage(state, '*');
   } catch (cause) {
     error.value = `无法读取小组件数据：${String(cause)}`;

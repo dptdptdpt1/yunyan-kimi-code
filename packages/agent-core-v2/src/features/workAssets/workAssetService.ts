@@ -6,9 +6,24 @@ import { compileToolArgsValidator, validateToolArgs } from '@moonshot-ai/core/to
 import { createDecorator } from '#/_base/di/instantiation';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
-import { workAssetsSchema, assetObjectSchema, type WorkAssets, type WorkWidget, type WorkBinding, type AssetObject, type WorkAssetAction } from './workAssetTypes';
+import { workAssetsSchema, canvasSchema, placementSchema, layoutSchema, assetObjectSchema, type WorkAssets, type WorkWidget, type WorkBinding, type AssetObject, type WorkAssetAction } from './workAssetTypes';
+
+import { firstCanvasSpace, tidyCanvas } from './workCanvasLayout';
 
 const FILE = 'work-assets.json';
+const storedAssetsSchema = workAssetsSchema.extend({ canvases: canvasSchema.extend({ placements: placementSchema.extend({ layout: layoutSchema.optional() }).array() }).array() });
+function readAssets(raw: unknown): WorkAssets {
+  const stored = storedAssetsSchema.parse(raw ?? { widgets: [], canvases: [], bindings: [], sessions: [] });
+  return { ...stored, canvases: stored.canvases.map(canvas => {
+    const occupied = canvas.placements.flatMap(item => item.layout ? [item.layout] : []);
+    return { ...canvas, placements: canvas.placements.map(item => {
+      if (item.layout) return { ...item, layout: item.layout };
+      const layout = firstCanvasSpace(occupied, item.span * 6, 10);
+      occupied.push(layout);
+      return { ...item, layout };
+    }) };
+  }) };
+}
 export interface IWorkAssetService {
   readonly _serviceBrand: undefined;
   list(): Promise<WorkAssets>;
@@ -27,7 +42,7 @@ export class WorkAssetService implements IWorkAssetService {
 
   async list(): Promise<WorkAssets> {
     await this.queue;
-    return workAssetsSchema.parse(await this.docs.get('', FILE) ?? { widgets: [], canvases: [], bindings: [], sessions: [] });
+    return readAssets(await this.docs.get('', FILE));
   }
 
   private change<T>(mutate: (assets: WorkAssets) => T | Promise<T>): Promise<T> {
@@ -36,9 +51,9 @@ export class WorkAssetService implements IWorkAssetService {
       if (!path) throw new Error('当前存储不支持本地组件资产');
       const release = await lockfile.lock(path, { retries: { retries: 120, factor: 1, minTimeout: 50, maxTimeout: 200 }, stale: 5000, realpath: false });
       try {
-        const assets = workAssetsSchema.parse(await this.docs.get('', FILE) ?? { widgets: [], canvases: [], bindings: [], sessions: [] });
+        const assets = readAssets(await this.docs.get('', FILE));
         const result = await mutate(assets);
-        await this.docs.set('', FILE, assets);
+        await this.docs.set('', FILE, workAssetsSchema.parse(assets));
         return result;
       } finally { await release(); }
     });
@@ -68,7 +83,7 @@ export class WorkAssetService implements IWorkAssetService {
         const existing = assets.canvases.find(item => item.id === action.canvas_id);
         if (existing) return existing;
         if (assets.canvases.some(item => item.title === action.title)) throw new Error('看板名称已存在');
-        const canvas = { id: action.canvas_id, title: action.title, placements: [] };
+        const canvas = { id: action.canvas_id, title: action.title, untitled: action.untitled ?? false, placements: [] };
         assets.canvases.push(canvas);
         return canvas;
       }
@@ -94,13 +109,15 @@ export class WorkAssetService implements IWorkAssetService {
         assets.widgets.push(widget);
         return widget;
       }
-      if (action.operation === 'rename_canvas' || action.operation === 'remove_canvas' || action.operation === 'remove_placement' || action.operation === 'update_placement') {
+      if (action.operation === 'tidy_canvas' || action.operation === 'rename_canvas' || action.operation === 'remove_canvas' || action.operation === 'remove_placement' || action.operation === 'update_placement') {
         const canvas = assets.canvases.find(item => item.id === action.canvas_id);
         if (!canvas) throw new Error('看板不存在');
         if (action.operation === 'rename_canvas') {
           if (assets.canvases.some(item => item.id !== canvas.id && item.title === action.title)) throw new Error('看板名称已存在');
           canvas.title = action.title;
+          canvas.untitled = false;
         }
+        else if (action.operation === 'tidy_canvas') tidyCanvas(canvas.placements);
         else if (action.operation === 'remove_canvas') {
           assets.canvases = assets.canvases.filter(item => item.id !== canvas.id);
           assets.sessions = assets.sessions.filter(item => item.canvas_id !== canvas.id);
@@ -109,7 +126,8 @@ export class WorkAssetService implements IWorkAssetService {
           if (!placement) throw new Error('看板中的组件挂载不存在');
           if (action.operation === 'remove_placement') canvas.placements = canvas.placements.filter(item => item.id !== placement.id);
           else {
-            if (action.span !== undefined) placement.span = action.span;
+            if (action.span !== undefined) { placement.span = action.span; placement.layout = firstCanvasSpace(canvas.placements.filter(item => item.id !== placement.id).map(item => item.layout), action.span * 6, placement.layout.mode === 'grid' ? placement.layout.h : 10); }
+            if (action.layout !== undefined) placement.layout = layoutSchema.parse(action.layout);
             if (action.view_state !== undefined) { this.validate(undefined, action.view_state); placement.view_state = action.view_state; }
           }
         }
@@ -135,11 +153,19 @@ export class WorkAssetService implements IWorkAssetService {
         if (!canvas) throw new Error('目标看板不存在');
         const mounted = canvas.placements.find(item => item.widget_id === widget.id);
         if (mounted) return mounted;
-        const placement = { id: randomUUID(), widget_id: widget.id, span: action.span ?? 2, view_state: {} };
+        const placement = { id: randomUUID(), widget_id: widget.id, span: action.span ?? 2, view_state: {}, layout: action.layout ? layoutSchema.parse(action.layout) : firstCanvasSpace(canvas.placements.map(item => item.layout), action.span ? action.span * 6 : 5, 8) };
         canvas.placements.push(placement);
+        if (canvas.untitled) {
+          let title = widget.title;
+          for (let suffix = 2; assets.canvases.some(item => item.id !== canvas.id && item.title === title); suffix += 1) title = `${widget.title.slice(0, 110)} ${suffix}`;
+          canvas.title = title;
+          canvas.untitled = false;
+        }
         return placement;
       }
-      if (action.operation === 'update_widget') {
+      if (action.operation === 'rename_widget') {
+        widget.title = action.title;
+      } else if (action.operation === 'update_widget') {
         if (widget.status === 'running') throw new Error('请等待组件任务结束后修改声明');
         for (const schema of [action.input_schema, action.data_schema]) if (schema) {
           if (schema['type'] !== 'object') throw new Error('组件 Schema 根类型必须为 object');

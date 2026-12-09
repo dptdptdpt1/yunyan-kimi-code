@@ -74,6 +74,8 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 - **`worktrees/`**：Kimi 托管的 [Git worktree](../guides/worktrees.md)，按 `worktrees/<repoKey>/<name>/` 存放。建议通过 `/worktree` 或退出提示删除，避免残留 Git worktree 记录。
 - **Work 看板数据**：桌面端和 Web 端的 `work-assets.json` 保存组件、看板挂载、任务绑定和交互状态；`work-widgets/<id>/index.html` 保存组件源文件。对话和看板展示同一个组件，关闭来源会话不会删除组件。`work-automations.json` 保存持久任务及近期运行记录，`work-run-artifacts/<runId>/result.json` 保存绑定组件任务的结果。任务需要本地服务运行；失败或取消会保留组件上次成功的数据。
 
+在看板中拖动组件顶部可移动位置，拖动右下角可缩放，松手后保存；按 Esc 取消当前拖动。聚焦这两个手柄后也可用方向键微调。底部「整理看板」将生成的组件按添加顺序重新紧凑排列，保留网格组件的尺寸和交互状态。位置和尺寸按看板分别保存，刷新或重启后恢复；对话中的组件仍按内容展示。看板名称、小组件名称和会话标题分别管理：未命名看板在放入第一个组件时采用组件名称，手动命名过的看板保持原名，组件操作中的「重命名」同步所有展示位置，会话沿用自动命名。
+
 ## 会话数据
 
 每个会话的数据存在 `sessions/<workspaceId>/<sessionId>/` 下，同时在顶层 `session_index.jsonl` 里维护一份索引（每行一条记录，含 `sessionId`、`sessionDir`、`workDir` 字段；会话不在项目根目录运行时，还有记录项目根目录的 `projectRoot`）。隐式工作区的 `workspaceId` 是从项目根目录路径生成的桶名，格式为 `wd_<slug>_<sha256前12位>`，Git 仓库的 worktree 和子目录与主检出共用一个桶；显式创建的项目工作区使用生成的 `wm_<uuid>`。

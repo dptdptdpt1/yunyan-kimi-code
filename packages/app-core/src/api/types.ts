@@ -1107,8 +1107,9 @@ export interface AppWorkWidget {
   status: 'idle' | 'running' | 'error' | 'cancelled'; error?: string; run_id?: string;
   storage: Record<string, string>; created_at: string;
 }
-export interface AppWorkPlacement { id: string; widget_id: string; span: 1 | 2; view_state: Record<string, unknown> }
-export interface AppWorkCanvas { id: string; title: string; placements: AppWorkPlacement[] }
+export interface AppWorkLayout { mode: 'grid' | 'free'; x: number; y: number; w: number; h: number }
+export interface AppWorkPlacement { id: string; widget_id: string; span: 1 | 2; layout: AppWorkLayout; view_state: Record<string, unknown> }
+export interface AppWorkCanvas { id: string; title: string; untitled?: boolean; placements: AppWorkPlacement[] }
 export interface AppWorkAssets {
   widgets: AppWorkWidget[]; canvases: AppWorkCanvas[];
   bindings: { id: string; widget_id: string; automation_id: string; enabled: boolean; default_input?: Record<string, unknown> }[];

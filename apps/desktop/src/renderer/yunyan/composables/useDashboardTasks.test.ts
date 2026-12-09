@@ -49,7 +49,7 @@ it('creates a separate session and attaches explicit canvas context without gues
   const board = boards.addBoard();
   const service = mountTasks();
   const result = await service.create({ boardId: board.id, prompt: '每日简报' });
-  expect(mocks.api.createSession).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'tasks', cwd: '/work', title: '看板 · 未命名看板', model: 'example-model' });
+  expect(mocks.api.createSession).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'tasks', cwd: '/work', model: 'example-model' });
   expect(result?.sessionId).toBe('widget-session');
   expect(mocks.persist).toHaveBeenCalledExactlyOnceWith('widget-session', result?.displayText);
   expect(result?.prompt).toContain('无需搜索飞书');

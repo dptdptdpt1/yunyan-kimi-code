@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, usePointerDragSession } from '@moonshot-ai/app-client/composables';
 import { useWorkAssets } from '../composables/useWorkAssets';
 import { useAutomations, requestAutomationDraft } from '../composables/useAutomations';
 import WorkWidgetView from './WorkWidgetView.vue';
+import type { AppWorkLayout, AppWorkPlacement } from '@moonshot-ai/app-core/api';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import AutomationTaskCard from './AutomationTaskCard.vue';
 const props = defineProps<{ canvasId: string }>();
@@ -14,8 +15,93 @@ const { confirm } = useConfirmDialog();
 const error = ref('');
 const grid = ref<HTMLElement>();
 const selected = ref<string>();
+const renaming = ref<string>();
+const name = ref('');
+const saving = ref(false);
+const preview = ref<{ id: string; layout: AppWorkLayout }>();
+const pointerOffset = ref({ x: 0, y: 0 });
+let gesture: { id: string; layout: AppWorkLayout; x: number; y: number; step: number; resize: boolean } | undefined;
+const drag = usePointerDragSession<{ placement: AppWorkPlacement; resize: boolean }>({
+  allowTouch: true,
+  enabled: () => !saving.value,
+  begin: ({ data, origin }) => {
+    if (!grid.value || !data.placement.layout) return false;
+    gesture = { id: data.placement.id, layout: { ...data.placement.layout }, x: origin.x, y: origin.y, step: (grid.value.clientWidth + 12) / 12, resize: data.resize };
+    return true;
+  },
+  move: point => {
+    if (!gesture) return;
+    const layout = { ...gesture.layout };
+    const dx = point.x - gesture.x;
+    const dy = point.y - gesture.y;
+    if (layout.mode === 'grid') {
+      if (gesture.resize) {
+        layout.w = Math.max(2, Math.min(12 - layout.x, layout.w + Math.round(dx / gesture.step)));
+        layout.h = Math.max(2, Math.min(33, layout.h + Math.round(dy / 44)));
+      } else {
+        layout.x = Math.max(0, Math.min(12 - layout.w, layout.x + Math.round(dx / gesture.step)));
+        layout.y = Math.max(0, Math.min(10000, layout.y + Math.round(dy / 44)));
+      }
+    } else if (gesture.resize) {
+      layout.w = Math.max(240, Math.min(4000, layout.w + dx));
+      layout.h = Math.max(160, Math.min(4000, layout.h + dy));
+    } else {
+      layout.x = Math.max(0, Math.min(100000, layout.x + dx));
+      layout.y = Math.max(0, Math.min(100000, layout.y + dy));
+    }
+    pointerOffset.value = gesture.resize || layout.mode === 'free' ? { x: 0, y: 0 } : { x: dx - (layout.x - gesture.layout.x) * gesture.step, y: dy - (layout.y - gesture.layout.y) * 44 };
+    preview.value = { id: gesture.id, layout };
+  },
+  end: dropped => {
+    gesture = undefined;
+    pointerOffset.value = { x: 0, y: 0 };
+    const changed = preview.value;
+    if (!dropped || !changed) { preview.value = undefined; return; }
+    void action({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: changed.id, layout: changed.layout }).finally(() => { preview.value = undefined; });
+  },
+});
+function layoutOf(placement: AppWorkPlacement): AppWorkLayout {
+  return preview.value?.id === placement.id ? preview.value.layout : placement.layout;
+}
+function mountStyle(placement: AppWorkPlacement, placeholder = false): Record<string, string | number | undefined> {
+  const layout = layoutOf(placement);
+  const floating = !placeholder && preview.value?.id === placement.id;
+  const transform = floating ? `translate(${pointerOffset.value.x}px, ${pointerOffset.value.y}px)` : undefined;
+  return layout.mode === 'grid'
+    ? { transform, left: `calc(${layout.x} * (100% + 12px) / 12)`, top: `${layout.y * 44}px`, width: `calc(${layout.w} * (100% + 12px) / 12 - 12px)`, height: `${layout.h * 44 - 12}px`, zIndex: floating ? 20 : placeholder ? 0 : undefined }
+    : { transform, left: `${layout.x}px`, top: `${layout.y}px`, width: `${layout.w}px`, height: `${layout.h}px`, zIndex: floating ? 20 : placeholder ? 0 : undefined };
+}
+function keyboardLayout(event: KeyboardEvent, placement: AppWorkPlacement, resize: boolean): void {
+  if (!['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) return;
+  event.preventDefault();
+  if (saving.value) return;
+  const layout = { ...placement.layout };
+  const delta = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1;
+  const horizontal = event.key === 'ArrowLeft' || event.key === 'ArrowRight';
+  const step = layout.mode === 'grid' ? 1 : 10;
+  if (resize) {
+    if (horizontal) layout.w = Math.max(layout.mode === 'grid' ? 2 : 240, Math.min(layout.mode === 'grid' ? 12 - layout.x : 4000, layout.w + delta * step));
+    else layout.h = Math.max(layout.mode === 'grid' ? 2 : 160, Math.min(layout.mode === 'grid' ? 33 : 4000, layout.h + delta * step));
+  } else if (horizontal) layout.x = Math.max(0, Math.min(layout.mode === 'grid' ? 12 - layout.w : 100000, layout.x + delta * step));
+  else layout.y = Math.max(0, Math.min(layout.mode === 'grid' ? 10000 : 100000, layout.y + delta * step));
+  void action({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: placement.id, layout });
+}
+function rename(widgetId: string): void {
+  renaming.value = widgetId;
+  name.value = work.assets.value.widgets.find(item => item.id === widgetId)?.title ?? '';
+}
+async function saveName(): Promise<void> {
+  if (!name.value.trim() || !renaming.value) return;
+  if (await action({ operation: 'rename_widget', widget_id: renaming.value, title: name.value.trim() })) renaming.value = undefined;
+}
+watch(() => props.canvasId, () => { drag.cancel(); preview.value = undefined; renaming.value = undefined; });
 const detail = computed({ get: () => Boolean(selected.value), set: (open: boolean) => { if (!open) selected.value = undefined; } });
 const canvas = computed(() => work.assets.value.canvases.find(item => item.id === props.canvasId));
+const previewPlacement = computed(() => canvas.value?.placements.find(item => item.id === preview.value?.id));
+const canvasHeight = computed(() => Math.max(0, ...(canvas.value?.placements ?? []).map(item => {
+  const layout = layoutOf(item);
+  return layout.mode === 'grid' ? (layout.y + layout.h) * 44 - 12 : layout.y + layout.h;
+})));
 watch(() => canvas.value?.placements.map(item => item.id) ?? [], async (ids, previous) => {
   const added = previous && ids.find(id => !previous.includes(id));
   if (!added) return;
@@ -24,8 +110,9 @@ watch(() => canvas.value?.placements.map(item => item.id) ?? [], async (ids, pre
   mount?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 });
 const boundTask = computed(() => tasks.value.find(item => item.id === work.assets.value.bindings.find(binding => binding.widget_id === selected.value)?.automation_id));
-async function action(value: Record<string, unknown>): Promise<void> {
-  try { error.value = ''; await work.act(value); } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+async function action(value: Record<string, unknown>): Promise<boolean> {
+  saving.value = true;
+  try { error.value = ''; await work.act(value); return true; } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); return false; } finally { saving.value = false; }
 }
 async function remove(mountId: string): Promise<void> {
   if (await confirm({ title: '移除小组件？', message: '仅移除当前看板上的挂载，组件、交互状态和对话中的展示保留。', confirmLabel: '移除', variant: 'danger' })) await action({ operation: 'remove_placement', canvas_id: props.canvasId, mount_id: mountId });
@@ -38,17 +125,23 @@ function createTask(): void {
 }
 </script>
 <template>
-  <div v-if="canvas?.placements.length" ref="grid" class="asset-grid">
-    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ wide: placement.span === 2 }">
+  <div v-if="canvas?.placements.length" ref="grid" class="asset-grid" :class="{ dragging: drag.active.value }" :style="{ height: `${canvasHeight}px` }">
+    <div v-if="previewPlacement" class="asset-placeholder" aria-hidden="true" :style="mountStyle(previewPlacement, true)" />
+    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id }" :style="mountStyle(placement)">
+      <button type="button" class="drag-handle" :aria-label="`拖动${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以移动；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: false })" @keydown="keyboardLayout($event, placement, false)"></button>
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
-      <nav aria-label="小组件操作">
+      <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
         <Button variant="ghost" size="sm" @click="emit('edit', placement.widget_id, `修改现有小组件 widget_id=${placement.widget_id}，请先读取组件，并按我接下来的要求修改。`)">修改</Button>
+        <Button variant="ghost" size="sm" @click="rename(placement.widget_id)">重命名</Button>
         <Button variant="ghost" size="sm" @click="selected = placement.widget_id">关联任务</Button>
-        <Button variant="ghost" size="sm" @click="action({ operation: 'update_placement', canvas_id: canvasId, mount_id: placement.id, span: placement.span === 2 ? 1 : 2 })">{{ placement.span === 2 ? '单列宽度' : '双列宽度' }}</Button>
         <Button variant="ghost" size="sm" @click="remove(placement.id)">移除</Button>
-      </nav>
+      </nav></details>
+      <button type="button" class="resize-handle" :aria-label="`缩放${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以缩放；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: true })" @keydown="keyboardLayout($event, placement, true)">◢</button>
     </div>
   </div>
+  <Dialog :open="Boolean(renaming)" title="重命名小组件" @update:open="open => { if (!open) renaming = undefined; }">
+    <form @submit.prevent="saveName"><input v-model="name" aria-label="小组件名称" maxlength="120" autofocus /><Button type="submit" :disabled="saving || !name.trim()">保存</Button></form><p v-if="error" role="alert">{{ error }}</p>
+  </Dialog>
   <p v-if="error || work.error.value" role="alert">{{ error || work.error.value }}</p>
   <Dialog v-model:open="detail" title="关联任务" size="lg">
     <template v-if="boundTask"><AutomationTaskCard :task="boundTask" /><Button @click="actOnAutomation(boundTask, boundTask.runs.some(run => run.status === 'running') ? 'cancel' : 'run')">{{ boundTask.runs.some(run => run.status === 'running') ? '取消运行' : '现在运行' }}</Button></template>
@@ -56,10 +149,24 @@ function createTask(): void {
   </Dialog>
 </template>
 <style scoped>
-.asset-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
-.asset-mount { min-width: 0; }
-.wide { grid-column: 1 / -1; }
-nav { display: flex; justify-content: flex-end; gap: 4px; padding: 4px; }
+.asset-grid { position: relative; min-width: 360px; margin-top: 16px; }
+.asset-mount { position: absolute; display: flex; flex-direction: column; min-width: 0; border-radius: 16px; }
+.asset-mount > .work-widget { flex: 1; min-height: 0; }
+.widget-menu { position: absolute; top: 8px; right: 8px; z-index: 5; }
+summary { list-style: none; cursor: pointer; border: 1px solid var(--color-line); border-radius: 8px; padding: 4px 8px; background: var(--color-bg); opacity: 0; }
+summary::-webkit-details-marker { display: none; }
+.asset-mount:hover summary, .widget-menu:focus-within summary, .widget-menu[open] summary { opacity: 1; }
+.drag-handle, .resize-handle { position: absolute; z-index: 3; border: 0; background: transparent; color: var(--color-text-muted); touch-action: none; user-select: none; opacity: 0; }
+.drag-handle { left: 4px; right: 4px; top: 0; height: 32px; cursor: grab; border-radius: 14px 14px 0 0; }
+.resize-handle { bottom: 0; right: 0; width: 24px; height: 24px; cursor: nwse-resize; border-radius: 0 0 12px; }
+.asset-mount:has(.drag-handle:hover), .asset-mount.moving { outline: 2px solid #cfe3ff; }
+.asset-mount.moving { box-shadow: 0 12px 32px #0002; cursor: grabbing; }
+.asset-mount.moving .drag-handle { cursor: grabbing; }
+.asset-placeholder { position: absolute; border: 2px solid #cfe3ff; border-radius: 16px; background: #f5f9ff; pointer-events: none; }
+.asset-mount:hover > button, .asset-mount:focus-within > button, .dragging .asset-mount > button { opacity: 1; }
+.dragging :deep(iframe) { pointer-events: none; }
+nav { position: absolute; right: 0; top: 34px; display: flex; flex-direction: column; min-width: 112px; padding: 6px; background: var(--color-bg); border: 1px solid var(--color-line); border-radius: 10px; box-shadow: 0 8px 24px #0002; }
 [role=alert] { color: var(--color-danger); }
-@container (max-width: 760px) { .asset-grid { grid-template-columns: minmax(0, 1fr); } }
+form { display: flex; gap: 12px; }
+input { min-width: 0; flex: 1; border: 1px solid var(--color-line); border-radius: 8px; padding: 8px 12px; }
 </style>

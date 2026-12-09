@@ -7,6 +7,7 @@ import ResearchDashboardView from './components/ResearchDashboardView.vue';
 import OriginalPresetBoard from './components/OriginalPresetBoard.vue';
 import PresetWidgetFrame from './components/PresetWidgetFrame.vue';
 import ConversationWidgets from './components/ConversationWidgets.vue';
+import WorkCanvasWidgets from './components/WorkCanvasWidgets.vue';
 import WorkWidgetView from './components/WorkWidgetView.vue';
 import { useWorkAssets } from './composables/useWorkAssets';
 import TaskCenterView from './components/TaskCenterView.vue';
@@ -308,7 +309,7 @@ it('persists widget input and broadcasts it to the same widget mounted in conver
 it('keeps the same asset frames alive for input/data/view updates and reloads only changed HTML', async () => {
   const state: AppWorkAssets = {
     widgets: [{ id: 'counter', title: 'Counter', source_session_id: 'source', workspace_root: '/widgets/counter', html: '<html><body>Counter</body></html>', revision: 1, html_revision: 1, status: 'idle', input: { count: 0 }, storage: {}, created_at: '2026-12-09T00:00:00Z' }],
-    canvases: [{ id: 'board', title: 'Board', placements: [{ id: 'mount', widget_id: 'counter', span: 2, view_state: {} }] }], bindings: [], sessions: [],
+    canvases: [{ id: 'board', title: 'Board', placements: [{ id: 'mount', widget_id: 'counter', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 12, h: 10 }, view_state: {} }] }], bindings: [], sessions: [],
   };
   api.listWorkAssets.mockImplementation(async () => structuredClone(state));
   api.actOnWorkAsset.mockImplementation(async (action: Record<string, unknown>) => {
@@ -385,9 +386,71 @@ it('reveals a newly published widget on the current board without navigating awa
   app = createApp(ResearchDashboardView, { embedded: true });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
-  state.canvases[0]!.placements.push({ id: 'new-mount', widget_id: 'published', span: 2, view_state: {} });
+  state.canvases[0]!.placements.push({ id: 'new-mount', widget_id: 'published', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 12, h: 10 }, view_state: {} });
   await useWorkAssets().refresh();
   await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' }));
   expect(useDashboards().activeBoardId.value).toBe('onboarding');
   expect(host.querySelector('[data-mount-id="new-mount"] iframe')).not.toBeNull();
+});
+
+
+it('moves and resizes a mounted widget, cancels a drag, and renames without reloading its frame', async () => {
+  const state: AppWorkAssets = {
+    widgets: [{ id: 'counter', title: 'Counter', source_session_id: 'source', workspace_root: '/widgets/counter', html: '<html><body>Counter</body></html>', revision: 1, html_revision: 1, status: 'idle', input: { count: 3 }, storage: {}, created_at: '2026-12-09T00:00:00Z' }],
+    canvases: [{ id: 'board', title: 'Board', placements: [{ id: 'mount', widget_id: 'counter', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 5, h: 8 }, view_state: { tab: 'details' } }] }], bindings: [], sessions: [],
+  };
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  api.actOnWorkAsset.mockImplementation(async (action: Record<string, unknown>) => {
+    if (action.operation === 'update_placement') state.canvases[0]!.placements[0]!.layout = { ...action.layout as AppWorkAssets['canvases'][number]['placements'][number]['layout'] };
+    if (action.operation === 'rename_widget') { state.widgets[0]!.title = String(action.title); state.widgets[0]!.revision++; }
+    return { result: {} };
+  });
+  await useWorkAssets().refresh();
+  app = createApp(WorkCanvasWidgets, { canvasId: 'board' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  const frame = host.querySelector('iframe')!;
+  const mount = host.querySelector<HTMLElement>('[data-mount-id="mount"]')!;
+  Object.defineProperty(host.querySelector('.asset-grid'), 'clientWidth', { value: 1092 });
+  const pointer = (target: EventTarget, type: string, x: number, y: number) => {
+    const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y, button: 0 });
+    Object.defineProperties(event, { pointerId: { value: 1 }, isPrimary: { value: true }, pointerType: { value: 'mouse' } });
+    target.dispatchEvent(event);
+  };
+  const handle = host.querySelector<HTMLElement>('[aria-label="拖动Counter"]')!;
+  handle.setPointerCapture = vi.fn(); handle.hasPointerCapture = () => false; handle.releasePointerCapture = vi.fn();
+  pointer(handle, 'pointerdown', 0, 0);
+  pointer(window, 'pointermove', 184, 88);
+  await nextTick();
+  expect(api.actOnWorkAsset).not.toHaveBeenCalled();
+  expect(mount.style.top).toBe('88px');
+  pointer(window, 'pointerup', 184, 88);
+  await vi.waitFor(() => expect(state.canvases[0]!.placements[0]!.layout).toEqual({ mode: 'grid', x: 2, y: 2, w: 5, h: 8 }));
+  await vi.waitFor(() => expect(handle.getAttribute('aria-disabled')).toBe('false'));
+  pointer(handle, 'pointerdown', 0, 0);
+  pointer(window, 'pointermove', 92, 88);
+  window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+  await nextTick();
+  expect(api.actOnWorkAsset).toHaveBeenCalledTimes(1);
+  expect(mount.style.top).toBe('88px');
+  const resize = host.querySelector<HTMLElement>('[aria-label="缩放Counter"]')!;
+  resize.setPointerCapture = vi.fn(); resize.hasPointerCapture = () => false; resize.releasePointerCapture = vi.fn();
+  pointer(resize, 'pointerdown', 0, 0);
+  pointer(window, 'pointermove', 92, 44);
+  pointer(window, 'pointerup', 92, 44);
+  await vi.waitFor(() => expect(state.canvases[0]!.placements[0]!.layout).toEqual({ mode: 'grid', x: 2, y: 2, w: 6, h: 9 }));
+  await nextTick();
+  expect(mount.style.height).toBe('384px');
+  expect(host.querySelector('iframe')).toBe(frame);
+  host.querySelector<HTMLElement>('[aria-label="更多小组件操作"]')!.click();
+  [...host.querySelectorAll('button')].find(button => button.textContent === '重命名')!.click();
+  await nextTick();
+  const input = document.querySelector<HTMLInputElement>('[aria-label="小组件名称"]')!;
+  input.value = '学习计数'; input.dispatchEvent(new Event('input', { bubbles: true }));
+  input.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+  await vi.waitFor(() => expect(host.textContent).toContain('学习计数'));
+  expect(state.canvases[0]!.title).toBe('Board');
+  expect(state.widgets[0]!.input).toEqual({ count: 3 });
+  expect(state.canvases[0]!.placements[0]!.view_state).toEqual({ tab: 'details' });
+  expect(host.querySelector('iframe')).toBe(frame);
 });
