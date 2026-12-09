@@ -265,6 +265,21 @@ describe('visibility & version skip', () => {
 });
 
 describe('auto-download mode', () => {
+  it('hides and disables auto-download when the desktop requires explicit downloads', async () => {
+    const { bridge, emit } = fakeBridge({ state: 'available', version: '1.2.3', autoDownloadSupported: false });
+    const tracker = createUpdateTracker(bridge);
+    await flush();
+    expect(tracker.canToggleAutoDownload).toBe(false);
+    tracker.setAutoDownload(true, 'settings');
+    expect(bridge.setUpdateAutoDownload).not.toHaveBeenCalled();
+    tracker.download();
+    expect(bridge.downloadUpdate).toHaveBeenCalledOnce();
+    emit({ state: 'downloaded', version: '1.2.3', autoDownloadSupported: false });
+    expect(bridge.installUpdate).not.toHaveBeenCalled();
+    await tracker.install();
+    expect(bridge.installUpdate).toHaveBeenCalledOnce();
+  });
+
   it('keeps every non-idle state visible — background progress and failures surface too', async () => {
     const { bridge, emit } = fakeBridge({ state: 'idle' });
     bridge.getUpdateAutoDownload.mockResolvedValue(true);
@@ -321,18 +336,4 @@ describe('auto-download mode', () => {
     expect(tracker.canToggleAutoDownload).toBe(false);
     expect(tracker.autoDownload.value).toBe(false);
   });
-});
-
-
-it('hides automatic installation controls for manual updates while preserving downloads', async () => {
-  const { bridge, emit } = fakeBridge({ state: 'idle', manualInstall: true });
-  const tracker = createUpdateTracker(bridge);
-  await flush();
-  expect(tracker.canToggleAutoDownload).toBe(false);
-  tracker.setAutoDownload(true, 'settings');
-  expect(bridge.setUpdateAutoDownload).not.toHaveBeenCalled();
-  emit({ state: 'available', version: '1.6.1', manualInstall: true });
-  tracker.download();
-  expect(bridge.downloadUpdate).toHaveBeenCalledOnce();
-  expect(tracker.status.value.state).toBe('available');
 });

@@ -38,24 +38,6 @@ describe('forced upgrade controller', () => {
   beforeEach(() => { vi.useFakeTimers(); });
   afterEach(() => { vi.clearAllMocks(); vi.useRealTimers(); });
 
-  it('keeps manual updates actionable instead of waiting for automatic installation', async () => {
-    const { controller, status, download, install, advance } = setup();
-    status.value = { state: 'available', version: '1.2.0', manualInstall: true };
-    await controller.start();
-    await controller.upgrade();
-    expect(controller.phase.value).toBe('manual');
-    expect(download).toHaveBeenCalledOnce();
-    await controller.upgrade();
-    expect(download).toHaveBeenCalledTimes(2);
-    await controller.restart();
-    expect(install).not.toHaveBeenCalled();
-    advance(10_000);
-    await vi.advanceTimersByTimeAsync(10_000);
-    controller.skip();
-    expect(controller.visible.value).toBe(false);
-    controller.dispose();
-  });
-
   it('parses the policy and compares stable and prerelease versions', () => {
     expect(desktopMinimumVersion({ desktopMinVersion: '1.2.0' })).toBe('1.2.0');
     expect(desktopMinimumVersion({ desktopMinVersion: 'bad' })).toBeNull();

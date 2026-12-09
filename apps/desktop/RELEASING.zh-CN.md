@@ -20,7 +20,11 @@
 
 ## 客户端更新行为
 
-正式版统一使用内置 GitCode 国内镜像，无需选择或配置更新源。macOS 读取 `latest-mac.yml`，Windows 读取 `latest.yml`，更新弹窗通过默认浏览器打开匹配架构的 GitCode 安装包。下载后退出应用，手动覆盖安装新版。后台下载、退出时安装和自动重启均关闭；旧版保存的自动下载偏好不会重新启用它们。浏览器下载进度不会被显示为应用内安装进度。更新说明读取同一来源、同一版本标签下的 `changelog.zh.md` 和 `changelog.en.md`。不再使用 GitHub 下载源、上游 CDN 或 KAP 的 `update_channel`。稳定版与 Canary 按安装版本隔离，禁止降级；开发版和 Preview 不检查更新。
+正式版统一使用内置 GitCode 国内镜像，无需选择或配置更新源。macOS 读取 `latest-mac.yml`，Windows 读取 `latest.yml`。点击“更新”后在应用内下载并显示进度，下载校验完成后按钮变成“重启更新”；只有点击该按钮才安装并重新打开应用。自动下载和普通退出时安装均关闭，旧版保存的偏好不会启用它们。Windows 使用 NSIS 安装器；Mac 先校验 ZIP 摘要、应用标识、版本、架构和 ad-hoc 签名，再交给等待应用退出的安装进程。Mac 应用必须位于可写目录，不能从挂载的磁盘镜像或 App Translocation 路径更新。
+
+Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保留在私有的 `.yunyan-update-*` 目录中；替换失败时恢复旧版，错误记录在该目录的 `install.log`，下次启动显示安装错误。旧版备份不会自动删除，会占用磁盘空间。ad-hoc 签名只能校验应用包完整性，不能认证发布者；发布来源仍依赖 HTTPS 和 GitCode 仓库控制权，本流程不包含 Apple Developer ID 签名或公证。
+
+更新说明读取同一来源、同一版本标签下的 `changelog.zh.md` 和 `changelog.en.md`。不再使用 GitHub 下载源、上游 CDN 或 KAP 的 `update_channel`。稳定版与 Canary 按安装版本隔离，禁止降级；开发版和 Preview 不检查更新。
 
 本工作流发布 macOS Apple Silicon、macOS Intel 和 Windows x64 稳定版。Linux、Windows ARM64 和 Canary 的安装包尚未接入这条发布流水线。所选通道没有清单或连接失败时会显示检查错误，不会自动换源，也不会误报为最新版。首次安装包发布前，检查更新可能报错。
 

@@ -3,7 +3,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   app: { isPackaged: true, getVersion: vi.fn(() => '1.0.5-canary.108.1.gaaaaaaaa') },
-  open: vi.fn(async () => undefined),
   send: vi.fn(),
   feed: vi.fn(),
   check: vi.fn(async () => undefined),
@@ -17,12 +16,16 @@ const mocks = vi.hoisted(() => ({
   configuredChannel: vi.fn(),
   regionSource: vi.fn(),
 }));
-vi.mock('electron', () => ({ app: mocks.app, net: { fetch: mocks.fetch }, shell: { openExternal: mocks.open } }));
+vi.mock('electron', () => ({ app: mocks.app, net: { fetch: mocks.fetch } }));
 vi.mock('../../../src/main/release/configuredChannel', () => ({ fetchConfiguredUpdateChannel: mocks.configuredChannel }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: mocks.send, markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));
 vi.mock('../../../src/main/app/ui-state', () => ({ isUpdateAutoDownloadEnabled: () => false, setUpdateAutoDownloadEnabled: vi.fn() }));
 vi.mock('../../../src/main/server/region', () => ({ whenServerRegionSource: mocks.regionSource }));
+vi.mock('../../../src/main/release/mac-ad-hoc-updater', async () => {
+  const { autoUpdater } = await import('electron-updater');
+  return { MacAdHocUpdater: vi.fn(function () { return autoUpdater; }) };
+});
 vi.mock('electron-updater', async () => {
   const { EventEmitter } = await import('node:events');
   return { autoUpdater: Object.assign(new EventEmitter(), {
@@ -39,15 +42,14 @@ vi.mock('electron-updater', async () => {
 });
 
 import { autoUpdater } from 'electron-updater';
-import { initAutoUpdater, getUpdateStatus, requestUpdateCheck, requestUpdateDownload, requestUpdateInstall, manualUpdateDownloadUrl, getUpdateAutoDownload, setUpdateAutoDownload } from '../../../src/main/release/updater';
+import { MacAdHocUpdater } from '../../../src/main/release/mac-ad-hoc-updater';
+import { initAutoUpdater, getUpdateStatus, requestUpdateCheck, requestUpdateDownload, requestUpdateInstall } from '../../../src/main/release/updater';
 
 const updater = autoUpdater as typeof autoUpdater & EventEmitter;
 const supported = updater.isUpdateSupported;
 const realPlatform = process.platform;
-const realArch = process.arch;
 
 afterEach(() => {
-  Object.defineProperty(process, 'arch', { value: realArch, configurable: true });
   Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
   updater.removeAllListeners();
   updater.isUpdateSupported = supported;
@@ -59,9 +61,8 @@ afterEach(() => {
 });
 
 describe('built-in GitCode release source', () => {
-  it('checks Canary updates and opens the domestic installer without depending on KAP', async () => {
+  it('checks, downloads and installs from our repository without depending on KAP', async () => {
     vi.useFakeTimers();
-    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
     initAutoUpdater(mocks.restart);
     expect(updater.allowPrerelease).toBe(true);
     expect(updater.allowDowngrade).toBe(false);
@@ -82,13 +83,11 @@ describe('built-in GitCode release source', () => {
     await vi.advanceTimersByTimeAsync(0);
     expect(mocks.fetch).toHaveBeenCalledWith(expect.stringContaining('/releases/download/v1.0.6-canary.109.1.gbbbbbbbb/changelog.zh.md'));
     requestUpdateDownload();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.open).toHaveBeenCalledWith(manualUpdateDownloadUrl('1.0.6-canary.109.1.gbbbbbbbb'));
-    expect(mocks.download).not.toHaveBeenCalled();
+    expect(mocks.download).toHaveBeenCalledOnce();
     updater.emit('update-downloaded', { version: '1.0.6-canary.109.1.gbbbbbbbb' });
-    expect(getUpdateStatus()).toMatchObject({ state: 'available', manualInstall: true });
+    expect(getUpdateStatus().state).toBe('downloaded');
     await requestUpdateInstall();
-    expect(mocks.install).not.toHaveBeenCalled();
+    expect(mocks.install).toHaveBeenCalled();
   });
 });
 
@@ -150,10 +149,9 @@ describe('channel isolation', () => {
 
 
 describe('built-in GitCode platform updates', () => {
-  it.each([['darwin', 'arm64', 'mac-arm64.dmg'], ['darwin', 'x64', 'mac-x64.dmg'], ['win32', 'x64', 'win-x64.exe']])('checks and opens the correct domestic installer on %s/%s', async (platform, arch, target) => {
+  it.each(['darwin', 'win32'])('checks, downloads, and installs through GitCode on %s', async (platform) => {
     vi.useFakeTimers();
     Object.defineProperty(process, 'platform', { value: platform, configurable: true });
-    Object.defineProperty(process, 'arch', { value: arch, configurable: true });
     mocks.app.getVersion.mockReturnValue('1.6.0');
     initAutoUpdater(mocks.restart);
     expect(mocks.feed).toHaveBeenCalledWith({ provider: 'generic', url: 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/', channel: 'latest' });
@@ -167,17 +165,17 @@ describe('built-in GitCode platform updates', () => {
     expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.zh.md`);
     expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.en.md`);
     requestUpdateDownload();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.open).toHaveBeenCalledWith(`${base}YunyanWork-1.6.1-${target}`);
-    expect(mocks.download).not.toHaveBeenCalled();
-    expect(updater.autoInstallOnAppQuit).toBe(false);
-    expect(getUpdateAutoDownload()).toBe(false);
-    expect(() => setUpdateAutoDownload(true)).toThrow('manual installation');
-    expect(updater.autoDownload).toBe(false);
+    expect(mocks.download).toHaveBeenCalledOnce();
+    updater.emit('download-progress', { percent: 42 });
+    expect(getUpdateStatus()).toMatchObject({ state: 'downloading', percent: 42 });
     updater.emit('update-downloaded', { version: '1.6.1' });
-    await requestUpdateInstall();
+    expect(getUpdateStatus()).toMatchObject({ state: 'downloaded', autoDownloadSupported: false });
+    expect(updater.autoDownload).toBe(false);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
     expect(mocks.install).not.toHaveBeenCalled();
-    expect(getUpdateStatus()).toMatchObject({ state: 'available', manualInstall: true });
+    expect(MacAdHocUpdater).toHaveBeenCalledTimes(platform === 'darwin' ? 1 : 0);
+    await requestUpdateInstall();
+    expect(mocks.install).toHaveBeenCalledOnce();
     expect(mocks.feed).toHaveBeenCalledOnce();
   });
 
@@ -191,28 +189,5 @@ describe('built-in GitCode platform updates', () => {
     await expect(checking).resolves.toEqual({ outcome: 'error', message: 'HTTP 404: latest-mac.yml' });
     expect(mocks.feed).toHaveBeenCalledOnce();
     expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ provider: 'generic' }));
-  });
-});
-
-
-describe('manual update download failures', () => {
-  it('rejects invalid versions and unavailable platform packages', () => {
-    expect(() => manualUpdateDownloadUrl('../other', 'darwin', 'arm64')).toThrow('Invalid update version');
-    expect(() => manualUpdateDownloadUrl('1.6.1', 'win32', 'arm64')).toThrow('No installer');
-    expect(() => manualUpdateDownloadUrl('1.6.1', 'linux', 'x64')).toThrow('No installer');
-  });
-
-  it('reports browser launch failure without installing or claiming a completed download', async () => {
-    vi.useFakeTimers();
-    Object.defineProperty(process, 'platform', { value: 'darwin', configurable: true });
-    mocks.app.getVersion.mockReturnValue('1.6.0');
-    mocks.open.mockRejectedValueOnce(new Error('Browser launch failed'));
-    initAutoUpdater(mocks.restart);
-    updater.emit('update-available', { version: '1.6.1' });
-    requestUpdateDownload();
-    await vi.advanceTimersByTimeAsync(0);
-    expect(getUpdateStatus()).toMatchObject({ state: 'error', manualInstall: true, message: 'Browser launch failed' });
-    expect(mocks.download).not.toHaveBeenCalled();
-    expect(mocks.install).not.toHaveBeenCalled();
   });
 });

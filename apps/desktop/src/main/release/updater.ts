@@ -1,7 +1,7 @@
 
-import { app, net, shell } from 'electron';
-import { valid } from 'semver';
+import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { MacAdHocUpdater } from './mac-ad-hoc-updater';
 
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
@@ -20,7 +20,7 @@ export interface ReleaseNotes {
 }
 
 export interface UpdateStatus {
-  manualInstall?: boolean;
+  autoDownloadSupported?: boolean;
   state: UpdateState;
   version?: string;
   percent?: number;
@@ -55,6 +55,7 @@ export interface UpdaterLike {
   isUserWithinRollout?(info: UpdateRolloutInfo): boolean | Promise<boolean>;
   checkForUpdates(): Promise<unknown>;
   downloadUpdate(): Promise<unknown>;
+  prepareInstall?(): Promise<void>;
   quitAndInstall(isSilent?: boolean, isForceRunAfter?: boolean): void;
 }
 
@@ -79,7 +80,7 @@ export interface UpdateRestartDeps {
 }
 
 export interface StartAutoUpdaterDeps extends UpdateRestartDeps {
-  openDownload?: (version: string) => Promise<void>;
+  userInitiated?: boolean;
   updater: UpdaterLike;
   send: (status: UpdateStatus) => void;
   isPackaged: boolean;
@@ -157,13 +158,13 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   const { updater, send } = deps;
   let activeChannel = deps.updateChannel ?? 'latest';
 
-  const manualStatus = deps.openDownload === undefined ? {} : { manualInstall: true };
-  let current: UpdateStatus = { state: 'idle', ...manualStatus };
+  const capabilities = deps.userInitiated === true ? { autoDownloadSupported: false } : {};
+  let current: UpdateStatus = { state: 'idle', ...capabilities };
   const setStatus = (next: UpdateStatus, errorClass?: string): void => {
     const previousState = current.state;
     const keepNotes =
       next.version !== undefined && next.version === current.version ? current.releaseNotes : undefined;
-    current = { ...next, ...manualStatus, releaseNotes: next.releaseNotes ?? keepNotes };
+    current = { ...next, ...capabilities, releaseNotes: next.releaseNotes ?? keepNotes };
     send(current);
     if (current.state !== previousState) {
       trackDesktopEvent('update_status_changed', {
@@ -176,8 +177,8 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     }
   };
 
-  updater.autoDownload = deps.openDownload === undefined && (deps.autoDownload ?? false);
-  updater.autoInstallOnAppQuit = deps.openDownload === undefined;
+  updater.autoDownload = deps.userInitiated !== true && (deps.autoDownload ?? false);
+  updater.autoInstallOnAppQuit = false;
 
   let bypassRollout = false;
   let manuallyApprovedVersion: string | null = null;
@@ -248,7 +249,6 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     }
   });
   updater.on('download-progress', (progress) => {
-    if (deps.openDownload !== undefined) return;
     setStatus({
       state: 'downloading',
       version: current.version,
@@ -257,7 +257,6 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     });
   });
   updater.on('update-downloaded', (info) => {
-    if (deps.openDownload !== undefined) return;
     automaticDownloadInFlight = false;
     if (manuallyApprovedVersion === info.version) manuallyApprovedVersion = null;
     setStatus({ state: 'downloaded', version: info.version, releaseDate: info.releaseDate });
@@ -484,21 +483,6 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     if (current.state !== 'available' && current.state !== 'error') {
       return;
     }
-    if (deps.openDownload !== undefined) {
-      if (current.version === undefined) {
-        void checkNow().then((result) => {
-          if (result.outcome === 'error') setStatus({ state: 'error', message: result.message });
-        });
-        return;
-      }
-      const version = current.version;
-      void deps.openDownload(version).then(() => {
-        if (current.version === version) setStatus({ ...current, state: 'available', message: undefined });
-      }).catch((error: unknown) => {
-        if (current.version === version) setStatus({ ...current, state: 'error', message: error instanceof Error ? error.message : String(error) });
-      });
-      return;
-    }
     const automatic = automaticDownloadInFlight && current.state === 'available';
     setStatus({ state: 'downloading', version: current.version, releaseDate: current.releaseDate, percent: 0 });
     if (automatic) return;
@@ -512,7 +496,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
     check: checkNow,
     download,
     install: async () => {
-      if (deps.openDownload !== undefined || current.state !== 'downloaded' || installPending) {
+      if (current.state !== 'downloaded' || installPending) {
         return;
       }
       installPending = true;
@@ -522,6 +506,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
           return { proceed: true, continueSessionIds: [] };
         });
         if (!decision.proceed) return;
+        await updater.prepareInstall?.();
         try {
           deps.prepareSessionContinue(decision.continueSessionIds);
         } catch (error) {
@@ -531,12 +516,15 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
         log.info(`[kimi-desktop] installing update ${current.version ?? 'unknown'} (quitAndInstall)`);
         markQuitting();
         updater.quitAndInstall(true, true);
+      } catch (error) {
+        setStatus({ ...current, state: 'error', message: error instanceof Error ? error.message : String(error) });
+        throw error;
       } finally {
         installPending = false;
       }
     },
     setAutoDownload: (enabled) => {
-      updater.autoDownload = deps.openDownload === undefined && enabled;
+      updater.autoDownload = deps.userInitiated !== true && enabled;
     },
     stop: () => {
       stopped = true;
@@ -547,15 +535,6 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
 }
 
 const GITCODE_RELEASE_BASE = 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/';
-
-export function manualUpdateDownloadUrl(version: string, platform: string = process.platform, arch: string = process.arch): string {
-  if (valid(version) !== version) throw new Error('Invalid update version');
-  const target = platform === 'darwin' && (arch === 'arm64' || arch === 'x64')
-    ? `mac-${arch}.dmg`
-    : platform === 'win32' && arch === 'x64' ? 'win-x64.exe' : null;
-  if (target === null) throw new Error(`No installer for ${platform}/${arch}`);
-  return `${releaseNotesBase(version)}YunyanWork-${encodeURIComponent(version)}-${target}`;
-}
 
 function releaseNotesBase(version: string): string {
   return `${GITCODE_RELEASE_BASE}v${encodeURIComponent(version)}/`;
@@ -582,30 +561,29 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   if (!app.isPackaged || isPreviewVersion(app.getVersion()) || isPrPreviewActive()) {
     return;
   }
+  const updater = process.platform === 'darwin' ? new MacAdHocUpdater() : autoUpdater;
   const channel = updateChannelFromVersion(app.getVersion());
-  autoUpdater.allowPrerelease = channel === 'canary';
-  autoUpdater.allowDowngrade = false;
-  autoUpdater.setFeedURL({ provider: 'generic', url: `${GITCODE_RELEASE_BASE}desktop-updates/`, channel });
-  const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
-  autoUpdater.isUpdateSupported = (info) =>
+  updater.allowPrerelease = channel === 'canary';
+  updater.allowDowngrade = false;
+  updater.setFeedURL({ provider: 'generic', url: `${GITCODE_RELEASE_BASE}desktop-updates/`, channel });
+  const isSupported = updater.isUpdateSupported.bind(updater);
+  updater.isUpdateSupported = (info) =>
     updateChannelFromVersion(info.version) === channel && isSupported(info);
   controller = startAutoUpdater({
-    updater: autoUpdater,
+    updater,
     send: (status) => sendToRenderer(IPC.updateStatus, status),
     ...restart,
     isPackaged: app.isPackaged,
     intervalMsForChannel: (resolvedChannel) =>
       resolvedChannel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
-    openDownload: async (version) => {
-      await shell.openExternal(manualUpdateDownloadUrl(version));
-    },
+    userInitiated: true,
     fetchNotes: fetchReleaseNotes,
     updateChannel: channel,
   });
 }
 
 export function getUpdateStatus(): UpdateStatus {
-  return controller?.getStatus() ?? { state: 'idle', manualInstall: true };
+  return controller?.getStatus() ?? { state: 'idle', autoDownloadSupported: false };
 }
 
 export function requestUpdateCheck(): Promise<UpdateCheckResult> {
@@ -625,6 +603,6 @@ export function getUpdateAutoDownload(): boolean {
 }
 
 export function setUpdateAutoDownload(enabled: boolean): void {
-  if (enabled) throw new Error('Updates require manual installation');
+  if (enabled) throw new Error('Updates download only after user confirmation');
   controller?.setAutoDownload(false);
 }

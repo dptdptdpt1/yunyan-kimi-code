@@ -11,6 +11,10 @@ vi.mock('electron', () => ({
   app: { isPackaged: false, getVersion: () => '1.0.0' },
   net: { fetch: netFetchMock },
 }));
+vi.mock('../../../src/main/release/mac-ad-hoc-updater', async () => {
+  const { autoUpdater } = await import('electron-updater');
+  return { MacAdHocUpdater: vi.fn(function () { return autoUpdater; }) };
+});
 vi.mock('electron-updater', () => ({ autoUpdater: {} }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: trackMock, trySendDesktopEvent: vi.fn() }));
@@ -43,6 +47,7 @@ class FakeUpdater extends EventEmitter {
   isUserWithinRollout?: (info: UpdateRolloutInfo) => boolean | Promise<boolean>;
   checkForUpdates = vi.fn().mockResolvedValue(undefined);
   downloadUpdate = vi.fn().mockResolvedValue(undefined);
+  prepareInstall = vi.fn().mockResolvedValue(undefined);
   quitAndInstall = vi.fn();
 }
 
@@ -50,7 +55,7 @@ class FakeUpdaterWithFeed extends FakeUpdater {
   setFeedURL = vi.fn();
 }
 
-function setup(overrides: { initialDelayMs?: number; intervalMs?: number; autoDownload?: boolean; fetchNotes?: (version: string) => Promise<ReleaseNotes> } = {}) {
+function setup(overrides: { userInitiated?: boolean; initialDelayMs?: number; intervalMs?: number; autoDownload?: boolean; fetchNotes?: (version: string) => Promise<ReleaseNotes> } = {}) {
   const updater = new FakeUpdater();
   const sent: UpdateStatus[] = [];
   const controller = startAutoUpdater({
@@ -81,6 +86,39 @@ afterEach(() => {
 });
 
 describe('startAutoUpdater', () => {
+  it('requires explicit download and restart actions in the shipped update mode', async () => {
+    const { updater, controller } = setup({ userInitiated: true, autoDownload: true });
+    controller.setAutoDownload(true);
+    expect(updater.autoDownload).toBe(false);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
+    updater.emit('update-available', { version: '1.2.3' });
+    expect(controller.getStatus()).toMatchObject({ state: 'available', autoDownloadSupported: false });
+    expect(updater.downloadUpdate).not.toHaveBeenCalled();
+    controller.download();
+    expect(updater.downloadUpdate).toHaveBeenCalledOnce();
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    expect(updater.prepareInstall).not.toHaveBeenCalled();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    await controller.install();
+    expect(updater.prepareInstall).toHaveBeenCalledOnce();
+    expect(updater.prepareInstall.mock.invocationCallOrder[0]).toBeLessThan(prepareSessionContinueMock.mock.invocationCallOrder[0]!);
+    expect(updater.quitAndInstall).toHaveBeenCalledExactlyOnceWith(true, true);
+    controller.stop();
+  });
+
+  it('reports a failed installer handoff without quitting or scheduling session continuation', async () => {
+    const { updater, controller } = setup({ userInitiated: true });
+    updater.emit('update-downloaded', { version: '1.2.3' });
+    updater.prepareInstall.mockRejectedValue(new Error('Update application identifier mismatch'));
+    await expect(controller.install()).rejects.toThrow('Update application identifier mismatch');
+    expect(controller.getStatus()).toMatchObject({ state: 'error', message: 'Update application identifier mismatch' });
+    expect(prepareSessionContinueMock).not.toHaveBeenCalled();
+    expect(beforeRestartMock).not.toHaveBeenCalled();
+    expect(markQuittingMock).not.toHaveBeenCalled();
+    expect(updater.quitAndInstall).not.toHaveBeenCalled();
+    controller.stop();
+  });
+
   it('is a no-op for unpackaged (dev) runs', () => {
     const updater = new FakeUpdater();
     const controller = startAutoUpdater({
@@ -94,10 +132,10 @@ describe('startAutoUpdater', () => {
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
   });
 
-  it('keeps downloads user-initiated by default and keeps install-on-quit, then checks on the initial delay and cadence', async () => {
+  it('keeps downloads user-initiated by default and disables install-on-quit, then checks on the initial delay and cadence', async () => {
     const { updater, controller } = setup({ initialDelayMs: 1_000, intervalMs: 2_000 });
     expect(updater.autoDownload).toBe(false);
-    expect(updater.autoInstallOnAppQuit).toBe(true);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
     expect(updater.checkForUpdates).not.toHaveBeenCalled();
 
     vi.advanceTimersByTime(1_000);
@@ -115,7 +153,7 @@ describe('startAutoUpdater', () => {
   it('enables background autoDownload when opted in', () => {
     const { updater } = setup({ autoDownload: true });
     expect(updater.autoDownload).toBe(true);
-    expect(updater.autoInstallOnAppQuit).toBe(true);
+    expect(updater.autoInstallOnAppQuit).toBe(false);
   });
 
   it('tracks state transitions, not per-chunk download progress', () => {

@@ -75,8 +75,11 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
+      - name: Verify native Mac update installation and recovery
+        run: node --test apps/desktop/tests/main/release/mac-update-install.node.mjs
       - name: Build ad-hoc signed Yunyan Work installers
         env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           KIMI_DESKTOP_NOTARIZE: 'false'
         run: >-
@@ -117,6 +120,7 @@ jobs:
       - name: Build Windows x64 installer without a signing certificate
         shell: pwsh
         env:
+          NODE_OPTIONS: '--max-old-space-size=6144'
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
           KIMI_DESKTOP_AZURE_TRUSTED_SIGNING: 'false'
         run: >-

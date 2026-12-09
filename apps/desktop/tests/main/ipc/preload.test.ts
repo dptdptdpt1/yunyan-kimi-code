@@ -507,8 +507,7 @@ describe('kimiDesktop preload bridge', () => {
     await exposed.isFullscreen();
     expect(invoke).toHaveBeenCalledWith('kimi:is-fullscreen');
 
-    invoke.mockResolvedValueOnce({ state: 'available', version: '1.6.1', manualInstall: true });
-    expect(await exposed.getUpdateStatus()).toEqual({ state: 'available', version: '1.6.1', manualInstall: true });
+    await exposed.getUpdateStatus();
     expect(invoke).toHaveBeenCalledWith('kimi:update-get-status');
 
     await exposed.checkForUpdates();
@@ -978,8 +977,8 @@ describe('kimiDesktop preload bridge', () => {
 
     const updateCb = vi.fn();
     exposed.onUpdateStatus(updateCb);
-    listeners.get('kimi:update-status')?.({}, { state: 'downloading', version: '1.2.3', percent: 42, releaseDate: '2026-07-18' });
-    expect(updateCb).toHaveBeenCalledWith({ state: 'downloading', version: '1.2.3', percent: 42, releaseDate: '2026-07-18' });
+    listeners.get('kimi:update-status')?.({}, { state: 'downloading', version: '1.2.3', percent: 42, releaseDate: '2026-07-18', autoDownloadSupported: false });
+    expect(updateCb).toHaveBeenCalledWith({ state: 'downloading', version: '1.2.3', percent: 42, releaseDate: '2026-07-18', autoDownloadSupported: false });
     listeners.get('kimi:update-status')?.({}, { state: 'bogus' });
     listeners.get('kimi:update-status')?.({}, 'available');
     expect(updateCb).toHaveBeenCalledTimes(1);

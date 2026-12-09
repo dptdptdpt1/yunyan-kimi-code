@@ -13,7 +13,7 @@ import {
 } from '../../../shared/runtime-environment';
 
 export type UpdateStatus = {
-  manualInstall?: boolean;
+  autoDownloadSupported?: boolean;
   state: 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';
   version?: string;
   percent?: number;
@@ -79,7 +79,7 @@ function asUpdateStatus(value: unknown): UpdateStatus | null {
     return null;
   }
   const candidate = value as {
-    manualInstall?: unknown;
+    autoDownloadSupported?: unknown;
     state?: unknown;
     version?: unknown;
     percent?: unknown;
@@ -91,7 +91,7 @@ function asUpdateStatus(value: unknown): UpdateStatus | null {
     return null;
   }
   const status: UpdateStatus = { state: candidate.state as UpdateStatus['state'] };
-  if (typeof candidate.manualInstall === 'boolean') status.manualInstall = candidate.manualInstall;
+  if (typeof candidate.autoDownloadSupported === 'boolean') status.autoDownloadSupported = candidate.autoDownloadSupported;
   if (typeof candidate.version === 'string') {
     status.version = candidate.version;
   }

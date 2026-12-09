@@ -37,6 +37,10 @@ vi.mock('../../../src/main/diagnostics/crash-reporter', () => ({ startCrashRepor
 vi.mock('../../../src/main/release/stable-settings-import', () => ({ consumePendingStableImport: mocks.importSettings }));
 vi.mock('../../../src/main/system/shell-env', () => ({ startShellEnvProbe: vi.fn() }));
 vi.mock('../../../src/main/app/lifecycle', () => ({ main: mocks.main }));
+vi.mock('../../../src/main/release/mac-ad-hoc-updater', async () => {
+  const { autoUpdater } = await import('electron-updater');
+  return { MacAdHocUpdater: vi.fn(function () { return autoUpdater; }) };
+});
 vi.mock('electron-updater', () => ({ autoUpdater: mocks.updater }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));

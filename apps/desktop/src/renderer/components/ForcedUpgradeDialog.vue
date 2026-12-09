@@ -83,7 +83,6 @@ onUnmounted(dispose);
         <p class="forced-upgrade__body">{{ t('sidebar.forcedUpgradeBody', { version: minimumVersion }) }}</p>
         <p class="forced-upgrade__meta">{{ t('sidebar.updateCurrentVersion', { version: currentVersion }) }}</p>
       </template>
-      <p v-else-if="phase === 'manual'" class="forced-upgrade__body">{{ t('sidebar.updateManualHint') }}</p>
       <p v-else-if="phase === 'checking'" class="forced-upgrade__body">{{ t('sidebar.forcedUpgradeChecking') }}</p>
       <p v-else-if="phase === 'downloading'" class="forced-upgrade__body">{{ t('sidebar.forcedUpgradeDownloading', { version: targetVersion ?? '' }) }}</p>
       <p v-else-if="phase === 'downloaded'" class="forced-upgrade__body">{{ t('sidebar.forcedUpgradeReady', { version: targetVersion ?? '' }) }}</p>
@@ -95,9 +94,9 @@ onUnmounted(dispose);
       </section>
     </div>
     <template #foot>
-      <template v-if="phase === 'prompt' || phase === 'error' || phase === 'manual'">
+      <template v-if="phase === 'prompt' || phase === 'error'">
         <Button variant="secondary" :disabled="remainingSeconds > 0" @click="skip">{{ skipText }}</Button>
-        <Button v-if="phase === 'prompt' || phase === 'manual'" variant="primary" @click="upgrade">{{ t(update.status.value.manualInstall ? 'sidebar.updateManualDownload' : 'sidebar.updateDownloadNow') }}</Button>
+        <Button v-if="phase === 'prompt'" variant="primary" @click="upgrade">{{ t('sidebar.updateDownloadNow') }}</Button>
         <Button v-else variant="primary" @click="retry">{{ t('sidebar.updateRetry') }}</Button>
       </template>
       <Button v-else-if="phase === 'downloaded'" variant="primary" @click="restart">{{ t('sidebar.updateRestartNow') }}</Button>
