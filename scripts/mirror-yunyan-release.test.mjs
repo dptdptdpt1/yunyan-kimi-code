@@ -26,6 +26,12 @@ async function fixture(t) {
   contents.set('latest-mac.yml', Buffer.from(stringify({
     version: '1.6.0', files, path: files[0].url, sha512: files[0].sha512, minimumSystemVersion: '22.0.0',
   })));
+  const windowsName = 'YunyanWork-1.6.0-win-x64.exe';
+  const windowsData = Buffer.from('Windows installer fixture');
+  contents.set(windowsName, windowsData);
+  const windowsFile = { url: windowsName, sha512: hash(windowsData, 'sha512', 'base64'), size: windowsData.length };
+  contents.set('latest.yml', Buffer.from(stringify({ version: '1.6.0', files: [windowsFile], path: windowsName, sha512: windowsFile.sha512 })));
+  contents.set('Windows-Bash-Sources.tar', Buffer.from('corresponding sources fixture'));
   contents.set('changelog.zh.md', Buffer.from('更新说明'));
   contents.set('changelog.en.md', Buffer.from('Release notes'));
   const assets = [];
@@ -37,7 +43,7 @@ async function fixture(t) {
   return { directory, release, contents };
 }
 
-function transport({ failUpload, corruptDownload, oldVersion, existingAsset, wrongCommit } = {}) {
+function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, existingAsset, wrongCommit } = {}) {
   const calls = [];
   const uploaded = new Map();
   const json = (data) => Response.json(data);
@@ -49,7 +55,10 @@ function transport({ failUpload, corruptDownload, oldVersion, existingAsset, wro
     if (url.hostname === 'api.gitcode.com') {
       assert.equal(options.headers.Authorization, 'Bearer test-token');
       if (path.endsWith(`/releases/tags/${MIRROR_CHANNEL}`)) {
-        return oldVersion ? json({ assets: [{ name: 'latest-mac.yml', id: 12 }] }) : new Response(null, { status: 404 });
+        return oldVersion || windowsVersion ? json({ assets: [
+          ...(oldVersion ? [{ name: 'latest-mac.yml', id: 12 }] : []),
+          ...(windowsVersion ? [{ name: 'latest.yml', id: 13 }] : []),
+        ] }) : new Response(null, { status: 404 });
       }
       if (path.endsWith('/releases/tags/v1.6.0')) {
         return existingAsset || wrongCommit ? json({ target_commitish: wrongCommit ? 'b'.repeat(40) : commit, assets: existingAsset ? [{ name: existingAsset }] : [] }) : new Response(null, { status: 404 });
@@ -73,6 +82,9 @@ function transport({ failUpload, corruptDownload, oldVersion, existingAsset, wro
     const key = path.slice(path.indexOf('/download/') + '/download'.length);
     if (oldVersion && key === `/${MIRROR_CHANNEL}/latest-mac.yml` && !uploaded.has(key)) {
       return new Response(stringify({ version: oldVersion }));
+    }
+    if (windowsVersion && key === `/${MIRROR_CHANNEL}/latest.yml` && !uploaded.has(key)) {
+      return new Response(stringify({ version: windowsVersion }));
     }
     if (key.endsWith(corruptDownload ?? '\0')) return new Response('corrupted');
     const body = uploaded.get(key);
@@ -120,7 +132,7 @@ await test('rejects missing architectures and a manifest version that disagrees 
     const assets = source.release.assets.map((asset) => asset.name === 'latest-mac.yml' ? {
       ...asset, size: data.length, digest: `sha256:${hash(data, 'sha256', 'hex')}`,
     } : asset);
-    await assert.rejects(prepareMirror({ ...source.release, assets }, source.directory), /manifest version or files|Missing x64 zip/);
+    await assert.rejects(prepareMirror({ ...source.release, assets }, source.directory), /manifest version or files|Missing installer: -x64.zip/);
   }
 });
 
@@ -187,4 +199,37 @@ await test('connection check validates the public repository and Release API wit
   }
   await assert.rejects(verifyMirrorConnection({ token: 'test-token', request: async () => new Response(null, { status: 401 }) }), /HTTP 401/);
   await assert.rejects(verifyMirrorConnection({ request }), /GITCODE_TOKEN/);
+});
+
+await test('mirrors the Windows manifest and preserves installer size and SHA-512', async (t) => {
+  const source = await fixture(t);
+  const plan = await prepareMirror(source.release, source.directory);
+  const remote = transport({ oldVersion: '1.5.0', windowsVersion: '1.5.0' });
+  await publishMirror(plan, { token: 'test-token', commit, request: remote.request });
+  const manifest = parse(remote.uploaded.get(`/${MIRROR_CHANNEL}/latest.yml`).toString());
+  const original = parse(source.contents.get('latest.yml').toString());
+  assert.equal(manifest.files[0].url, 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.0/YunyanWork-1.6.0-win-x64.exe');
+  assert.equal(manifest.files[0].size, original.files[0].size);
+  assert.equal(manifest.files[0].sha512, original.files[0].sha512);
+  assert.equal(manifest.path, manifest.files[0].url);
+  assert.ok(remote.calls.some((call) => call.method === 'DELETE' && call.path.endsWith('/attach_files/13')));
+  const newer = transport({ oldVersion: '1.5.0', windowsVersion: '1.7.0' });
+  await assert.rejects(publishMirror(plan, { token: 'test-token', commit, request: newer.request }), /older/);
+  assert.ok(newer.calls.every((call) => call.method === 'GET'));
+});
+
+await test('rejects an incomplete or corrupt Windows release before publishing', async (t) => {
+  const source = await fixture(t);
+  for (const missing of ['latest.yml', 'Windows-Bash-Sources.tar', 'YunyanWork-1.6.0-win-x64.exe']) {
+    const release = { ...source.release, assets: source.release.assets.filter((asset) => asset.name !== missing) };
+    await assert.rejects(prepareMirror(release, source.directory), /Missing release asset|unknown installer/);
+  }
+  const manifest = parse(source.contents.get('latest.yml').toString());
+  manifest.files[0].sha512 = 'invalid';
+  const data = Buffer.from(stringify(manifest));
+  await writeFile(join(source.directory, 'latest.yml'), data);
+  const assets = source.release.assets.map((asset) => asset.name === 'latest.yml' ? {
+    ...asset, size: data.length, digest: `sha256:${hash(data, 'sha256', 'hex')}`,
+  } : asset);
+  await assert.rejects(prepareMirror({ ...source.release, assets }, source.directory), /integrity check failed/);
 });

@@ -129,9 +129,8 @@ module.exports = {
     ? null
     : [
         {
-          provider: 'github',
-          owner: 'dptdptdpt1',
-          repo: 'yunyan-kimi-code',
+          provider: 'generic',
+          url: 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/',
           channel: canary ? 'canary' : 'latest',
         },
       ],

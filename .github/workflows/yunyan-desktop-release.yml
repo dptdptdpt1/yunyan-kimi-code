@@ -37,6 +37,13 @@ jobs:
           APPLE_NOTARIZATION_KEY_P8: ${{ secrets.APPLE_NOTARIZATION_KEY_P8 }}
           APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
           APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
@@ -44,6 +51,12 @@ jobs:
           if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('A stable desktop version is required');
           for (const key of ['APPLE_CERTIFICATE_P12', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_NOTARIZATION_KEY_P8', 'APPLE_NOTARIZATION_KEY_ID', 'APPLE_NOTARIZATION_ISSUER_ID']) {
             if (!process.env[key]) throw new Error(`Missing repository secret: ${key}`);
+          }
+          for (const key of ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET']) {
+            if (!process.env[key]) throw new Error(`Missing repository secret: ${key}`);
+          }
+          for (const key of ['AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME', 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME']) {
+            if (!process.env[key]) throw new Error(`Missing repository variable: ${key}`);
           }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
           NODE
@@ -104,7 +117,7 @@ jobs:
           pnpm --filter kimi-code-app run dist --mac --${{ matrix.arch }} --publish never
           --config.appId=com.yunyan.work.desktop
           --config.productName="Yunyan Work"
-          --config.artifactName='YunyanWork-${version}-${os}-${arch}.${ext}'
+          --config.mac.artifactName='YunyanWork-${version}-${os}-${arch}.${ext}'
       - name: Verify signed installers and prepare update metadata
         env:
           BUILD_ARCH: ${{ matrix.arch }}
@@ -124,8 +137,64 @@ jobs:
             apps/desktop/dist-app/*.blockmap
             apps/desktop/dist-app/latest-mac-*.yml
 
+  build-windows:
+    needs: prepare
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Build signed Windows x64 installer
+        shell: pwsh
+        env:
+          KIMI_DESKTOP_AZURE_TRUSTED_SIGNING: 'true'
+          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
+          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
+          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
+          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+        run: >-
+          pnpm --filter kimi-code-app run dist --win --x64 --publish never
+          --config.appId=com.yunyan.work.desktop
+          --config.productName="Yunyan Work"
+          --config.forceCodeSigning=true
+          --config.win.artifactName='YunyanWork-${version}-${os}-${arch}.${ext}'
+          --config.win.azureSignOptions.publisherName="$env:AZURE_TRUSTED_SIGNING_PUBLISHER_NAME"
+      - name: Verify Windows installer and bundled runtime
+        shell: pwsh
+        run: |
+          $runtime = Resolve-Path 'apps/desktop/dist-app/win-unpacked/resources/windows-bash'
+          node apps/desktop/scripts/prepare-windows-bash.mjs --verify "$runtime"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $installers = @(Get-ChildItem 'apps/desktop/dist-app/YunyanWork-*-win-x64.exe')
+          if ($installers.Count -ne 1) { throw 'Expected one Windows x64 installer' }
+          $executables = @($installers) + @(Get-ChildItem 'apps/desktop/dist-app/win-unpacked' -Recurse -Filter *.exe)
+          foreach ($file in $executables) {
+            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
+            if ($signature.Status -ne 'Valid') { throw "Signature verification failed: $($file.Name): $($signature.Status)" }
+          }
+          if (!(Test-Path 'apps/desktop/dist-app/latest.yml')) { throw 'Missing Windows update manifest' }
+      - name: Bundle corresponding Windows Bash sources
+        run: node apps/desktop/scripts/prepare-windows-bash.mjs --bundle-sources apps/desktop/dist-app
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yunyan-windows-x64
+          if-no-files-found: error
+          path: |
+            apps/desktop/dist-app/*.exe
+            apps/desktop/dist-app/*.blockmap
+            apps/desktop/dist-app/latest.yml
+            apps/desktop/dist-app/Windows-Bash-Sources.tar
+
   draft:
-    needs: [prepare, build]
+    needs: [prepare, build, build-windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -136,7 +205,7 @@ jobs:
           node-version-file: .nvmrc
       - uses: actions/download-artifact@v8
         with:
-          pattern: yunyan-macos-*
+          pattern: yunyan-*
           path: dist-yunyan
           merge-multiple: true
       - run: node scripts/merge-mac-update-yml.mjs dist-yunyan

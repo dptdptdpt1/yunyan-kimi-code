@@ -42,8 +42,10 @@ import { initAutoUpdater, getUpdateStatus, requestUpdateCheck, requestUpdateDown
 
 const updater = autoUpdater as typeof autoUpdater & EventEmitter;
 const supported = updater.isUpdateSupported;
+const realPlatform = process.platform;
 
 afterEach(() => {
+  Object.defineProperty(process, 'platform', { value: realPlatform, configurable: true });
   updater.removeAllListeners();
   updater.isUpdateSupported = supported;
   updater.allowPrerelease = false;
@@ -53,7 +55,7 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-describe('GitHub release source', () => {
+describe('built-in GitCode release source', () => {
   it('checks, downloads and installs from our repository without depending on KAP', async () => {
     vi.useFakeTimers();
     initAutoUpdater(mocks.restart);
@@ -61,7 +63,7 @@ describe('GitHub release source', () => {
     expect(updater.allowDowngrade).toBe(false);
     expect(updater.autoDownload).toBe(false);
     await vi.advanceTimersByTimeAsync(10_000);
-    expect(mocks.feed).toHaveBeenCalledWith({ provider: 'github', owner: 'dptdptdpt1', repo: 'yunyan-kimi-code', channel: 'canary' });
+    expect(mocks.feed).toHaveBeenCalledWith({ provider: 'generic', url: 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/', channel: 'canary' });
     expect(mocks.configuredChannel).not.toHaveBeenCalled();
     expect(mocks.regionSource).not.toHaveBeenCalled();
     expect(mocks.check).toHaveBeenCalledTimes(1);
@@ -137,5 +139,43 @@ describe('channel isolation', () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(mocks.feed).not.toHaveBeenCalled();
     expect(mocks.check).not.toHaveBeenCalled();
+  });
+});
+
+
+describe('built-in GitCode platform updates', () => {
+  it.each(['darwin', 'win32', 'linux'])('checks, downloads, and installs through GitCode on %s', async (platform) => {
+    vi.useFakeTimers();
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
+    mocks.app.getVersion.mockReturnValue('1.6.0');
+    initAutoUpdater(mocks.restart);
+    expect(mocks.feed).toHaveBeenCalledWith({ provider: 'generic', url: 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/', channel: 'latest' });
+    expect(updater.allowPrerelease).toBe(false);
+    expect(updater.allowDowngrade).toBe(false);
+    const checking = requestUpdateCheck();
+    await vi.advanceTimersByTimeAsync(0);
+    updater.emit('update-available', { version: '1.6.1' });
+    await expect(checking).resolves.toEqual({ outcome: 'available', version: '1.6.1' });
+    const base = 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/';
+    expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.zh.md`);
+    expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.en.md`);
+    requestUpdateDownload();
+    expect(mocks.download).toHaveBeenCalledOnce();
+    updater.emit('update-downloaded', { version: '1.6.1' });
+    await requestUpdateInstall();
+    expect(mocks.install).toHaveBeenCalledOnce();
+    expect(mocks.feed).toHaveBeenCalledOnce();
+  });
+
+  it('reports a missing mirror channel as an error without switching to GitHub', async () => {
+    vi.useFakeTimers();
+    mocks.app.getVersion.mockReturnValue('1.6.0');
+    initAutoUpdater(mocks.restart);
+    const checking = requestUpdateCheck();
+    await vi.advanceTimersByTimeAsync(0);
+    updater.emit('error', Object.assign(new Error('HTTP 404: latest-mac.yml'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' }));
+    await expect(checking).resolves.toEqual({ outcome: 'error', message: 'HTTP 404: latest-mac.yml' });
+    expect(mocks.feed).toHaveBeenCalledOnce();
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ provider: 'generic' }));
   });
 });

@@ -526,10 +526,10 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   };
 }
 
-const RELEASE_REPOSITORY = { owner: 'dptdptdpt1', repo: 'yunyan-kimi-code' };
+const GITCODE_RELEASE_BASE = 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/';
 
 function releaseNotesBase(version: string): string {
-  return `https://github.com/${RELEASE_REPOSITORY.owner}/${RELEASE_REPOSITORY.repo}/releases/download/v${encodeURIComponent(version)}/`;
+  return `${GITCODE_RELEASE_BASE}v${encodeURIComponent(version)}/`;
 }
 
 export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> {
@@ -556,7 +556,7 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   const channel = updateChannelFromVersion(app.getVersion());
   autoUpdater.allowPrerelease = channel === 'canary';
   autoUpdater.allowDowngrade = false;
-  autoUpdater.setFeedURL({ provider: 'github', ...RELEASE_REPOSITORY, channel });
+  autoUpdater.setFeedURL({ provider: 'generic', url: `${GITCODE_RELEASE_BASE}desktop-updates/`, channel });
   const isSupported = autoUpdater.isUpdateSupported.bind(autoUpdater);
   autoUpdater.isUpdateSupported = (info) =>
     updateChannelFromVersion(info.version) === channel && isSupported(info);

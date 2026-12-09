@@ -43,36 +43,42 @@ export async function prepareMirror(release, directory) {
     }
     assets.set(asset.name, { ...actual, name: asset.name, path });
   }
-  for (const required of ['latest-mac.yml', 'changelog.zh.md', 'changelog.en.md']) {
+  for (const required of ['latest-mac.yml', 'latest.yml', 'Windows-Bash-Sources.tar', 'changelog.zh.md', 'changelog.en.md']) {
     if (!assets.has(required)) throw new Error(`Missing release asset: ${required}`);
   }
-  const manifest = parse(await readFile(assets.get('latest-mac.yml').path, 'utf8'));
-  if (manifest.version !== version || !Array.isArray(manifest.files) || manifest.files.length === 0) {
-    throw new Error('Update manifest version or files do not match the release');
-  }
-  for (const file of manifest.files) {
-    const asset = assets.get(file.url);
-    if (!asset || !/\.(zip|dmg)$/.test(file.url)) throw new Error('Manifest references an unknown installer');
-    const actual = await checksum(createReadStream(asset.path), 'sha512');
-    if (actual.digest !== file.sha512 || actual.size !== file.size) {
-      throw new Error(`Update manifest integrity check failed: ${file.url}`);
+  const manifests = [];
+  for (const name of ['latest-mac.yml', 'latest.yml']) {
+    const manifest = parse(await readFile(assets.get(name).path, 'utf8'));
+    if (manifest.version !== version || !Array.isArray(manifest.files) || manifest.files.length === 0) {
+      throw new Error(`Update manifest version or files do not match the release: ${name}`);
     }
-  }
-  for (const arch of ['arm64', 'x64']) {
-    for (const extension of ['zip', 'dmg']) {
-      if (!manifest.files.some((file) => file.url.endsWith(`-${arch}.${extension}`))) {
-        throw new Error(`Missing ${arch} ${extension} installer`);
+    const mac = name === 'latest-mac.yml';
+    for (const file of manifest.files) {
+      const asset = assets.get(file.url);
+      if (!asset || !(mac ? /\.(zip|dmg)$/ : /-win-x64\.exe$/).test(file.url)) {
+        throw new Error(`Manifest references an unknown installer: ${name}`);
+      }
+      const actual = await checksum(createReadStream(asset.path), 'sha512');
+      if (actual.digest !== file.sha512 || actual.size !== file.size) {
+        throw new Error(`Update manifest integrity check failed: ${file.url}`);
       }
     }
+    const suffixes = mac ? ['-arm64.zip', '-arm64.dmg', '-x64.zip', '-x64.dmg'] : ['-win-x64.exe'];
+    for (const suffix of suffixes) {
+      if (!manifest.files.some((file) => file.url.endsWith(suffix))) {
+        throw new Error(`Missing installer: ${suffix}`);
+      }
+    }
+    const legacyFile = manifest.files.find((file) => file.url === manifest.path);
+    if (!legacyFile || legacyFile.sha512 !== manifest.sha512) {
+      throw new Error('Update manifest legacy path or checksum does not match files');
+    }
+    const base = `${DOWNLOAD_BASE}${encodeURIComponent(release.tag_name)}/`;
+    manifest.path = `${base}${encodeURIComponent(manifest.path)}`;
+    manifest.files = manifest.files.map((file) => ({ ...file, url: `${base}${encodeURIComponent(file.url)}` }));
+    manifests.push({ name, content: stringify(manifest) });
   }
-  const legacyFile = manifest.files.find((file) => file.url === manifest.path);
-  if (!legacyFile || legacyFile.sha512 !== manifest.sha512) {
-    throw new Error('Update manifest legacy path or checksum does not match files');
-  }
-  const base = `${DOWNLOAD_BASE}${encodeURIComponent(release.tag_name)}/`;
-  manifest.path = `${base}${encodeURIComponent(manifest.path)}`;
-  manifest.files = manifest.files.map((file) => ({ ...file, url: `${base}${encodeURIComponent(file.url)}` }));
-  return { tag: release.tag_name, version, assets: [...assets.values()], manifest: stringify(manifest) };
+  return { tag: release.tag_name, version, assets: [...assets.values()], manifests };
 }
 
 function gitcodeApi(token, request) {
@@ -106,9 +112,9 @@ export async function publishMirror(plan, { token, commit, request = fetch }) {
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error('Missing source release commit');
   const releasePath = (tag) => `/releases/${encodeURIComponent(tag)}`;
   const channel = await api('GET', `/releases/tags/${MIRROR_CHANNEL}`, undefined, true);
-  const oldManifest = channel?.assets?.find((asset) => asset.name === 'latest-mac.yml');
-  if (oldManifest) {
-    const response = await request(`${DOWNLOAD_BASE}${MIRROR_CHANNEL}/latest-mac.yml`, {
+  const oldManifests = (channel?.assets ?? []).filter((asset) => plan.manifests.some((manifest) => manifest.name === asset.name));
+  for (const oldManifest of oldManifests) {
+    const response = await request(`${DOWNLOAD_BASE}${MIRROR_CHANNEL}/${oldManifest.name}`, {
       signal: AbortSignal.timeout(60_000),
     });
     if (!response.ok) throw new Error(`Cannot read current mirror channel: HTTP ${response.status}`);
@@ -159,18 +165,21 @@ export async function publishMirror(plan, { token, commit, request = fetch }) {
   if (!channel) {
     await api('POST', '/releases', {
       tag_name: MIRROR_CHANNEL, target_commitish: commit, name: 'Yunyan Work update channel',
-      body: 'Update metadata for signed macOS stable releases.', release_status: 'pre',
+      body: 'Update metadata for signed macOS and Windows stable releases.', release_status: 'pre',
     });
   }
-  if (oldManifest) {
-    if (!Number.isSafeInteger(oldManifest.id)) throw new Error('Invalid channel attachment ID');
-    await api('DELETE', `${releasePath(MIRROR_CHANNEL)}/attach_files/${oldManifest.id}`);
+  for (const manifest of plan.manifests) {
+    const oldManifest = oldManifests.find((asset) => asset.name === manifest.name);
+    if (oldManifest) {
+      if (!Number.isSafeInteger(oldManifest.id)) throw new Error('Invalid channel attachment ID');
+      await api('DELETE', `${releasePath(MIRROR_CHANNEL)}/attach_files/${oldManifest.id}`);
+    }
+    const data = Buffer.from(manifest.content);
+    await upload(MIRROR_CHANNEL, manifest.name, data);
+    await verify(MIRROR_CHANNEL, {
+      name: manifest.name, size: data.length, digest: createHash('sha256').update(data).digest('base64'),
+    });
   }
-  const data = Buffer.from(plan.manifest);
-  await upload(MIRROR_CHANNEL, 'latest-mac.yml', data);
-  await verify(MIRROR_CHANNEL, {
-    name: 'latest-mac.yml', size: data.length, digest: createHash('sha256').update(data).digest('base64'),
-  });
   await api('PATCH', releasePath(plan.tag), { ...details, release_status: 'latest' });
 }
 
