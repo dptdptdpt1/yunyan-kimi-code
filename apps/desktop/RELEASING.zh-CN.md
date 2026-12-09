@@ -39,7 +39,27 @@ Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保�
 
 固定更新目录：`https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/`。GitCode 不提供与 GitHub 相同的 `releases/latest/download` 文件入口。
 
-缺少令牌、文件缺失、校验失败、错误的源提交或版本倒退都会明确失败。已有版本附件不会被覆盖；失败后可以手动重跑，已存在的附件仍须通过完整下载校验。GitCode 更新同名清单需要先删除旧附件再上传新附件，因此不是原子替换；如果这一步失败，入口可能暂时不可用，需要修复原因后重新运行。第一次真实发布还需验证令牌权限、上传接口、匿名下载，以及 macOS 和 Windows 客户端的实际升级流程；离线测试通过不代表镜像已经上线。
+缺少令牌、文件缺失、校验失败、错误的源提交或版本倒退都会明确失败。已有版本附件不会被覆盖；失败后可以手动重跑，已存在的附件仍须通过完整下载校验。GitCode 更新同名清单需要先删除旧附件再上传新附件，因此不是原子替换；如果这一步失败，入口可能暂时不可用，需要修复原因后重新运行。每次发布都应分别验证上传、匿名下载和正式客户端的检查更新；离线测试或重定向验收不能替代真实 GitCode 请求。
+
+## v1.6.1 发布验收记录（2026-12-09）
+
+发布提交为 `5f6c002c3163aa3fe8e23b7c5fb6560cebe11ae7`。[GitHub Release](https://github.com/dptdptdpt1/yunyan-kimi-code/releases/tag/v1.6.1) 和 [GitCode Release](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/v1.6.1) 已发布。
+
+- [构建与升级验收](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48232468414)：macOS arm64、macOS x64、Windows x64 的真实安装包从 1.6.0 升到 1.6.1，完成下载、按钮切换、安装替换、自动重启和启动完成检查；同一数据目录的主题、引导状态及测试标记保留。未验证完整真实用户历史迁移。
+- 上述升级测试把生产 GitCode 请求重定向到暂存的原始发布文件，因此只能证明安装流程，不能证明真实 GitCode 请求成功。
+- [国内镜像校验与发布](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48240961031)：15 个附件通过完整匿名下载及摘要、大小校验，两个通道清单均指向 1.6.1。三个安装包另做了本机完整下载校验。
+- 首次源码同步经 GitCode Pull mirror 完成后关闭该同步开关。后续源码由工作流推送。本次 GitHub runner 向 GitCode 上传大文件过慢，中止后由本机补传，最后工作流校验并发布。**尚未完成大文件无人值守上传验收，不能保证以后无需人工介入。**
+- 发布后发现正式 1.6.1 的检查更新失败：更新库在清单地址追加 `?noCache=…`，GitCode 返回 404；相同地址不带查询参数返回 200，Mac 和 Windows 清单均复现。源码修复改为无查询参数请求，并使用 `Cache-Control: no-cache` 和 `Pragma: no-cache` 请求头。**已发布的 1.6.1 安装包仍含此问题；源码修复不等于已安装应用修复，需另行发布并手动安装修正版。** 后续验收必须包含未经重定向的正式下载源检查。修复源码已在 Mac 上通过真实 Electron 更新检查，两种平台清单均正确返回最新版 1.6.1；未重跑修正版安装包及 Windows 实机验收。
+
+安装包 SHA-256：
+
+| 安装包 | SHA-256 |
+| --- | --- |
+| [Mac Apple Silicon](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-mac-arm64.dmg) | `144ba9f7d13bbc5f4cdb5f0d9edcd5e7947451bd0d68736e2e2d4d5c4fc19e3d` |
+| [Mac Intel](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-mac-x64.dmg) | `412634d8c2122d966360add4cfa567089c412b36c123febebb179a8e38e270a7` |
+| [Windows x64](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-win-x64.exe) | `97f88198b284460461c6c4d795efb9f48d684704ab340a8c9fa561509f63e29e` |
+
+流水线产物包含验收报告、应用日志和三阶段截图，有保留期限；发布维护者应保存下载副本。不要将原始用户日志或凭证提交到公开仓库。
 
 ## 资源来源
 

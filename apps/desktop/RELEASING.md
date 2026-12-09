@@ -39,7 +39,27 @@ The public download repository is the [GitCode mirror](https://gitcode.com/m0_66
 
 The fixed update directory is `https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/`. GitCode does not provide GitHub's `releases/latest/download` file route.
 
-Missing credentials, missing or corrupt files, mismatched source commits, and version rollback fail explicitly. Existing version attachments are never overwritten. After fixing a failure, manually rerun the workflow; existing attachments must still pass full download verification. Replacing a same-name channel attachment requires deleting it first, so replacement is not atomic. A failure during this step can temporarily leave the channel unavailable until a successful rerun. The first real release must validate token permissions, upload APIs, anonymous downloads, and macOS and Windows client upgrades. Offline tests do not establish that the mirror is live.
+Missing credentials, missing or corrupt files, mismatched source commits, and version rollback fail explicitly. Existing version attachments are never overwritten. After fixing a failure, manually rerun the workflow; existing attachments must still pass full download verification. Replacing a same-name channel attachment requires deleting it first, so replacement is not atomic. A failure during this step can temporarily leave the channel unavailable until a successful rerun. For every release, separately verify uploads, anonymous downloads, and update checks from the packaged client. Offline tests and redirected acceptance runs do not replace real GitCode requests.
+
+## v1.6.1 release verification (2026-12-09)
+
+Release commit: `5f6c002c3163aa3fe8e23b7c5fb6560cebe11ae7`. The [GitHub Release](https://github.com/dptdptdpt1/yunyan-kimi-code/releases/tag/v1.6.1) and [GitCode Release](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/v1.6.1) are published.
+
+- [Build and upgrade acceptance](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48232468414): real macOS arm64, macOS x64, and Windows x64 packages upgraded from 1.6.0 to 1.6.1. Download, button transition, application replacement, automatic restart, and startup completion passed. Theme, onboarding state, and a test marker survived in the same data directory. Full migration of real user history was not tested.
+- Those upgrade tests redirected production GitCode requests to staged, unchanged release files. They establish installer behavior, not successful requests to the real GitCode service.
+- [Mirror verification and publication](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48240961031): all 15 attachments passed full anonymous download, digest, and size checks; both channel manifests point to 1.6.1. All three installers also passed independent full local download verification.
+- GitCode Pull mirror initialized the source repository and was then disabled. Subsequent source pushes use the workflow. Large uploads from the GitHub runner were too slow during this release; after cancellation, the missing files were uploaded locally, then verified and published by the workflow. **Unattended large-file uploads remain unverified; future releases may still require manual intervention.**
+- After publication, update checks in the shipped 1.6.1 client failed: the updater appended `?noCache=…` to channel URLs, which GitCode returned as 404. The same URLs without query parameters returned 200 for both Mac and Windows. The source fix uses query-free requests with `Cache-Control: no-cache` and `Pragma: no-cache` headers. **Published 1.6.1 installers still contain this defect. A source fix does not repair installed apps; a corrected release must be published and installed manually.** Future acceptance must include update checks against the actual download service without redirection. The source fix passed real Electron update checks on a Mac, selecting both platform manifests and correctly reporting 1.6.1 as current. Corrected packages and a native Windows run have not been revalidated.
+
+Installer SHA-256 checksums:
+
+| Installer | SHA-256 |
+| --- | --- |
+| [Mac Apple Silicon](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-mac-arm64.dmg) | `144ba9f7d13bbc5f4cdb5f0d9edcd5e7947451bd0d68736e2e2d4d5c4fc19e3d` |
+| [Mac Intel](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-mac-x64.dmg) | `412634d8c2122d966360add4cfa567089c412b36c123febebb179a8e38e270a7` |
+| [Windows x64](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-win-x64.exe) | `97f88198b284460461c6c4d795efb9f48d684704ab340a8c9fa561509f63e29e` |
+
+Workflow artifacts contain acceptance reports, application logs, and screenshots from three stages, but expire. Release maintainers should retain downloaded copies. Do not commit raw user logs or credentials to the public repository.
 
 ## Resource provenance
 

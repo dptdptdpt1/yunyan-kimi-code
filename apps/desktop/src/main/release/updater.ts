@@ -2,6 +2,7 @@
 import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { MacAdHocUpdater } from './mac-ad-hoc-updater';
+import { GitCodeProvider } from './gitcode-provider';
 
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
@@ -565,7 +566,7 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   const channel = updateChannelFromVersion(app.getVersion());
   updater.allowPrerelease = channel === 'canary';
   updater.allowDowngrade = false;
-  updater.setFeedURL({ provider: 'generic', url: `${GITCODE_RELEASE_BASE}desktop-updates/`, channel });
+  updater.setFeedURL({ provider: 'custom', updateProvider: GitCodeProvider, url: `${GITCODE_RELEASE_BASE}desktop-updates/`, channel });
   const isSupported = updater.isUpdateSupported.bind(updater);
   updater.isUpdateSupported = (info) =>
     updateChannelFromVersion(info.version) === channel && isSupported(info);

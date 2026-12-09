@@ -218,6 +218,21 @@ try {
   assert.equal(JSON.parse(await readFile(uiState, 'utf8')).onboarded, true);
   await expect(page.locator('body')).toContainText('Chat', { timeout: 60_000 });
   await expect(page.locator('.wizard')).toBeHidden();
+  await application.evaluate(({ session }, base) => {
+    globalThis.liveUpdateRequests = [];
+    session.fromPartition('electron-updater', { cache: false }).webRequest.onBeforeRequest({ urls: [`${base}desktop-updates/*`] }, (details, callback) => {
+      globalThis.liveUpdateRequests.push(details.url);
+      callback({});
+    });
+  }, releaseBase);
+  const liveCheck = await page.evaluate(() => window.kimiDesktop.checkForUpdates());
+  const liveRequests = await application.evaluate(() => globalThis.liveUpdateRequests);
+  report.publishedChannelCheck = { result: liveCheck, requests: liveRequests, transport: 'Real GitCode HTTPS without redirection' };
+  assert.equal(liveCheck.outcome, 'latest', JSON.stringify(liveCheck));
+  assert.ok(liveRequests.length > 0, 'The packaged candidate must request the live GitCode channel');
+  for (const request of liveRequests) {
+    assert.equal(request, `${releaseBase}desktop-updates/${mac ? 'latest-mac.yml' : 'latest.yml'}`);
+  }
   await page.screenshot({ path: join(evidenceDir, '03-updated-application.png') });
   assert.ok(report.downloads.some((download) => download.name === `YunyanWork-${candidate.version}${suffix}`));
   report.passed = true;
