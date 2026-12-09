@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse, stringify } from 'yaml';
-import { MIRROR_CHANNEL, prepareMirror, publishMirror, verifyMirrorConnection } from './mirror-yunyan-release.mjs';
+import { MIRROR_CHANNEL, checkMirrorTransfer, prepareMirror, publishMirror, verifyMirrorConnection } from './mirror-yunyan-release.mjs';
 
 const commit = 'a'.repeat(40);
 const hash = (data, algorithm, encoding) => createHash(algorithm).update(data).digest(encoding);
@@ -43,7 +43,7 @@ async function fixture(t) {
   return { directory, release, contents };
 }
 
-function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, existingAsset, wrongCommit } = {}) {
+function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, existingAsset, wrongCommit, transferCheck } = {}) {
   const calls = [];
   const uploaded = new Map();
   const json = (data) => Response.json(data);
@@ -55,6 +55,7 @@ function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, ex
     if (url.hostname === 'api.gitcode.com') {
       assert.equal(options.headers.Authorization, 'Bearer test-token');
       if (path.endsWith(`/releases/tags/${MIRROR_CHANNEL}`)) {
+        if (transferCheck) return json({ assets: [...uploaded.keys()].map((key) => ({ name: key.split('/').at(-1), id: 91 })) });
         return oldVersion || windowsVersion ? json({ assets: [
           ...(oldVersion ? [{ name: 'latest-mac.yml', id: 12 }] : []),
           ...(windowsVersion ? [{ name: 'latest.yml', id: 13 }] : []),
@@ -69,7 +70,13 @@ function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, ex
         return json({ url: `https://upload.example.test/${tag}/${name}`, headers: { 'Content-Type': 'application/octet-stream' } });
       }
       if (method === 'POST') return json({ target_commitish: commit, assets: [] });
-      if (method === 'DELETE') return new Response(null, { status: 204 });
+      if (method === 'DELETE') {
+        if (transferCheck) {
+          assert.ok(path.endsWith('/attach_files/91'));
+          uploaded.clear();
+        }
+        return new Response(null, { status: 204 });
+      }
       if (method === 'PATCH') return json({});
     }
     assert.equal(options.headers?.Authorization, undefined);
@@ -232,4 +239,36 @@ await test('rejects an incomplete or corrupt Windows release before publishing',
     ...asset, size: data.length, digest: `sha256:${hash(data, 'sha256', 'hex')}`,
   } : asset);
   await assert.rejects(prepareMirror({ ...source.release, assets }, source.directory), /integrity check failed/);
+});
+
+await test('large transfer check uploads original bytes, verifies anonymously, and removes only its temporary attachment', async (t) => {
+  const source = await fixture(t);
+  const plan = await prepareMirror(source.release, source.directory);
+  const remote = transport({ transferCheck: true });
+  const reports = [];
+  await checkMirrorTransfer(plan, { token: 'test-token', checkId: '123-1', request: remote.request, report: (line) => reports.push(line) });
+  const upload = remote.calls.find((call) => call.method === 'PUT');
+  assert.ok(upload.path.endsWith('/transfer-check-123-1-Windows-Bash-Sources.tar'));
+  assert.deepEqual(Buffer.from(await upload.body.arrayBuffer()), source.contents.get('Windows-Bash-Sources.tar'));
+  assert.ok(remote.calls.some((call) => call.method === 'GET' && call.path.includes('/download/desktop-updates/transfer-check-123-1-')));
+  assert.equal(remote.calls.at(-1).method, 'DELETE');
+  assert.equal(remote.uploaded.size, 0);
+  assert.ok(remote.calls.every((call) => call.method !== 'POST' && call.method !== 'PATCH'));
+  assert.ok(remote.calls.every((call) => !call.path.endsWith('.yml')));
+  assert.ok(reports.some((line) => /^Upload .*completed in/.test(line)));
+  assert.ok(reports.some((line) => /^Verify .*completed in/.test(line)));
+});
+
+await test('large transfer check reports integrity failures and cleans up without touching update manifests', async (t) => {
+  const source = await fixture(t);
+  const plan = await prepareMirror(source.release, source.directory);
+  const remote = transport({ transferCheck: true, corruptDownload: 'Windows-Bash-Sources.tar' });
+  const reports = [];
+  await assert.rejects(checkMirrorTransfer(plan, {
+    token: 'test-token', checkId: '123-2', request: remote.request, report: (line) => reports.push(line),
+  }), /Verify .*failed after .*integrity check failed/);
+  assert.equal(remote.calls.at(-1).method, 'DELETE');
+  assert.equal(remote.uploaded.size, 0);
+  assert.ok(!reports.some((line) => /^Verify .*completed in/.test(line)));
+  assert.ok(remote.calls.every((call) => !call.path.endsWith('.yml')));
 });

@@ -107,7 +107,87 @@ export async function verifyMirrorConnection({ token, request = fetch }) {
   return { repository: repository.full_name, releases: releases.length };
 }
 
-export async function publishMirror(plan, { token, commit, request = fetch }) {
+async function measureTransfer(label, size, operation, report) {
+  const started = Date.now();
+  const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
+  report(`${label}: started (${size} bytes)`);
+  const progress = setInterval(() => report(`${label}: still running after ${elapsed()}s`), 30_000);
+  try {
+    const result = await operation();
+    report(`${label}: completed in ${elapsed()}s`);
+    return result;
+  } catch (error) {
+    throw new Error(`${label}: failed after ${elapsed()}s (${error.name}${error.cause?.code ? `, ${error.cause.code}` : ''}): ${error.message}`, { cause: error });
+  } finally {
+    clearInterval(progress);
+  }
+}
+
+function mirrorTransfers(api, request, report) {
+  const releasePath = (tag) => `/releases/${encodeURIComponent(tag)}`;
+  async function upload(tag, name, body) {
+    const target = await api('GET', `${releasePath(tag)}/upload_url?file_name=${encodeURIComponent(name)}`);
+    const url = new URL(target.url);
+    if (url.protocol !== 'https:' || url.username || url.password || !target.headers) {
+      throw new Error('Invalid GitCode upload target');
+    }
+    await measureTransfer(`Upload ${tag}/${name}`, body.size ?? body.length, async () => {
+      const response = await request(url, {
+        method: 'PUT', redirect: 'error', headers: target.headers, body,
+        signal: AbortSignal.timeout(20 * 60_000),
+      });
+      if (!response.ok) throw new Error(`GitCode upload ${name}: HTTP ${response.status}`);
+    }, report);
+  }
+  async function verify(tag, asset) {
+    await measureTransfer(`Verify ${tag}/${asset.name}`, asset.size, async () => {
+      const response = await request(`${DOWNLOAD_BASE}${encodeURIComponent(tag)}/${encodeURIComponent(asset.name)}`, {
+        signal: AbortSignal.timeout(20 * 60_000),
+      });
+      if (!response.ok || !response.body) throw new Error(`Mirror download ${asset.name}: HTTP ${response.status}`);
+      const actual = await checksum(response.body, 'sha256');
+      if (actual.digest !== asset.digest || actual.size !== asset.size) {
+        throw new Error(`Mirror download integrity check failed: ${asset.name}`);
+      }
+    }, report);
+  }
+  return { upload, verify };
+}
+
+export async function checkMirrorTransfer(plan, { token, checkId, request = fetch, report = console.log }) {
+  if (!/^[0-9]+-[0-9]+$/.test(checkId)) throw new Error('Transfer check requires a run ID and attempt');
+  const asset = plan.assets.filter((entry) => /\.(tar|dmg|zip|exe)$/.test(entry.name)).toSorted((a, b) => b.size - a.size)[0];
+  if (!asset) throw new Error('Transfer check requires a release package');
+  const api = gitcodeApi(token, request);
+  const channelPath = `/releases/tags/${MIRROR_CHANNEL}`;
+  const channel = await api('GET', channelPath);
+  const name = `transfer-check-${checkId}-${asset.name}`;
+  if (channel.assets?.some((entry) => entry.name === name)) throw new Error('Transfer check attachment already exists');
+  const { upload, verify } = mirrorTransfers(api, request, report);
+  let failure;
+  try {
+    await upload(MIRROR_CHANNEL, name, await openAsBlob(asset.path));
+    await verify(MIRROR_CHANNEL, { ...asset, name });
+  } catch (error) {
+    failure = error;
+  }
+  try {
+    const updated = await api('GET', channelPath);
+    const attachment = updated.assets?.find((entry) => entry.name === name);
+    if (!attachment && !failure) throw new Error('Cannot find the completed transfer check attachment for cleanup');
+    if (attachment) {
+      if (!Number.isSafeInteger(attachment.id)) throw new Error('Invalid transfer check attachment ID');
+      await api('DELETE', `/releases/${MIRROR_CHANNEL}/attach_files/${attachment.id}`);
+      report(`Removed temporary transfer check: ${name}`);
+    }
+  } catch (error) {
+    if (failure) throw new AggregateError([failure, error], `${failure.message}; transfer check cleanup failed: ${error.message}`, { cause: error });
+    throw error;
+  }
+  if (failure) throw new Error(failure.message, { cause: failure });
+}
+
+export async function publishMirror(plan, { token, commit, request = fetch, report = console.log }) {
   const api = gitcodeApi(token, request);
   if (!/^[a-f0-9]{40}$/.test(commit)) throw new Error('Missing source release commit');
   const releasePath = (tag) => `/releases/${encodeURIComponent(tag)}`;
@@ -135,28 +215,7 @@ export async function publishMirror(plan, { token, commit, request = fetch }) {
     });
   }
   if (release.target_commitish !== commit) throw new Error('GitCode release points to a different source commit');
-  async function upload(tag, name, body) {
-    const target = await api('GET', `${releasePath(tag)}/upload_url?file_name=${encodeURIComponent(name)}`);
-    const url = new URL(target.url);
-    if (url.protocol !== 'https:' || url.username || url.password || !target.headers) {
-      throw new Error('Invalid GitCode upload target');
-    }
-    const response = await request(url, {
-      method: 'PUT', redirect: 'error', headers: target.headers, body,
-      signal: AbortSignal.timeout(20 * 60_000),
-    });
-    if (!response.ok) throw new Error(`GitCode upload ${name}: HTTP ${response.status}`);
-  }
-  async function verify(tag, asset) {
-    const response = await request(`${DOWNLOAD_BASE}${encodeURIComponent(tag)}/${encodeURIComponent(asset.name)}`, {
-      signal: AbortSignal.timeout(20 * 60_000),
-    });
-    if (!response.ok || !response.body) throw new Error(`Mirror download ${asset.name}: HTTP ${response.status}`);
-    const actual = await checksum(response.body, 'sha256');
-    if (actual.digest !== asset.digest || actual.size !== asset.size) {
-      throw new Error(`Mirror download integrity check failed: ${asset.name}`);
-    }
-  }
+  const { upload, verify } = mirrorTransfers(api, request, report);
   for (const asset of plan.assets) {
     const existing = release.assets?.find((entry) => entry.name === asset.name);
     if (!existing) await upload(plan.tag, asset.name, await openAsBlob(asset.path));
@@ -185,20 +244,22 @@ export async function publishMirror(plan, { token, commit, request = fetch }) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   try {
-    const [releaseFile, directory, mode] = process.argv.slice(2);
+    const [releaseFile, directory, mode, checkId] = process.argv.slice(2);
     if (releaseFile === '--check-connection' && directory === undefined) {
       const result = await verifyMirrorConnection({ token: process.env.GITCODE_TOKEN });
       console.log(`Connected to ${result.repository}: ${result.releases} releases; no files published`);
     } else {
-      if (!releaseFile || !directory || (mode !== undefined && mode !== '--validate')) {
-        throw new Error('Usage: node scripts/mirror-yunyan-release.mjs <release.json> <asset-directory> [--validate]');
+      if (!releaseFile || !directory || (mode !== undefined && mode !== '--validate' && mode !== '--check-transfer')) {
+        throw new Error('Usage: node scripts/mirror-yunyan-release.mjs <release.json> <asset-directory> [--validate | --check-transfer <run-id>-<attempt>]');
       }
       if (!(await stat(directory)).isDirectory()) throw new Error('Asset directory is required');
       const plan = await prepareMirror(JSON.parse(await readFile(releaseFile, 'utf8')), directory);
-      if (mode !== '--validate') {
+      if (mode === '--check-transfer') {
+        await checkMirrorTransfer(plan, { token: process.env.GITCODE_TOKEN, checkId });
+      } else if (mode !== '--validate') {
         await publishMirror(plan, { token: process.env.GITCODE_TOKEN, commit: process.env.RELEASE_COMMIT });
       }
-      console.log(`${mode === '--validate' ? 'Validated' : 'Mirrored'} ${plan.tag}: ${plan.assets.length} assets`);
+      console.log(`${mode === '--validate' ? 'Validated' : mode === '--check-transfer' ? 'Transfer checked' : 'Mirrored'} ${plan.tag}: ${plan.assets.length} assets`);
     }
   } catch (error) {
     console.error(error.message);
