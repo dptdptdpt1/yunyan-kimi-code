@@ -41,6 +41,8 @@ import { registerHostsRoutes } from './hosts';
 import { registerShutdownRoutes } from './shutdown';
 import { registerSkillsRoutes } from './skills';
 import { registerCronRoutes } from './cron';
+import { registerAutomationRoutes } from './automations';
+import { registerWorkAssetRoutes } from './workAssets';
 import { registerToolsRoutes } from './tools';
 import { registerUiPreferencesRoutes } from './uiPreferences';
 import type { UiPreferencesStore } from '../services/uiPreferences/uiPreferencesStore';
@@ -207,6 +209,8 @@ export async function registerApiV1Routes(
       );
       registerSkillsRoutes(apiV1 as unknown as Parameters<typeof registerSkillsRoutes>[0], core);
       registerCronRoutes(apiV1 as unknown as Parameters<typeof registerCronRoutes>[0], core);
+      registerWorkAssetRoutes(apiV1 as unknown as Parameters<typeof registerWorkAssetRoutes>[0], core);
+      registerAutomationRoutes(apiV1 as unknown as Parameters<typeof registerAutomationRoutes>[0], core);
       registerCapabilitiesRoutes(
         apiV1 as unknown as Parameters<typeof registerCapabilitiesRoutes>[0],
         core,

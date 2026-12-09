@@ -1,16 +1,23 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { v4 as uuid } from 'uuid';
 import { presetDocument } from '../presets/runtime';
-import { readPresetStorage, writePresetStorage } from '../presets/storage';
+import { readPresetStorage, writePresetStorage, subscribePresetStorage } from '../presets/storage';
 import type { PresetWidget } from '../presets/catalog';
 import { usePresetPlatform } from '../composables/usePresetPlatform';
+import { useWorkAssets } from '../composables/useWorkAssets';
+import { useIsDark } from '@moonshot-ai/app-core/composables';
 
-const props = defineProps<{ widget: PresetWidget; board: string; refreshToken: number }>();
+const props = defineProps<{ widget: Pick<PresetWidget, 'id' | 'title' | 'html'>; board: string; refreshToken: number; autoHeight?: boolean; assetId?: string; canvasId?: string; mountId?: string }>();
 const emit = defineEmits<{ expand: []; openBoard: [target: string]; create: [prompt: string] }>();
 const frame = ref<HTMLIFrameElement>();
 const documentHtml = ref('');
 const error = ref('');
+const height = ref(420);
+const work = useWorkAssets();
+const asset = computed(() => work.assets.value.widgets.find(item => item.id === props.assetId));
+const placement = computed(() => work.assets.value.canvases.find(item => item.id === props.canvasId)?.placements.find(item => item.id === props.mountId));
+const isDark = useIsDark();
 const { openLink, readSystemSnapshot } = usePresetPlatform();
 let token = '';
 let runIndex = 0;
@@ -23,15 +30,47 @@ function prepare(): void {
     const html = props.board === 'productivity'
       ? props.widget.html.replaceAll('本机 managed Python', '本机系统接口').replaceAll('本机 Python 标准库', '本机系统接口').replaceAll('本机 Python', '本机系统接口').replaceAll('点 ⋯ → Pin 到窗口，钉在桌面', '点击按钮，读取本机状态')
       : props.widget.html;
-    documentHtml.value = presetDocument(html, { token, title: props.widget.title, storage: readPresetStorage(`${props.board}/${props.widget.id}`), autoSubmit: props.board === 'productivity' && props.widget.id === 'storage' });
+    documentHtml.value = presetDocument(html, { token, widgetId: props.widget.id, title: props.widget.title, theme: isDark.value ? 'dark' : 'light', persistent: props.board === 'generated', storage: props.assetId ? asset.value?.storage ?? {} : readPresetStorage(`${props.board}/${props.widget.id}`), asset: Boolean(props.assetId), input: asset.value?.input, data: asset.value?.data, status: asset.value?.status, canvas: props.mountId ? { mountId: props.mountId, viewState: placement.value?.view_state ?? {} } : undefined, autoSubmit: props.board === 'productivity' && props.widget.id === 'storage' });
   } catch (cause) {
     documentHtml.value = '';
     error.value = `无法读取小组件数据：${String(cause)}`;
   }
 }
-watch(() => [props.board, props.widget.id, props.refreshToken], prepare, { immediate: true });
+watch([() => props.board, () => props.widget.id, () => props.widget.html, () => props.refreshToken], prepare, { immediate: true });
+watch(() => `${props.board}/${props.widget.id}`, (namespace, _, onCleanup) => {
+  if (props.assetId) return;
+  onCleanup(subscribePresetStorage(namespace, storage => {
+    frame.value?.contentWindow?.postMessage({ type: 'kimi-preset-state', token, storage }, '*');
+  }));
+}, { immediate: true });
+function syncState(): void {
+  try {
+    const storage = props.assetId ? asset.value?.storage ?? {} : readPresetStorage(`${props.board}/${props.widget.id}`);
+    const state: unknown = JSON.parse(JSON.stringify({ type: 'kimi-preset-state', token, storage, input: asset.value?.input, data: asset.value?.data, status: asset.value?.status, viewState: placement.value?.view_state, theme: isDark.value ? 'dark' : 'light' }));
+    frame.value?.contentWindow?.postMessage(state, '*');
+  } catch (cause) {
+    error.value = `无法读取小组件数据：${String(cause)}`;
+  }
+}
+watch(() => [asset.value?.revision, JSON.stringify(placement.value?.view_state), isDark.value], syncState);
 async function handle(action: string, payload: Record<string, unknown>): Promise<unknown> {
   const namespace = `${props.board}/${props.widget.id}`;
+  if (props.assetId) {
+    if (action === 'read') {
+      if (typeof payload.key !== 'string' || !Object.hasOwn(asset.value?.storage ?? {}, payload.key)) throw Object.assign(new Error('文件尚未创建'), { code: 'not_found' });
+      return asset.value!.storage[payload.key];
+    }
+    if (action === 'save-input') return work.act({ operation: 'save_input', widget_id: props.assetId, input: payload.input });
+    if (action === 'submit') return work.act({ operation: 'submit', widget_id: props.assetId, input: payload.input });
+    if (action === 'write' || action === 'remove') return work.act({ operation: 'write_storage', widget_id: props.assetId, key: payload.key, value: action === 'remove' ? null : payload.value });
+    if (action === 'set-view-state' && props.canvasId && props.mountId) return work.act({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: props.mountId, view_state: payload.viewState });
+    if (action !== 'expand') throw new Error('不支持的小组件操作');
+  }
+  if (action === 'save-input') {
+    if (props.board !== 'generated' || !payload.input || typeof payload.input !== 'object' || Array.isArray(payload.input)) throw new Error('无效的小组件输入状态');
+    writePresetStorage(namespace, '__widget_input__', JSON.stringify(payload.input));
+    return true;
+  }
   if (action === 'read' || action === 'write' || action === 'remove') {
     if (typeof payload.key !== 'string') throw new Error('无效的存储请求');
     if (action === 'read') {
@@ -84,6 +123,10 @@ async function onMessage(event: MessageEvent): Promise<void> {
   const source = frame.value?.contentWindow;
   const message = event.data;
   if (!source || event.source !== source || !message || message.token !== token) return;
+  if (message.type === 'kimi-preset-size') {
+    if (props.autoHeight && typeof message.height === 'number' && Number.isFinite(message.height)) height.value = Math.max(160, Math.min(900, message.height));
+    return;
+  }
   if (message.type === 'kimi-preset-error') {
     error.value = typeof message.message === 'string' ? message.message : '小组件运行失败';
     return;
@@ -108,8 +151,8 @@ onBeforeUnmount(() => { disposed = true; window.removeEventListener('message', o
 </script>
 
 <template>
-  <div class="preset-frame">
-    <iframe v-if="documentHtml" :key="token" ref="frame" :title="widget.title" :srcdoc="documentHtml" sandbox="allow-scripts" referrerpolicy="no-referrer" />
+  <div class="preset-frame" :style="autoHeight ? { height: `${height}px` } : undefined">
+    <iframe v-if="documentHtml" :key="token" ref="frame" :title="widget.title" :srcdoc="documentHtml" sandbox="allow-scripts" referrerpolicy="no-referrer" @load="syncState" />
     <div v-if="error" class="preset-error" role="alert">{{ error }}<button type="button" @click="prepare">重新加载</button></div>
   </div>
 </template>

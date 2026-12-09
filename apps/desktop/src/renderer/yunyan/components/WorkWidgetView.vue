@@ -1,0 +1,41 @@
+<script setup lang="ts">
+import { computed, ref } from 'vue';
+import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useWorkAssets } from '../composables/useWorkAssets';
+import { useAutomations } from '../composables/useAutomations';
+import PresetWidgetFrame from './PresetWidgetFrame.vue';
+
+const props = defineProps<{ widgetId: string; canvasId?: string; mountId?: string }>();
+const work = useWorkAssets();
+const client = useKimiWebClient();
+const { tasks } = useAutomations();
+const widget = computed(() => work.assets.value.widgets.find(item => item.id === props.widgetId));
+const binding = computed(() => work.assets.value.bindings.find(item => item.widget_id === props.widgetId));
+const task = computed(() => tasks.value.find(item => item.id === binding.value?.automation_id));
+const run = computed(() => task.value?.runs.find(item => item.id === widget.value?.run_id));
+const expanded = ref(false);
+</script>
+
+<template>
+  <article class="work-widget" :class="{ expanded }" :aria-label="widget?.title ?? '小组件'">
+    <template v-if="widget">
+      <header><strong>{{ widget.title }}</strong><span v-if="widget.status === 'running'" role="status">运行中…</span><button v-if="run?.session_id" type="button" @click="client.selectSession(run.session_id)">查看执行</button><button type="button" @click="expanded = !expanded">{{ expanded ? '收起' : '展开' }}</button></header>
+      <PresetWidgetFrame v-if="widget.html" :widget="{ id: widget.id, title: widget.title, html: widget.html }" :asset-id="widget.id" :canvas-id="canvasId" :mount-id="mountId" board="generated" :refresh-token="0" auto-height @expand="expanded = !expanded" />
+      <p v-else role="status">组件正在生成，校验完成后自动显示。</p>
+      <p v-if="widget.error" role="alert">{{ widget.error }}</p>
+      <p v-else-if="widget.status === 'cancelled'" role="status">任务已取消，保留上次成功结果。</p>
+      <p v-if="binding && !task" role="alert">绑定的任务不存在或已被删除。</p>
+    </template>
+    <p v-else role="status">{{ work.error.value || '正在读取组件…' }}</p>
+  </article>
+</template>
+
+<style scoped>
+.work-widget { border: 1px solid var(--color-line); border-radius: 16px; overflow: hidden; background: var(--color-bg); min-width: 0; }
+header { display: flex; align-items: center; gap: 12px; padding: 10px 16px; font-size: 13px; }
+strong { flex: 1; }
+button { border: 0; background: transparent; color: var(--color-text-muted); cursor: pointer; }
+p { padding: 12px 16px; font-size: 13px; }
+[role=alert] { color: var(--color-danger); }
+.expanded { position: fixed; inset: 60px 24px 24px; z-index: 150; overflow: auto; }
+</style>

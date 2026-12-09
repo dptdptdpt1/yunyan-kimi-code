@@ -149,6 +149,8 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | Method & Path | Gate | Summary |
 | --- | --- | --- |
 | `GET /api/v1/healthz` / `GET /api/v1/meta` | `baseline` | Liveness probe (`{ ok: true }`) and server metadata / `product` / `capabilities` / `home_dir` (the Kimi Code data directory) |
+| `GET /api/v1/automations` | `work_automations` | Persistent local Work tasks (conversation or widget), scheduler state and recent execution records. Independent of the selected session. |
+| `POST /api/v1/automations/{automation_id}` | `work_automations` | `action`: `update` (with `patch`), `run`, `cancel`, or `delete`. Paused tasks can run manually; pausing does not cancel an active run. Create and edit through the approval-gated Automation tool in a Work conversation. Each run creates a fresh session with normal permission checks. Local service must stay running; missed schedules coalesce into one run after restart. |
 | `GET /api/v1/sessions/{session_id}/cron-tasks` | `cron_tasks` | Main-agent scheduled tasks in this live session, scheduler state, server timezone and approximate next-fire times. Does not resume inactive sessions (`40401`); open the session first. |
 | `DELETE /api/v1/sessions/{session_id}/cron-tasks/{task_id}` | `cron_tasks` | Cancel a scheduled task and persist the deletion before returning `{ deleted }`. An absent task returns `false`; an inactive session returns `40401`. Does not interrupt a run already dispatched. |
 | `POST /api/v1/feedback` and its update and attachment endpoints | `feedback` | Submit global feedback or rate a reply. Older hosts omit this capability. |
@@ -174,3 +176,5 @@ curl -sf "${ORIGIN}/api/v1/sessions/${SID}/agents/main/turns?page_size=5" \
 | `GET /api/v1/sessions/{session_id}/file-history/changes` & `/content` | `baseline` | Inspect per-turn file diffs and snapshots |
 | `POST /api/v1/files` & `GET` / `DELETE /api/v1/files/{file_id}` | `file_upload` | Upload, download, or delete prompt attachments |
 | `POST /api/v1/shutdown` | `baseline` | Gracefully stop a loopback server |
+
+A widget run bound through `WorkAssets` delivers a schema-validated JSON `artifact` to the existing widget. Its optional `input` records the resolved input and `binding_id` identifies the connection. `delivery_error` reports a missing, invalid or undeliverable result separately from execution `status`; a completed model turn does not imply successful delivery. Failed or cancelled delivery preserves the previous widget data. HTML changes require explicit validation and publication through `WorkAssets`; task result updates do not reload the widget.

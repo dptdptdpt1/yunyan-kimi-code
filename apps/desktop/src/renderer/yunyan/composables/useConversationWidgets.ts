@@ -6,7 +6,7 @@ export function useConversationWidgets(sessionId: MaybeRefOrGetter<string | unde
   const boards = useDashboards();
   const widgets = computed(() => boards.dashboards.value.filter(item => item.sourceSessionId === toValue(sessionId)));
   const content = ref(new Map<string, { html?: string; error?: string }>());
-  watch(() => widgets.value.map(item => ({ ...item })), async (items, _, onCleanup) => {
+  watch(() => widgets.value.map(({ id, sourceSessionId, sourcePath, sourceVersion, htmlContent }) => ({ id, sourceSessionId, sourcePath, sourceVersion, htmlContent })), async (items, _, onCleanup) => {
     let cancelled = false;
     onCleanup(() => { cancelled = true; });
     content.value = new Map();

@@ -5,7 +5,7 @@ import type { AppSession } from '@moonshot-ai/app-core/api';
 import { useDashboardTasks } from './useDashboardTasks';
 import { resetDashboardsForTest, useDashboards } from './useDashboards';
 
-const mocks = vi.hoisted(() => ({ api: { createSession: vi.fn(), getSession: vi.fn(), readFile: vi.fn() }, resolveWorkspace: vi.fn(), selectSession: vi.fn(), persist: vi.fn() }));
+const mocks = vi.hoisted(() => ({ api: { createSession: vi.fn(), getSession: vi.fn(), readFile: vi.fn(), actOnWorkAsset: vi.fn(), listWorkAssets: vi.fn() }, resolveWorkspace: vi.fn(), selectSession: vi.fn(), persist: vi.fn() }));
 const activeSessionId = ref<string | undefined>('original-session');
 const activeWorkspaceId = ref<string | null>('original-project');
 const initialized = ref(false);
@@ -38,46 +38,59 @@ beforeEach(() => {
   mocks.api.createSession.mockResolvedValue(session({ lastTurnReason: undefined }));
   mocks.selectSession.mockImplementation(async (id: string) => { activeSessionId.value = id; });
   mocks.api.getSession.mockResolvedValue(session());
+  mocks.api.actOnWorkAsset.mockResolvedValue({ result: {} });
+  mocks.api.listWorkAssets.mockResolvedValue({ widgets: [], canvases: [], bindings: [], sessions: [] });
   mocks.api.readFile.mockResolvedValue({ content: '<html><body>真实产物</body></html>', encoding: 'utf-8', truncated: false, isBinary: false });
 });
 afterEach(() => { scope.stop(); resetDashboardsForTest(); vi.restoreAllMocks(); });
 
-it('creates a separate unsent session, keeps the original draft, and assigns an isolated output path', async () => {
+it('creates a separate session and attaches explicit canvas context without guessing widget files', async () => {
   const boards = useDashboards();
   const board = boards.addBoard();
   const service = mountTasks();
   const result = await service.create({ boardId: board.id, prompt: '每日简报' });
   expect(mocks.api.createSession).toHaveBeenCalledExactlyOnceWith({ workspaceId: 'tasks', cwd: '/work', title: '看板 · 未命名看板', model: 'example-model' });
   expect(result?.sessionId).toBe('widget-session');
-  expect(mocks.persist).toHaveBeenCalledExactlyOnceWith('widget-session', result?.prompt);
+  expect(mocks.persist).toHaveBeenCalledExactlyOnceWith('widget-session', result?.displayText);
   expect(result?.prompt).toContain('无需搜索飞书');
   expect(result?.prompt).toContain('不要自行安装系统级定时任务');
-  expect(boards.tasks.value[0]).toMatchObject({ boardId: board.id, sessionId: 'widget-session', sourcePath: expect.stringMatching(/^\/work\/widgets\/[\w-]+\/index.html$/) });
+  expect(mocks.api.actOnWorkAsset).toHaveBeenCalledWith({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name });
+  expect(mocks.api.actOnWorkAsset).toHaveBeenCalledWith({ operation: 'attach_session', canvas_id: board.id, session_id: 'widget-session' });
+  expect(result?.displayText).toBe('每日简报');
+  expect(result?.prompt).toContain('WorkAssets');
+  expect(boards.tasks.value).toEqual([]);
   expect(boards.dashboards.value).toEqual([]);
 });
 
-it('continues editing a board in its existing conversation and updates the same widget file', async () => {
+it('starts a new board request without overwriting an existing widget', async () => {
   const boards = useDashboards();
   const board = boards.addBoard();
-  const service = mountTasks();
-  await service.create({ boardId: board.id, prompt: '创建计数器' });
-  await service.check(boards.tasks.value[0]!);
-  activeSessionId.value = 'unrelated-session';
-  const result = await service.create({ boardId: board.id, prompt: '把按钮改成蓝色' });
+  const existing = boards.addDashboard({ title: 'Existing', sourcePath: '/work/existing.html', sourceSessionId: 'existing-session', boardName: board.name });
+  const result = await mountTasks().create({ boardId: board.id, prompt: '添加每日学习提醒' });
   expect(result?.sessionId).toBe('widget-session');
-  expect(result?.prompt).toContain('把按钮改成蓝色');
-  expect(result?.prompt).toContain(boards.tasks.value[0]!.sourcePath);
-  expect(mocks.api.createSession).toHaveBeenCalledOnce();
-  expect(boards.tasks.value).toHaveLength(1);
-  expect(boards.dashboards.value).toHaveLength(1);
-  expect(activeSessionId.value).toBe('widget-session');
+  expect(boards.dashboards.value).toEqual([existing]);
+  expect(boards.tasks.value).toEqual([]);
+});
+
+function seedExistingTask(boardId: string): void {
+  useDashboards().tasks.value.push({ boardId, sessionId: 'widget-session', sourcePath: '/work/widgets/existing/index.html', title: 'Existing HTML widget' });
+}
+
+it('publishes a complete widget during an active turn on the current onboarding board', async () => {
+  const boards = useDashboards();
+  const service = mountTasks();
+  seedExistingTask('onboarding');
+  expect(boards.activeBoardId.value).toBe('onboarding');
+  await service.check(boards.tasks.value[0]!, session({ busy: true, lastTurnReason: undefined }), true);
+  expect(boards.dashboards.value[0]).toMatchObject({ boardName: '看板入门', sourceSessionId: 'widget-session' });
+  expect(boards.tasks.value[0]!.published).toBe(true);
 });
 
 it('publishes a shell-generated HTML to the original renamed board without changing the selected board', async () => {
   const boards = useDashboards();
   const target = boards.addBoard();
   const service = mountTasks();
-  await service.create({ boardId: target.id, prompt: '简报' });
+  seedExistingTask(target.id);
   boards.renameBoard(target.id, '每日观察');
   const other = boards.addBoard('另一看板');
   activeSessionId.value = 'unrelated-session';
@@ -94,7 +107,7 @@ it('uses the generated HTML title for the widget and keeps it on later updates',
   const boards = useDashboards();
   const board = boards.addBoard();
   const service = mountTasks();
-  await service.create({ boardId: board.id, prompt: '请创建一个计数器，不需要联网' });
+  seedExistingTask(board.id);
   mocks.api.readFile.mockResolvedValue({ content: '<html><head><title>简单计数器</title></head><body>0</body></html>', encoding: 'utf-8', truncated: false, isBinary: false });
   await service.check(boards.tasks.value[0]!);
   expect(boards.dashboards.value[0]?.title).toBe('简单计数器');
@@ -106,7 +119,7 @@ it('uses the generated HTML title for the widget and keeps it on later updates',
 it('restores bindings and publishes a completed task after reopening the app', async () => {
   const boards = useDashboards();
   const target = boards.addBoard();
-  await mountTasks().create({ boardId: target.id, prompt: '简报' });
+  seedExistingTask(target.id);
   scope.stop();
   resetDashboardsForTest();
   scope = effectScope();
@@ -119,8 +132,8 @@ it('restores bindings and publishes a completed task after reopening the app', a
 it('waits for completion and reacts when the bound session finishes in the background', async () => {
   const boards = useDashboards();
   const target = boards.addBoard();
-  const service = mountTasks();
-  await service.create({ boardId: target.id, prompt: '简报' });
+  mountTasks();
+  seedExistingTask(target.id);
   sessions.value = [session({ busy: true, mainTurnActive: true })];
   initialized.value = true;
   await nextTick();
@@ -133,7 +146,7 @@ it.each(['cancelled', 'failed'] as const)('does not publish an unfinished %s tur
   const boards = useDashboards();
   const target = boards.addBoard();
   const service = mountTasks();
-  await service.create({ boardId: target.id, prompt: '简报' });
+  seedExistingTask(target.id);
   await service.check(boards.tasks.value[0]!, session({ lastTurnReason: reason }));
   expect(mocks.api.readFile).not.toHaveBeenCalled();
   expect(boards.tasks.value[0]?.error).toContain(reason === 'failed' ? '任务失败' : '任务已停止');
@@ -144,7 +157,7 @@ it.each(['missing', 'binary', 'truncated', 'not-html'])('exposes a %s output ins
   const boards = useDashboards();
   const target = boards.addBoard();
   const service = mountTasks();
-  await service.create({ boardId: target.id, prompt: '简报' });
+  seedExistingTask(target.id);
   if (kind === 'missing') mocks.api.readFile.mockRejectedValue(new Error('file not found'));
   else mocks.api.readFile.mockResolvedValue({ content: kind === 'not-html' ? 'plain text' : '<html></html>', encoding: 'utf-8', isBinary: kind === 'binary', truncated: kind === 'truncated' });
   await service.check(boards.tasks.value[0]!);
@@ -156,7 +169,7 @@ it('does not resurrect a deleted board when a pending file read finishes', async
   const boards = useDashboards();
   const target = boards.addBoard();
   const service = mountTasks();
-  await service.create({ boardId: target.id, prompt: '简报' });
+  seedExistingTask(target.id);
   let resolveRead!: (value: object) => void;
   const read = new Promise<object>(resolve => { resolveRead = resolve; });
   mocks.api.readFile.mockReturnValue(read);
@@ -184,7 +197,7 @@ it('keeps the new task recoverable without stealing focus after navigation durin
   await expect(mountTasks().create({ boardId: target.id, prompt: '简报' })).rejects.toThrow('已切换会话');
   expect(mocks.selectSession).not.toHaveBeenCalled();
   expect(mocks.persist).toHaveBeenCalled();
-  expect(boards.tasks.value).toHaveLength(1);
+  expect(mocks.api.actOnWorkAsset).toHaveBeenCalledWith({ operation: 'attach_session', canvas_id: target.id, session_id: 'widget-session' });
 });
 
 
@@ -201,7 +214,7 @@ it('updates the rendered revision without duplicating the widget and respects wi
   const boards = useDashboards();
   const target = boards.addBoard();
   const service = mountTasks();
-  await service.create({ boardId: target.id, prompt: '简报' });
+  seedExistingTask(target.id);
   mocks.api.readFile.mockResolvedValue({ content: '<html>更新</html>', encoding: 'utf-8', etag: 'revision-1' });
   await service.check(boards.tasks.value[0]!);
   mocks.api.readFile.mockResolvedValue({ content: '<html>新版</html>', encoding: 'utf-8', etag: 'revision-2' });

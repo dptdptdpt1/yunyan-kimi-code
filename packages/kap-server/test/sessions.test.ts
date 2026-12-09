@@ -1,3 +1,6 @@
+import { IAutomationService } from '@moonshot-ai/agent-core-v2/features/cron/automationService';
+import { IWorkAssetService } from '@moonshot-ai/agent-core-v2/features/workAssets/workAssetService';
+import type { AutomationTask } from '@moonshot-ai/agent-core-v2/features/cron/automationTask';
 import { execFileSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { mkdir, mkdtemp, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
@@ -15,6 +18,7 @@ import type { KapFrame, KapHarness, KapItem } from '@moonshot-ai/testkit/kap';
 import { startKimiServices } from '@moonshot-ai/testkit/services';
 import {
   agent,
+  call,
   bash,
   fakeModelConfig,
   held,
@@ -5533,4 +5537,182 @@ kapTest('answers 40401 for a session whose managed project was deleted and creat
     await expect(kap.rest.post(`${path}:${action}`, {}), action).rejects.toMatchObject(gone);
   }
   expect(await kap.rest.get('/api/v1/workspaces')).toMatchObject({ items: [] });
+});
+
+kapTest('creates a paused persistent conversation task through the tool, restores it and runs in a fresh session', { timeout: 30_000 }, async ({ kap, model }) => {
+  const task = { title: 'Conversation check', description: 'Deliver one reply', prompt: 'Reply only with automation complete.', kind: 'conversation', enabled: false, schedule: { kind: 'manual' } };
+  model.script(reply(call('Automation', { operation: 'create', task })), say('Created paused task.'));
+  const source = await kap.createSession();
+  await kap.prompt(source.id, 'Create the requested paused conversation task. Secret source marker.', { permissionMode: 'yolo' });
+  await kap.waitIdle(source.id);
+  const created = await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations');
+  expect(created.tasks).toHaveLength(1);
+  expect(created.tasks[0]).toMatchObject({ ...task, source_session_id: source.id, runs: [], next_run_at: null });
+  const id = created.tasks[0]!.id;
+  await kap.restart();
+  expect((await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]).toMatchObject({ id, enabled: false });
+  model.script(say('automation complete'));
+  await kap.rest.post(`/api/v1/automations/${id}`, { action: 'run' });
+  await vi.waitFor(async () => {
+    const tasks = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks;
+    expect(tasks[0]!.runs[0]?.status).toBe('completed');
+  }, { timeout: 10_000 });
+  const run = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!.runs[0]!;
+  expect(run.session_id).not.toBe(source.id);
+  expect(model.requests('main').at(-1)!.texts('user').join(' ')).not.toContain('Secret source marker');
+  const turns = await kap.turns(run.session_id!);
+  expect(JSON.stringify(turns)).toContain('automation complete');
+  model.script(httpError(400, { message: 'automation execution failed' }));
+  await kap.rest.post(`/api/v1/automations/${id}`, { action: 'run' });
+  await vi.waitFor(async () => {
+    const failed = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!.runs[0]!;
+    expect(failed.status).toBe('failed');
+    expect(failed.error).toContain('automation execution failed');
+  }, { timeout: 10_000 });
+  await kap.rest.post(`/api/v1/automations/${id}`, { action: 'delete' });
+  expect((await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks).toEqual([]);
+  expect((await kap.session(run.session_id!)).id).toBe(run.session_id);
+});
+
+kapTest('binds a widget task to its file and cancels a real running execution without reporting success', { timeout: 30_000 }, async ({ kap, model }) => {
+  const source = await kap.createSession();
+  const path = join(source.cwd, 'widget.html');
+  model.script(reply(call('Automation', { operation: 'create', task: { title: 'Widget check', description: 'Update widget', prompt: 'Update the bound widget.', kind: 'widget', widget_path: path, board_name: 'Test board', enabled: false, schedule: { kind: 'interval', minutes: 60 } } })), say('Created widget task.'));
+  await kap.prompt(source.id, 'Create a paused widget task.', { permissionMode: 'yolo' });
+  await kap.waitIdle(source.id);
+  const task = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
+  expect(task).toMatchObject({ kind: 'widget', widget_path: path, board_name: 'Test board' });
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'update', patch: { enabled: true } });
+  expect((await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!.next_run_at).not.toBeNull();
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'update', patch: { enabled: false } });
+  model.script(held('automation-running', say(['Working', 'Done']), 1));
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' });
+  await model.hold('automation-running').reached();
+  expect(model.requests('main').at(-1)!.texts('user').join(' ')).toContain(path);
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'cancel' });
+  model.hold('automation-running').release();
+  await vi.waitFor(async () => {
+    const current = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
+    expect(current.runs[0]?.status).toBe('cancelled');
+    expect(current.enabled).toBe(false);
+  }, { timeout: 10_000 });
+  model.script(held('automation-shutdown', say(['Working', 'Done']), 1));
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' });
+  await model.hold('automation-shutdown').reached();
+  await kap.restart();
+  model.hold('automation-shutdown').release();
+  expect((await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!.runs[0]?.status).toBe('cancelled');
+  model.script(say('Widget task can run after restart.'));
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' });
+  await vi.waitFor(async () => {
+    expect((await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!.runs[0]?.status).toBe('completed');
+  }, { timeout: 10_000 });
+  model.script(say('Scheduled widget update complete.'));
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'update', patch: { enabled: true, schedule: { kind: 'once', at: new Date(Date.now() + 2000).toISOString() } } });
+  await vi.waitFor(async () => {
+    const current = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
+    expect(current.runs).toHaveLength(4);
+    expect(current.runs[0]?.status).toBe('completed');
+    expect(current).toMatchObject({ enabled: false, next_run_at: null });
+  }, { timeout: 10_000 });
+});
+
+kapTest('persists independent widget assets, placements and schema-validated task delivery across restart', { timeout: 60_000 }, async ({ kap, model }) => {
+  type Assets = import('@moonshot-ai/agent-core-v2/features/workAssets/workAssetTypes').WorkAssets;
+  const source = await kap.createSession();
+  const action = (body: Record<string, unknown>) => kap.rest.post('/api/v1/work-assets', body);
+  const list = () => kap.rest.get<Assets>('/api/v1/work-assets');
+  const invoke = async (args: Record<string, unknown>) => {
+    model.script(reply(call('WorkAssets', args)), say('Asset operation finished.'));
+    await kap.prompt(source.id, 'Apply this asset operation.', { permissionMode: 'yolo' });
+    await kap.waitIdle(source.id);
+  };
+  await action({ operation: 'ensure_canvas', canvas_id: 'board-a', title: 'Board A' });
+  await action({ operation: 'ensure_canvas', canvas_id: 'board-b', title: 'Board B' });
+  await action({ operation: 'attach_session', canvas_id: 'board-a', session_id: source.id });
+  const inputSchema = { type: 'object', properties: { count: { type: 'integer' } }, required: ['count'], additionalProperties: false };
+  const dataSchema = { type: 'object', properties: { total: { type: 'integer' } }, required: ['total'], additionalProperties: false };
+  await invoke({ operation: 'create_widget', title: 'Interactive counter', input_schema: inputSchema, data_schema: dataSchema });
+  const widget = (await list()).widgets[0]!;
+  expect(widget).toMatchObject({ title: 'Interactive counter', html_revision: 0, source_session_id: source.id });
+  const htmlPath = join(widget.workspace_root, 'index.html');
+  await writeFile(htmlPath, '<html><head><title>Counter</title></head><body><button>Increment</button></body></html>');
+  await invoke({ operation: 'validate_widget', widget_id: widget.id });
+  await invoke({ operation: 'place_widget', canvas_id: 'board-a', widget_id: widget.id });
+  await invoke({ operation: 'place_widget', canvas_id: 'board-b', widget_id: widget.id });
+  await invoke({ operation: 'show_widget', widget_id: widget.id });
+  expect(JSON.stringify(await kap.turns(source.id))).toContain('widget_view');
+  expect(JSON.stringify(await kap.turns(source.id))).toContain(widget.id);
+  const placements = (await list()).canvases.map(canvas => canvas.placements[0]!);
+  expect(placements[0]!.widget_id).toBe(placements[1]!.widget_id);
+  expect(placements[0]!.id).not.toBe(placements[1]!.id);
+  await action({ operation: 'save_input', widget_id: widget.id, input: { count: 2 } });
+  await action({ operation: 'update_placement', canvas_id: 'board-a', mount_id: placements[0]!.id, view_state: { tab: 'details' } });
+  await expect(action({ operation: 'save_input', widget_id: widget.id, input: { count: 'invalid' } })).rejects.toThrow();
+  await expect(action({ operation: 'submit', widget_id: widget.id })).rejects.toThrow();
+  await writeFile(htmlPath, '<html><body>Updated<button>Increment</button></body></html>');
+  await invoke({ operation: 'validate_widget', widget_id: widget.id });
+  expect((await list()).widgets[0]).toMatchObject({ html_revision: 2, input: { count: 2 } });
+  await writeFile(htmlPath, '<html>incomplete');
+  await expect(action({ operation: 'validate_widget', widget_id: widget.id })).rejects.toThrow();
+  expect((await list()).widgets[0]!.html).toContain('Updated');
+  model.script(reply(call('Automation', { operation: 'create', task: { title: 'Counter update', description: 'Compute counter total', prompt: 'Return the total from input count.', kind: 'widget', widget_path: htmlPath, board_name: 'Board A', enabled: false, schedule: { kind: 'manual' } } })), say('Created paused task.'));
+  await kap.prompt(source.id, 'Create the task.', { permissionMode: 'yolo' });
+  await kap.waitIdle(source.id);
+  const task = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
+  await invoke({ operation: 'bind', widget_id: widget.id, automation_id: task.id, enabled: true, default_input: { count: 1 } });
+  await kap.restart();
+  const restored = await list();
+  expect(restored.widgets[0]).toMatchObject({ id: widget.id, input: { count: 2 }, html_revision: 2 });
+  expect(restored.canvases[0]!.placements[0]!.view_state).toEqual({ tab: 'details' });
+  expect(restored.canvases[1]!.placements[0]!.view_state).toEqual({});
+  expect(restored.sessions).toContainEqual({ session_id: source.id, canvas_id: 'board-a' });
+  const taskNow = async () => (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
+  const runWithArtifact = async (hold: string, artifact: unknown, input?: Record<string, unknown>) => {
+    model.script(held(hold, say(['Computing', 'Complete']), 1));
+    await action({ operation: 'submit', widget_id: widget.id, ...(input ? { input } : {}) });
+    await model.hold(hold).reached();
+    const run = (await taskNow()).runs[0]!;
+    expect((await list()).widgets[0]!.status).toBe('running');
+    const path = kap.server.core.accessor.get(IFileSystemStorageService).pathFor('', `work-run-artifacts/${run.id}/result.json`)!;
+    await writeFile(path, JSON.stringify(artifact));
+    model.hold(hold).release();
+    await vi.waitFor(async () => expect((await taskNow()).runs[0]!.status).toBe('completed'), { timeout: 10_000 });
+    return (await taskNow()).runs[0]!;
+  };
+  const completed = await runWithArtifact('widget-artifact-success', { total: 10 }, { count: 5 });
+  expect(completed).toMatchObject({ input: { count: 5 }, artifact: { total: 10 } });
+  expect(completed.session_id).not.toBe(source.id);
+  expect((await list()).widgets[0]).toMatchObject({ status: 'idle', data: { total: 10 }, input: { count: 2 } });
+  const invalid = await runWithArtifact('widget-artifact-invalid', { total: 'wrong type' });
+  expect(invalid.input).toEqual({ count: 2 });
+  expect(invalid.delivery_error).toContain('组件数据不符合声明');
+  expect((await list()).widgets[0]).toMatchObject({ status: 'error', data: { total: 10 } });
+  model.script(held('widget-artifact-cancel', say(['Computing', 'Complete']), 1));
+  await action({ operation: 'submit', widget_id: widget.id });
+  await model.hold('widget-artifact-cancel').reached();
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'cancel' });
+  model.hold('widget-artifact-cancel').release();
+  await vi.waitFor(async () => expect((await list()).widgets[0]).toMatchObject({ status: 'cancelled', data: { total: 10 } }));
+  await invoke({ operation: 'bind', widget_id: widget.id, automation_id: task.id, enabled: false });
+  await expect(kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' })).rejects.toThrow();
+  expect((await taskNow()).runs[0]).toMatchObject({ status: 'failed', error: '该任务的组件绑定已禁用' });
+  expect((await list()).widgets[0]).toMatchObject({ status: 'cancelled', data: { total: 10 } });
+  await invoke({ operation: 'bind', widget_id: widget.id, automation_id: task.id, enabled: true });
+  await expect(action({ operation: 'rename_canvas', canvas_id: 'board-b', title: 'Board A' })).rejects.toThrow();
+  await kap.server.core.accessor.get(IAutomationService).dispose();
+  const interrupted = await taskNow();
+  const orphan = { ...interrupted.runs[0]!, id: 'orphan-before-session', status: 'running' as const, finished_at: undefined, binding_id: undefined, session_id: undefined, owner: { ...interrupted.runs[0]!.owner, pid: 99999999 } };
+  interrupted.runs.unshift(orphan);
+  await kap.server.core.accessor.get(IWorkAssetService).beginRun(task.id, orphan.id);
+  await writeFile(kap.server.core.accessor.get(IFileSystemStorageService).pathFor('', 'work-automations.json')!, JSON.stringify({ tasks: [interrupted] }));
+  await kap.restart();
+  await vi.waitFor(async () => expect((await taskNow()).runs[0]).toMatchObject({ id: orphan.id, status: 'failed', error: '本地服务退出，运行中断' }));
+  expect((await list()).widgets[0]).toMatchObject({ status: 'error', data: { total: 10 }, error: '本地服务退出，运行中断' });
+  await action({ operation: 'remove_placement', canvas_id: 'board-a', mount_id: placements[0]!.id });
+  await kap.restart();
+  expect((await list()).widgets).toHaveLength(1);
+  expect((await list()).canvases[0]!.placements).toEqual([]);
+  expect((await list()).canvases[1]!.placements[0]!.widget_id).toBe(widget.id);
+  await expect(action({ operation: 'read_widget', widget_id: 'missing' })).rejects.toThrow();
 });

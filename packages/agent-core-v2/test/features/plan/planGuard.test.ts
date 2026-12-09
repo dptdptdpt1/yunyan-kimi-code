@@ -392,7 +392,7 @@ describe('AgentPlanService plan-guard listener', () => {
       expect(permissionRan).toBe(false);
     });
 
-    it.each(['CronCreate', 'CronDelete'] as const)(
+    it.each(['CronCreate', 'CronDelete', 'Automation', 'WorkAssets'] as const)(
       'blocks %s while plan mode is active',
       async (toolName) => {
         await enterPlan();
@@ -404,6 +404,13 @@ describe('AgentPlanService plan-guard listener', () => {
         expect(permissionRan).toBe(false);
       },
     );
+
+    it('allows reading persistent tasks in plan mode', async () => {
+      await enterPlan();
+      const decision = await run(hookContext('Automation', { args: { operation: 'list' } }));
+      expect(decision).toBeUndefined();
+      expect(permissionRan).toBe(true);
+    });
 
     it.each(['Read', 'Grep', 'Bash', 'CronList'] as const)(
       'abstains on %s while plan mode is active',

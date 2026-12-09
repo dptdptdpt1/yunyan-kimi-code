@@ -1,0 +1,42 @@
+import { createDecorator } from '#/_base/di/instantiation';
+import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+import { toInputJsonSchema } from '#/tool/input-schema';
+import { literalRulePattern } from '#/tool/rule-match';
+import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
+import { mainAgentOnlyExecution, CRON_MAIN_AGENT_ONLY } from '#/agent/tools/mainAgentOnly';
+import { ISessionContext } from '#/session/sessionContext/sessionContext';
+import { IAutomationService } from '#/features/cron/automationService';
+import { IWorkAssetService } from './workAssetService';
+import { workAssetActionSchema, type WorkAssetAction } from './workAssetTypes';
+
+export interface IWorkAssetTool extends AgentTool<WorkAssetAction> { readonly _serviceBrand: undefined }
+export const IWorkAssetTool = createDecorator<IWorkAssetTool>('workAssetTool');
+export class WorkAssetTool implements IWorkAssetTool {
+  declare readonly _serviceBrand: undefined;
+  readonly name = 'WorkAssets';
+  readonly description = `Manage local Work Widget/Canvas/Binding assets. Call list first to discover the current session's canvas and existing widget IDs. Static interactive widget: create_widget -> write workspace_root/index.html with file tools -> validate_widget -> place_widget on the requested canvas -> show_widget to display the actual interactive widget inline in conversation. Never paste widget HTML into conversation prose. Editing: read_widget -> read and edit the same index.html, preserving existing interactions and storage keys, -> validate_widget -> show_widget; never create a duplicate for an edit. Validate publishes a new HTML revision to all views while preserving input/data. HTML uses inline CSS/JS, responsive normal document flow, no external scripts/network and no fixed viewport height. The host injects window.DaimonWidget: widgetId,title,data.main,status,inputState.currentInput,saveInput(object),onInputStateChange(callback),onDataChange(callback),onStatusChange(callback),emit('submit', optionalObject),files.readText(key)/writeText(key,text). Subscriptions receive updated state; read currentInput inside input listeners. saveInput persists interaction state without executing a task. Timers save an end timestamp, not per-second state. Use onInputStateChange to synchronize all views. window.DaimonCanvas exists only on a board and offers viewState,setViewState(object),onViewStateChange(callback) for placement-local display state. Do not replace these host objects. For task widgets, declare JSON object input_schema and data_schema in create_widget (or update_widget for an existing static widget); create an Automation kind=widget with widget_path=<workspace_root>/index.html; bind it using bind (enabled=true enables the connection, task scheduling remains controlled separately). emit('submit',payload) triggers that Automation; precedence payload > saved input > binding default_input. The task writes JSON to the output path supplied in its run prompt; the host validates it against data_schema and broadcasts data.main and status. Do not overwrite HTML to deliver task data. Do not create or enable schedules unless requested. Failed/cancelled runs retain previous data. Source files and assets remain local; do not search external services for board IDs.`;
+  readonly parameters = toInputJsonSchema(workAssetActionSchema);
+  constructor(@IWorkAssetService private readonly assets: IWorkAssetService, @IAutomationService private readonly automations: IAutomationService, @ISessionContext private readonly session: ISessionContext, @IAgentScopeContext private readonly agent: IAgentScopeContext) {}
+  resolveExecution(args: WorkAssetAction): ToolExecution {
+    const denied = mainAgentOnlyExecution(this.agent, CRON_MAIN_AGENT_ONLY);
+    if (denied) return denied;
+    return { description: `Work assets: ${args.operation}`, approvalRule: literalRulePattern(this.name, JSON.stringify(args)), execute: async () => {
+      try {
+        let result: unknown;
+        if (args.operation === 'bind') {
+          const task = (await this.automations.list()).tasks.find(item => item.id === args.automation_id);
+          if (!task || task.kind !== 'widget') throw new Error('请选择存在的小组件任务');
+          if (task.runs.some(run => run.status === 'running')) throw new Error('请等待任务结束后绑定');
+          result = await this.assets.act(args);
+        } else if (args.operation === 'submit') {
+          const submission = await this.assets.submission(args.widget_id, args.input);
+          result = await this.automations.run(submission.automation_id, undefined, submission.input);
+        } else if (args.operation === 'list') {
+          const assets = await this.assets.list();
+          result = { ...assets, widgets: assets.widgets.map(({ html: _html, storage: _storage, ...widget }) => widget), current_canvas_id: assets.sessions.find(item => item.session_id === this.session.sessionId)?.canvas_id };
+        } else result = await this.assets.act(args, { session_id: this.session.sessionId, cwd: this.session.cwd });
+        return { output: JSON.stringify(result), isError: false };
+      } catch (error) { return { output: error instanceof Error ? error.message : String(error), isError: true }; }
+    } };
+  }
+}

@@ -47,6 +47,9 @@ import type {
   SessionContextSummary,
   AppSkill,
   AppCronTaskList,
+  AppAutomation,
+  AppWorkAssets,
+  AppAutomationList,
   AppSkillAttachment,
   AppSkillActivationOptions,
   AppSshConfigHosts,
@@ -1118,6 +1121,22 @@ export class DaemonKimiWebApi implements KimiWebApi {
       body,
     );
     return { outcome: data.outcome, endedAt: data.ended_at };
+  }
+
+  async listWorkAssets(options?: ReadRequestOptions): Promise<AppWorkAssets> {
+    return this.http.get('/work-assets', undefined, options);
+  }
+
+  async actOnWorkAsset(action: Record<string, unknown>): Promise<{ result: unknown }> {
+    return this.http.post('/work-assets', action);
+  }
+
+  async listAutomations(options?: ReadRequestOptions): Promise<AppAutomationList> {
+    return this.http.get('/automations', undefined, options);
+  }
+
+  async actOnAutomation(id: string, action: 'run' | 'cancel' | 'delete' | 'update', patch?: { enabled: boolean }): Promise<{ task?: AppAutomation }> {
+    return this.http.post(`/automations/${encodeURIComponent(id)}`, action === 'update' ? { action, patch } : { action });
   }
 
   async listCronTasks(sessionId: string, options?: ReadRequestOptions): Promise<AppCronTaskList> {

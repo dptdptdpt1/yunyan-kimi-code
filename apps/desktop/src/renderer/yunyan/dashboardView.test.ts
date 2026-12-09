@@ -7,6 +7,10 @@ import ResearchDashboardView from './components/ResearchDashboardView.vue';
 import OriginalPresetBoard from './components/OriginalPresetBoard.vue';
 import PresetWidgetFrame from './components/PresetWidgetFrame.vue';
 import ConversationWidgets from './components/ConversationWidgets.vue';
+import WorkWidgetView from './components/WorkWidgetView.vue';
+import { useWorkAssets } from './composables/useWorkAssets';
+import TaskCenterView from './components/TaskCenterView.vue';
+import type { AppWorkAssets, AppAutomation } from '@moonshot-ai/app-core/api';
 import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 import { presetCatalog } from './presets/catalog';
 import { readPresetStorage } from './presets/storage';
@@ -14,15 +18,20 @@ import { resetDashboardsForTest, useDashboards } from './composables/useDashboar
 
 let app: App | undefined;
 let host: HTMLDivElement;
-const api = vi.hoisted(() => ({ readFile: vi.fn(), getMeta: vi.fn(), listCronTasks: vi.fn(), deleteCronTask: vi.fn() }));
+const api = vi.hoisted(() => ({ readFile: vi.fn(), actOnWorkAsset: vi.fn(), listWorkAssets: vi.fn(), getMeta: vi.fn(), listAutomations: vi.fn(), actOnAutomation: vi.fn(), selectSession: vi.fn(), listCronTasks: vi.fn(), deleteCronTask: vi.fn() }));
 vi.mock('@moonshot-ai/app-client/client', async importOriginal => ({
   ...await importOriginal<typeof import('@moonshot-ai/app-client/client')>(),
   getClientApi: () => api,
+  useKimiWebClient: () => ({ selectSession: api.selectSession }),
 }));
-beforeEach(() => {
+beforeEach(async () => {
   vi.resetAllMocks();
   resetWorkModeForTest();
-  api.getMeta.mockResolvedValue({ capabilities: { cron_tasks: true } });
+  api.getMeta.mockResolvedValue({ capabilities: { cron_tasks: true, work_automations: true } });
+  api.listAutomations.mockResolvedValue({ tasks: [], scheduler_enabled: true });
+  api.actOnWorkAsset.mockResolvedValue({ result: {} });
+  api.listWorkAssets.mockResolvedValue({ widgets: [], canvases: [], bindings: [], sessions: [] });
+  await useWorkAssets().refresh();
   api.listCronTasks.mockResolvedValue({ schedulerEnabled: true, timezone: 'Asia/Shanghai', tasks: [{ id: 'daily', prompt: '更新行情', cron: '0 17 * * 1-5', recurring: true, nextFireAt: '2026-12-10T09:00:00Z', lastFiredAt: '2026-12-09T09:00:00Z' }] });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   resetDashboardsForTest();
@@ -116,7 +125,7 @@ it('persists isolated widget data, rejects foreign messages, and reports storage
   const restored = host.querySelector('iframe')!;
   expect(restored.srcdoc).toContain('"tasks":"saved"');
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('Quota exceeded'); });
-  window.dispatchEvent(new MessageEvent('message', { source: restored.contentWindow, data: { ...message, token: frameToken(restored) } }));
+  window.dispatchEvent(new MessageEvent('message', { source: restored.contentWindow, data: { ...message, token: frameToken(restored), payload: { key: 'tasks', value: 'changed' } } }));
   await nextTick();
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Quota exceeded'));
 });
@@ -201,4 +210,184 @@ it('loads a pinned widget through its source session after another project is se
   app.mount(host);
   await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('简报'));
   expect(load).toHaveBeenCalledExactlyOnceWith('/work/widget.html', 'source-session');
+});
+
+it('shows the two persistent task types across sessions, controls runs and opens bound widgets', async () => {
+  const task: AppAutomation = { id: 'conversation-task', title: '每日摘要', description: '把摘要发到会话', prompt: '生成摘要', kind: 'conversation', enabled: false, schedule: { kind: 'manual' }, source_session_id: 'source-elsewhere', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  const widget: AppAutomation = { ...task, id: 'widget-task', kind: 'widget', title: '行情更新', description: '刷新看板', board_name: '每日行情', widget_path: '/work/widget.html' };
+  const boards = useDashboards();
+  boards.addBoard('每日行情');
+  const originalWidget = boards.addDashboard({ title: '原有行情', sourcePath: '/work/widget.html', sourceSessionId: 'original-source', boardName: '每日行情' });
+  api.listAutomations.mockResolvedValue({ tasks: [task, widget], scheduler_enabled: true });
+  api.actOnAutomation.mockResolvedValue({ task: { ...task, enabled: true } });
+  api.readFile.mockResolvedValue({ content: '<html><title>行情</title><body>已更新</body></html>', encoding: 'utf-8', etag: 'v1' });
+  const create = vi.fn();
+  app = createApp(TaskCenterView, { tasks: [], onCreateTaskPrompt: create });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('.automation-card')?.textContent).toContain('每日摘要'));
+  expect(host.textContent).not.toContain('行情更新');
+  host.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+  await vi.waitFor(() => expect(api.actOnAutomation).toHaveBeenCalledWith(task.id, 'update', { enabled: true }));
+  await vi.waitFor(() => expect(host.querySelector<HTMLButtonElement>('[role="switch"]')!.disabled).toBe(false));
+  host.querySelector<HTMLButtonElement>('[aria-label="每日摘要更多操作"]')!.click();
+  await nextTick();
+  [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find(button => button.textContent?.includes('现在运行'))!.click();
+  await vi.waitFor(() => expect(api.actOnAutomation).toHaveBeenCalledWith(task.id, 'run', undefined));
+  host.querySelectorAll<HTMLButtonElement>('.categories button')[1]!.click();
+  await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('已更新'));
+  expect(host.textContent).toContain('行情更新');
+  host.querySelector<HTMLButtonElement>('.heading button')!.click();
+  expect(create).toHaveBeenLastCalledWith(expect.stringContaining('小组件类'));
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '打开组件')!.click();
+  expect(useWorkMode().navTab.value).toBe('dashboard');
+  expect(boards.dashboards.value).toHaveLength(1);
+  expect(boards.activeDashboardId.value).toBe(originalWidget.id);
+  expect(boards.dashboards.value[0]!.sourceSessionId).toBe('original-source');
+  expect(useDashboards().activeBoardName.value).toBe('每日行情');
+});
+
+it('reads a bound widget from the latest completed run and runs its task directly from the board', async () => {
+  const boards = useDashboards();
+  boards.addBoard('任务看板');
+  boards.addDashboard({ title: '行情', sourcePath: '/work/widget.html', sourceSessionId: 'deleted-source' });
+  const task: AppAutomation = { id: 'bound-task', title: '行情任务', description: '更新行情', prompt: '更新文件', kind: 'widget', widget_path: '/work/widget.html', enabled: false, schedule: { kind: 'manual' }, source_session_id: 'deleted-source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [{ id: 'completed-run', status: 'completed', started_at: '2026-12-09T01:00:00Z', session_id: 'result-session' }] };
+  api.listAutomations.mockResolvedValue({ tasks: [task], scheduler_enabled: true });
+  api.actOnAutomation.mockResolvedValue({ task });
+  const load = vi.fn(async (_path: string, sessionId?: string) => {
+    if (sessionId === 'deleted-source') throw new Error('会话已删除');
+    return '<html>运行后更新的行情</html>';
+  });
+  app = createApp(ResearchDashboardView, { loadFileHtml: load });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('运行后更新的行情'));
+  expect(load).toHaveBeenCalledWith('/work/widget.html', 'result-session');
+  [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '运行')!.click();
+  await vi.waitFor(() => expect(api.actOnAutomation).toHaveBeenCalledWith(task.id, 'run', undefined));
+});
+
+it('submits from the onboarding board without replacing it and shows generated widgets alongside its content', async () => {
+  const boards = useDashboards();
+  boards.addDashboard({ title: '学习提醒', htmlContent: '<html><body><button>打卡</button></body></html>', boardName: '看板入门', select: false });
+  const send = vi.fn();
+  app = createApp(ResearchDashboardView, { onCreateWithPrompt: send });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  host.querySelector<HTMLButtonElement>('[aria-label="编辑看板"]')!.click();
+  await nextTick();
+  const input = host.querySelector<HTMLTextAreaElement>('[aria-label="描述你想搭建的小组件"]')!;
+  input.value = '添加一个每日学习提醒';
+  input.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
+  expect(send).toHaveBeenCalledWith({ boardId: 'onboarding', prompt: input.value });
+  expect(boards.activeBoardId.value).toBe('onboarding');
+  await vi.waitFor(() => expect(host.querySelector<HTMLIFrameElement>('.widget-grid iframe')?.srcdoc).toContain('打卡'));
+  expect(host.querySelectorAll('iframe').length).toBeGreaterThan(1);
+});
+
+it('persists widget input and broadcasts it to the same widget mounted in conversation and board', async () => {
+  const boards = useDashboards();
+  boards.addDashboard({ title: '学习提醒', htmlContent: '<html><body>学习</body></html>', sourceSessionId: 'source-session', boardName: '看板入门', select: false });
+  app = createApp({ components: { ConversationWidgets, ResearchDashboardView }, template: '<ConversationWidgets session-id="source-session" /><ResearchDashboardView embedded />' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('.conversation-widgets iframe')).not.toBeNull());
+  const left = host.querySelector<HTMLIFrameElement>('.conversation-widgets iframe')!;
+  const right = host.querySelector<HTMLIFrameElement>('.widget-grid iframe')!;
+  const post = vi.spyOn(right.contentWindow!, 'postMessage');
+  const token = frameToken(left);
+  window.dispatchEvent(new MessageEvent('message', { source: left.contentWindow, data: { type: 'kimi-preset-request', token, id: 1, action: 'save-input', payload: { input: { checked: true } } } }));
+  await vi.waitFor(() => expect(readPresetStorage(`generated/${boards.dashboards.value[0]!.id}`)['__widget_input__']).toBe('{"checked":true}'));
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'kimi-preset-state', storage: { __widget_input__: '{"checked":true}' } }), '*');
+  expect(host.querySelector('[aria-label="看板工具栏"]')).toBeNull();
+});
+
+
+it('keeps the same asset frames alive for input/data/view updates and reloads only changed HTML', async () => {
+  const state: AppWorkAssets = {
+    widgets: [{ id: 'counter', title: 'Counter', source_session_id: 'source', workspace_root: '/widgets/counter', html: '<html><body>Counter</body></html>', revision: 1, html_revision: 1, status: 'idle', input: { count: 0 }, storage: {}, created_at: '2026-12-09T00:00:00Z' }],
+    canvases: [{ id: 'board', title: 'Board', placements: [{ id: 'mount', widget_id: 'counter', span: 2, view_state: {} }] }], bindings: [], sessions: [],
+  };
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  api.actOnWorkAsset.mockImplementation(async (action: Record<string, unknown>) => {
+    if (action.operation === 'save_input') { state.widgets[0]!.input = action.input as Record<string, unknown>; state.widgets[0]!.revision++; }
+    if (action.operation === 'update_placement') state.canvases[0]!.placements[0]!.view_state = action.view_state as Record<string, unknown>;
+    return { result: {} };
+  });
+  await useWorkAssets().refresh();
+  app = createApp({ components: { WorkWidgetView }, template: '<WorkWidgetView widget-id="counter" /><WorkWidgetView widget-id="counter" canvas-id="board" mount-id="mount" />' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelectorAll('iframe')).toHaveLength(2));
+  const [left, right] = [...host.querySelectorAll('iframe')] as [HTMLIFrameElement, HTMLIFrameElement];
+  const post = vi.spyOn(right.contentWindow!, 'postMessage').mockImplementation(message => { structuredClone(message); });
+  const send = (frame: HTMLIFrameElement, action: string, payload: unknown) => window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'kimi-preset-request', token: frameToken(frame), id: 1, action, payload } }));
+  send(left, 'save-input', { input: { count: 1 } });
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ type: 'kimi-preset-state', input: { count: 1 } }), '*'));
+  expect(post.mock.results.every(result => result.type === 'return')).toBe(true);
+  expect(host.textContent).not.toContain('无法读取小组件数据');
+  expect(host.querySelectorAll('iframe')[0]).toBe(left);
+  expect(host.querySelectorAll('iframe')[1]).toBe(right);
+  send(right, 'set-view-state', { viewState: { expanded: true } });
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ viewState: { expanded: true } }), '*'));
+  expect(useWorkAssets().assets.value.widgets[0]!.input).toEqual({ count: 1 });
+  Object.assign(state.widgets[0]!, { data: { total: 4 }, status: 'idle', revision: 3 });
+  await useWorkAssets().refresh();
+  await nextTick();
+  expect(post).toHaveBeenCalledWith(expect.objectContaining({ data: { total: 4 } }), '*');
+  expect(host.querySelectorAll('iframe')[1]).toBe(right);
+  Object.assign(state.widgets[0]!, { html: '<html><body>Edited counter</body></html>', revision: 4, html_revision: 2 });
+  await useWorkAssets().refresh();
+  await nextTick();
+  expect(host.querySelectorAll('iframe')[1]).not.toBe(right);
+  expect(host.querySelectorAll('iframe')[1]!.srcdoc).toContain('Edited counter');
+  expect(host.querySelectorAll('iframe')[1]!.srcdoc).toContain('"count":1');
+  expect(host.querySelectorAll('iframe')[1]!.srcdoc).toContain('"total":4');
+});
+
+it('does not cancel a slow asset read when another poll arrives', async () => {
+  let complete!: (value: AppWorkAssets) => void;
+  api.listWorkAssets.mockImplementationOnce(() => new Promise<AppWorkAssets>(resolve => { complete = resolve; }));
+  const startCount = api.listWorkAssets.mock.calls.length;
+  const pending = useWorkAssets().refresh();
+  const signal = api.listWorkAssets.mock.calls.at(-1)![0].signal as AbortSignal;
+  await useWorkAssets().refresh();
+  expect(signal.aborted).toBe(false);
+  expect(api.listWorkAssets).toHaveBeenCalledTimes(startCount + 1);
+  complete({ widgets: [], canvases: [{ id: 'slow', title: 'Slow board', placements: [] }], bindings: [], sessions: [] });
+  await pending;
+  expect(useWorkAssets().assets.value.canvases[0]!.id).toBe('slow');
+});
+
+it('keeps the selected server canvas after rename and removes deleted server mirrors', () => {
+  const boards = useDashboards();
+  const local = boards.addBoard('Local board');
+  boards.syncBoards([{ id: 'server', title: 'Original' }]);
+  boards.setActiveBoard('server');
+  boards.syncBoards([{ id: 'server', title: 'Renamed' }]);
+  expect(boards.activeBoardId.value).toBe('server');
+  expect(boards.activeBoardName.value).toBe('Renamed');
+  boards.syncBoards([]);
+  expect(boards.activeBoardId.value).toBe('onboarding');
+  expect(boards.boardTabs.value.some(item => item.id === 'server')).toBe(false);
+  expect(boards.boardTabs.value.some(item => item.id === local.id)).toBe(true);
+});
+
+
+it('reveals a newly published widget on the current board without navigating away', async () => {
+  const state: AppWorkAssets = { widgets: [{ id: 'published', title: 'Published widget', source_session_id: 'source', workspace_root: '/widgets/published', html: '<html><body>Published widget</body></html>', revision: 1, html_revision: 1, status: 'idle', storage: {}, created_at: '2026-12-09T00:00:00Z' }], canvases: [{ id: 'onboarding', title: '看板入门', placements: [] }], bindings: [], sessions: [] };
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  await useWorkAssets().refresh();
+  const scroll = vi.fn();
+  Object.defineProperty(Element.prototype, 'scrollIntoView', { configurable: true, value: scroll });
+  app = createApp(ResearchDashboardView, { embedded: true });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  state.canvases[0]!.placements.push({ id: 'new-mount', widget_id: 'published', span: 2, view_state: {} });
+  await useWorkAssets().refresh();
+  await vi.waitFor(() => expect(scroll).toHaveBeenCalledWith({ block: 'nearest', behavior: 'smooth' }));
+  expect(useDashboards().activeBoardId.value).toBe('onboarding');
+  expect(host.querySelector('[data-mount-id="new-mount"] iframe')).not.toBeNull();
 });

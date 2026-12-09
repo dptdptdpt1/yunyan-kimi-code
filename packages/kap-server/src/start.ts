@@ -41,6 +41,7 @@ import {
 } from '@moonshot-ai/kimi-code-oauth';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
+import { IAutomationService } from '@moonshot-ai/agent-core-v2/features/cron/automationService';
 import { createAsyncApiDocument } from './protocol/asyncapi';
 import Fastify, { type FastifyInstance } from 'fastify';
 
@@ -399,6 +400,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const appendLogStore = core.accessor.get(IAppendLogStore);
 
   const close = async (): Promise<void> => {
+    await core.accessor.get(IAutomationService).dispose();
     await rpcServer?.close();
     if (wssDebug !== undefined) {
       for (const client of wssDebug.clients) client.terminate();

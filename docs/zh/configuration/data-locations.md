@@ -72,6 +72,7 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 - **`plugins/installed.json`**：记录已安装的 plugin、每个 plugin 的启用状态，以及通过 `/plugins` 或 `/plugins mcp disable|enable` 修改的 MCP server 能力状态。本地路径和 zip URL 安装的文件会复制到 `plugins/managed/<id>/`。详见 [Plugins](../customization/plugins.md)。
 - **`credentials/`**：OAuth 凭据目录，权限 `0o700`（目录）/ `0o600`（文件），仅当前用户可读写。托管供应商凭据存为 `credentials/<name>.json`，MCP server 凭据存在 `credentials/mcp/` 子目录下。凭据写入使用原子流程（tmp → fsync → rename）防止写损。
 - **`worktrees/`**：Kimi 托管的 [Git worktree](../guides/worktrees.md)，按 `worktrees/<repoKey>/<name>/` 存放。建议通过 `/worktree` 或退出提示删除，避免残留 Git worktree 记录。
+- **Work 看板数据**：桌面端和 Web 端的 `work-assets.json` 保存组件、看板挂载、任务绑定和交互状态；`work-widgets/<id>/index.html` 保存组件源文件。对话和看板展示同一个组件，关闭来源会话不会删除组件。`work-automations.json` 保存持久任务及近期运行记录，`work-run-artifacts/<runId>/result.json` 保存绑定组件任务的结果。任务需要本地服务运行；失败或取消会保留组件上次成功的数据。
 
 ## 会话数据
 

@@ -20,6 +20,8 @@ const AGENT_TOOLS = [
   'TaskOutput',
   'TaskStop',
   'WaitFor',
+  'Automation',
+  'WorkAssets',
   'CronCreate',
   'CronList',
   'CronDelete',

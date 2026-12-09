@@ -91,6 +91,62 @@ GET /api/v1/auth response 200.msg: string
 GET /api/v1/auth response 200.request_id: string
 GET /api/v1/auth response 200: object closed
 GET /api/v1/auth: operation
+GET /api/v1/automations response 200: oneOf
+GET /api/v1/automations response 200<code=0>.code: enum 0
+GET /api/v1/automations response 200<code=0>.data.error: string optional
+GET /api/v1/automations response 200<code=0>.data.scheduler_enabled: boolean
+GET /api/v1/automations response 200<code=0>.data.tasks: array
+GET /api/v1/automations response 200<code=0>.data.tasks[].board_name: string minLength=1 optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].created_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+GET /api/v1/automations response 200<code=0>.data.tasks[].cwd: string
+GET /api/v1/automations response 200<code=0>.data.tasks[].description: string minLength=1 maxLength=4000
+GET /api/v1/automations response 200<code=0>.data.tasks[].enabled: boolean
+GET /api/v1/automations response 200<code=0>.data.tasks[].id: string
+GET /api/v1/automations response 200<code=0>.data.tasks[].kind: enum "conversation"|"widget"
+GET /api/v1/automations response 200<code=0>.data.tasks[].model: string optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].next_run_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$" nullable
+GET /api/v1/automations response 200<code=0>.data.tasks[].profile: string
+GET /api/v1/automations response 200<code=0>.data.tasks[].prompt: string minLength=1 maxLength=16384
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs: array
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].artifact: object optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].artifact{*}: any optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].binding_id: string optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].delivery_error: string optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].error: string optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].finished_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$" optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].id: string
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].input: object optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].input{*}: any optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].session_id: string optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].started_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[].status: enum "cancelled"|"completed"|"failed"|"running"
+GET /api/v1/automations response 200<code=0>.data.tasks[].runs[]: object closed
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule: oneOf
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#0>.kind: enum "manual"
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#0>: object closed
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#1>.at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#1>.kind: enum "once"
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#1>: object closed
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#2>.kind: enum "interval"
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#2>.minutes: integer minimum=1 maximum=525600
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#2>: object closed
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#3>.expression: string minLength=1
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#3>.kind: enum "cron"
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#3>.timezone: string minLength=1
+GET /api/v1/automations response 200<code=0>.data.tasks[].schedule<#3>: object closed
+GET /api/v1/automations response 200<code=0>.data.tasks[].source_session_id: string
+GET /api/v1/automations response 200<code=0>.data.tasks[].thinking: string optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].title: string minLength=1 maxLength=120
+GET /api/v1/automations response 200<code=0>.data.tasks[].widget_path: string minLength=1 optional
+GET /api/v1/automations response 200<code=0>.data.tasks[].workspace_id: string
+GET /api/v1/automations response 200<code=0>.data.tasks[]: object closed
+GET /api/v1/automations response 200<code=0>.data: object closed
+GET /api/v1/automations response 200<code=0>.details: any optional
+GET /api/v1/automations response 200<code=0>.msg: string
+GET /api/v1/automations response 200<code=0>.request_id: string
+GET /api/v1/automations response 200<code=0>: object closed
+GET /api/v1/automations response 200<code=40001>: shape a642160a
+GET /api/v1/automations: operation
 GET /api/v1/capabilities response 200.code: enum 0
 GET /api/v1/capabilities response 200.data.capabilities: array
 GET /api/v1/capabilities response 200.data.capabilities[]: shape 432b4abe
@@ -349,6 +405,7 @@ GET /api/v1/meta response 200.data.capabilities.session_continue: enum true
 GET /api/v1/meta response 200.data.capabilities.session_wait: enum true
 GET /api/v1/meta response 200.data.capabilities.tasks: enum true
 GET /api/v1/meta response 200.data.capabilities.websocket: enum true
+GET /api/v1/meta response 200.data.capabilities.work_automations: enum true optional
 GET /api/v1/meta response 200.data.capabilities: object closed
 GET /api/v1/meta response 200.data.dangerous_bypass_auth: boolean
 GET /api/v1/meta response 200.data.experimental_beta.config_value: boolean optional
@@ -1699,6 +1756,86 @@ PATCH /api/v1/workspaces/{workspace_id} response 200<code=40006>: object closed
 PATCH /api/v1/workspaces/{workspace_id} response 200<code=40409>: shape 197643f0
 PATCH /api/v1/workspaces/{workspace_id} response 200<code=40410>: shape 3fb7704d
 PATCH /api/v1/workspaces/{workspace_id}: operation
+POST /api/v1/automations/{automation_id} param path:automation_id: string minLength=1
+POST /api/v1/automations/{automation_id} request: oneOf
+POST /api/v1/automations/{automation_id} request<#0>.action: enum "update"
+POST /api/v1/automations/{automation_id} request<#0>.patch.board_name: string minLength=1 optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.description: string minLength=1 maxLength=4000 optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.enabled: boolean optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.kind: enum "conversation"|"widget" optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.prompt: string minLength=1 maxLength=16384 optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule: oneOf optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#0>.kind: enum "manual"
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#0>: object
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#1>.at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#1>.kind: enum "once"
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#1>: object
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#2>.kind: enum "interval"
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#2>.minutes: integer minimum=1 maximum=525600
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#2>: object
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#3>.expression: string minLength=1
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#3>.kind: enum "cron"
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#3>.timezone: string minLength=1
+POST /api/v1/automations/{automation_id} request<#0>.patch.schedule<#3>: object
+POST /api/v1/automations/{automation_id} request<#0>.patch.title: string minLength=1 maxLength=120 optional
+POST /api/v1/automations/{automation_id} request<#0>.patch.widget_path: string minLength=1 optional
+POST /api/v1/automations/{automation_id} request<#0>.patch: object
+POST /api/v1/automations/{automation_id} request<#0>: object
+POST /api/v1/automations/{automation_id} request<#1>.action: enum "cancel"|"delete"|"run"
+POST /api/v1/automations/{automation_id} request<#1>: object
+POST /api/v1/automations/{automation_id} response 200: oneOf
+POST /api/v1/automations/{automation_id} response 200<code=0>.code: enum 0
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.board_name: string minLength=1 optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.created_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.cwd: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.description: string minLength=1 maxLength=4000
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.enabled: boolean
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.id: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.kind: enum "conversation"|"widget"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.model: string optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.next_run_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$" nullable
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.profile: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.prompt: string minLength=1 maxLength=16384
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs: array
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].artifact: object optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].artifact{*}: any optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].binding_id: string optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].delivery_error: string optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].error: string optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].finished_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$" optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].id: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].input: object optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].input{*}: any optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].session_id: string optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].started_at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[].status: enum "cancelled"|"completed"|"failed"|"running"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.runs[]: object closed
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule: oneOf
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#0>.kind: enum "manual"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#0>: object closed
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#1>.at: string format date-time pattern="^(?:(?:\\d\\d[2468][048]|\\d\\d[13579][26]|\\d\\d0[48]|[02468][048]00|[13579][26]00)-02-29|\\d{4}-(?:(?:0[13578]|1[02])-(?:0[1-9]|[12]\\d|3[01])|(?:0[469]|11)-(?:0[1-9]|[12]\\d|30)|(?:02)-(?:0[1-9]|1\\d|2[0-8])))T(?:(?:[01]\\d|2[0-3]):[0-5]\\d(?::[0-5]\\d(?:\\.\\d+)?)?(?:Z))$"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#1>.kind: enum "once"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#1>: object closed
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#2>.kind: enum "interval"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#2>.minutes: integer minimum=1 maximum=525600
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#2>: object closed
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#3>.expression: string minLength=1
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#3>.kind: enum "cron"
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#3>.timezone: string minLength=1
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.schedule<#3>: object closed
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.source_session_id: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.thinking: string optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.title: string minLength=1 maxLength=120
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.widget_path: string minLength=1 optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task.workspace_id: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.data.task: object closed optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.data: object closed
+POST /api/v1/automations/{automation_id} response 200<code=0>.details: any optional
+POST /api/v1/automations/{automation_id} response 200<code=0>.msg: string
+POST /api/v1/automations/{automation_id} response 200<code=0>.request_id: string
+POST /api/v1/automations/{automation_id} response 200<code=0>: object closed
+POST /api/v1/automations/{automation_id} response 200<code=40001>: shape a642160a
+POST /api/v1/automations/{automation_id}: operation
 POST /api/v1/capabilities/{capability_id}:install param path:capability_id: string minLength=1
 POST /api/v1/capabilities/{capability_id}:install request.stop_running_processes: boolean optional
 POST /api/v1/capabilities/{capability_id}:install request: object

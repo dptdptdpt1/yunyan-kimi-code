@@ -1099,6 +1099,48 @@ export interface EditableTextFile {
   revision: string | null;
 }
 
+export interface AppWorkWidget {
+  id: string; title: string; source_session_id: string; workspace_root: string;
+  html: string; revision: number; html_revision: number;
+  input?: Record<string, unknown>; data?: Record<string, unknown>;
+  input_schema?: Record<string, unknown>; data_schema?: Record<string, unknown>;
+  status: 'idle' | 'running' | 'error' | 'cancelled'; error?: string; run_id?: string;
+  storage: Record<string, string>; created_at: string;
+}
+export interface AppWorkPlacement { id: string; widget_id: string; span: 1 | 2; view_state: Record<string, unknown> }
+export interface AppWorkCanvas { id: string; title: string; placements: AppWorkPlacement[] }
+export interface AppWorkAssets {
+  widgets: AppWorkWidget[]; canvases: AppWorkCanvas[];
+  bindings: { id: string; widget_id: string; automation_id: string; enabled: boolean; default_input?: Record<string, unknown> }[];
+  sessions: { session_id: string; canvas_id: string }[];
+}
+
+export interface AppAutomation {
+  id: string;
+  title: string;
+  description: string;
+  prompt: string;
+  kind: 'conversation' | 'widget';
+  enabled: boolean;
+  schedule: { kind: 'manual' } | { kind: 'once'; at: string } | { kind: 'interval'; minutes: number } | { kind: 'cron'; expression: string; timezone: string };
+  source_session_id: string;
+  workspace_id: string;
+  cwd: string;
+  profile: string;
+  model?: string;
+  widget_path?: string;
+  board_name?: string;
+  created_at: string;
+  next_run_at: string | null;
+  runs: { id: string; status: 'running' | 'completed' | 'failed' | 'cancelled'; started_at: string; finished_at?: string; session_id?: string; error?: string; delivery_error?: string; input?: Record<string, unknown>; artifact?: Record<string, unknown>; binding_id?: string }[];
+}
+
+export interface AppAutomationList {
+  tasks: AppAutomation[];
+  scheduler_enabled: boolean;
+  error?: string;
+}
+
 export interface AppCronTask {
   id: string;
   cron: string;
@@ -1444,6 +1486,10 @@ export interface KimiWebApi {
   respondApproval(sessionId: string, approvalId: string, response: ApprovalResponse): Promise<InteractionRespondResult>;
   respondQuestion(sessionId: string, questionId: string, response: QuestionResponse): Promise<InteractionRespondResult>;
   dismissQuestion(sessionId: string, questionId: string): Promise<InteractionRespondResult>;
+  listWorkAssets(options?: ReadRequestOptions): Promise<AppWorkAssets>;
+  actOnWorkAsset(action: Record<string, unknown>): Promise<{ result: unknown }>;
+  listAutomations(options?: ReadRequestOptions): Promise<AppAutomationList>;
+  actOnAutomation(id: string, action: 'run' | 'cancel' | 'delete' | 'update', patch?: { enabled: boolean }): Promise<{ task?: AppAutomation }>;
   listCronTasks(sessionId: string, options?: ReadRequestOptions): Promise<AppCronTaskList>;
   deleteCronTask(sessionId: string, taskId: string): Promise<{ deleted: boolean }>;
   listSkills(sessionId: string, options?: ReadRequestOptions): Promise<AppSkill[]>;

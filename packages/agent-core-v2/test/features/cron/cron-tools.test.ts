@@ -95,6 +95,7 @@ function createToolHarness(options: {
     getTask: (id) => tasks.get(id),
     addTask: (init) => store.add(init, now),
     removeTasks: (ids) => ids.filter((id) => tasks.delete(id)),
+    removeTasksAndWait: async (ids) => ids.filter((id) => tasks.delete(id)),
     isStale(task) {
       const age = now - task.createdAt;
       return task.recurring !== false && Number.isFinite(age) && age >= 7 * MS_PER_DAY;

@@ -2,11 +2,15 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Button, Dialog, Icon, Input, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import type { DashboardTaskRequest } from '../composables/useDashboardTasks';
-import { useDashboards, type DashboardRefreshInterval, type DashboardTask } from '../composables/useDashboards';
+import { useDashboards, type DashboardRefreshInterval, type DashboardTask, type ResearchDashboardItem } from '../composables/useDashboards';
 import { useAnchoredMenu } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import OriginalPresetBoard from './OriginalPresetBoard.vue';
+import PresetWidgetFrame from './PresetWidgetFrame.vue';
 import TaskCenterView from './TaskCenterView.vue';
+import WorkCanvasWidgets from './WorkCanvasWidgets.vue';
+import { useWorkAssets } from '../composables/useWorkAssets';
+import { useAutomations, requestAutomationDraft } from '../composables/useAutomations';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import emptyBoard from '../assets/board-empty.svg';
 import emptyBoardDark from '../assets/board-empty-dark.svg';
@@ -28,6 +32,15 @@ const {
   setActiveBoard, selectDashboard, removeDashboard, toggleWidgetSpan, renameBoard, removeBoard,
   setRefreshInterval, touchRefresh, refreshAllOnBoard,
 } = useDashboards();
+const { tasks: automations, act: actOnAutomation, pending: pendingAutomations, error: automationError } = useAutomations();
+const work = useWorkAssets();
+const assetCanvas = computed(() => work.assets.value.canvases.find(item => item.id === activeBoardId.value));
+const boardActionError = ref('');
+function editAsset(widgetId: string, text: string): void {
+  const widget = work.assets.value.widgets.find(item => item.id === widgetId);
+  if (props.embedded && widget) emit('taskPrompt', widget.source_session_id, text, false);
+  else { prompt.value = text; showPrompt.value = true; }
+}
 const pendingTasks = computed(() => tasks.value.filter(task => task.boardId === activeBoardId.value && (!task.published || task.error)));
 const taskWidgetId = ref<string>();
 const taskWidget = computed(() => visibleDashboards.value.find(item => item.id === taskWidgetId.value));
@@ -35,9 +48,26 @@ const taskDialogOpen = computed({ get: () => Boolean(taskWidget.value), set: (op
 function requestWidgetTask(prompt: string, send = false): void {
   const item = taskWidget.value;
   if (!item?.sourceSessionId || !item.sourcePath) return;
-  emit('taskPrompt', item.sourceSessionId, `${prompt}\n\n目标是「${item.title}」小组件，更新现有 HTML：${item.sourcePath}。辅助脚本和数据在同一目录；保持现有交互，标注来源与更新时间，缺失数据如实说明。`, send);
+  const request = `${prompt}\n\n目标是「${item.title}」小组件，更新现有 HTML：${item.sourcePath}。辅助脚本和数据在同一目录；保持现有交互，标注来源与更新时间，缺失数据如实说明。`;
+  if (send) emit('taskPrompt', item.sourceSessionId, request, true);
+  else requestAutomationDraft(request);
   taskWidgetId.value = undefined;
 }
+function boundTasks(item: ResearchDashboardItem) {
+  return automations.value.filter(task => task.kind === 'widget' && task.widget_path === item.sourcePath);
+}
+function runWidget(item: ResearchDashboardItem): void {
+  const bound = boundTasks(item);
+  if (bound.length === 1) { void actOnAutomation(bound[0]!, 'run'); return; }
+  taskWidgetId.value = item.id;
+  if (!bound.length) requestWidgetTask('请立即运行数据更新流程，重新生成这个小组件。', true);
+}
+watch(() => automations.value.map(task => ({ path: task.widget_path, completed: task.runs.find(run => run.status === 'completed')?.id })), (current, previous) => {
+  for (const task of current) {
+    if (!task.completed || task.completed === previous?.find(old => old.path === task.path)?.completed) continue;
+    for (const item of visibleDashboards.value) if (item.sourcePath === task.path) void refresh(item.id);
+  }
+});
 interface WidgetView {
   html: string | null;
   error: string;
@@ -65,9 +95,10 @@ function editBoardName(): void {
   renameError.value = '';
   renameOpen.value = true;
 }
-function saveBoardName(): void {
+async function saveBoardName(): Promise<void> {
   if (!editingBoardId) return;
   try {
+    if (assetCanvas.value) await work.act({ operation: 'rename_canvas', canvas_id: editingBoardId, title: boardTitle.value });
     renameBoard(editingBoardId, boardTitle.value);
     renameOpen.value = false;
   } catch (cause) {
@@ -78,7 +109,12 @@ async function deleteBoard(): Promise<void> {
   const id = activeBoardId.value;
   const name = activeBoardName.value;
   closeBoardMenu();
-  if (id && await confirm({ title: `删除「${name}」？`, message: '看板及其中的小组件将被移除，源文件会保留。', confirmLabel: '删除看板', variant: 'danger' })) removeBoard(id);
+  if (id && await confirm({ title: `删除「${name}」？`, message: '看板及其中的挂载将被移除，组件和源文件会保留。', confirmLabel: '删除看板', variant: 'danger' })) {
+    try {
+      if (assetCanvas.value) await work.act({ operation: 'remove_canvas', canvas_id: id });
+      removeBoard(id);
+    } catch (cause) { boardActionError.value = cause instanceof Error ? cause.message : String(cause); }
+  }
 }
 
 async function removeWidget(id: string): Promise<void> {
@@ -108,10 +144,11 @@ watch(activeBoardId, () => {
   showPrompt.value = !activeBoardPreset.value && visibleDashboards.value.length === 0;
   showPresets.value = false;
 }, { immediate: true });
-function createBoard(): void {
-  addBoard();
+async function createBoard(): Promise<void> {
+  const board = addBoard();
   prompt.value = promptPlaceholder;
   showPrompt.value = true;
+  try { await work.act({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name }); } catch (cause) { boardActionError.value = cause instanceof Error ? cause.message : String(cause); }
 }
 function submitPrompt(): void {
   const text = prompt.value.trim();
@@ -141,7 +178,6 @@ const presets = [
 ];
 
 function createWidget(prompt: string): void {
-  if (activeBoardId.value === 'onboarding') createBoard();
   showPresets.value = false;
   if (activeBoardId.value) emit('createWithPrompt', { boardId: activeBoardId.value, prompt });
 }
@@ -158,7 +194,10 @@ async function refresh(id: string): Promise<boolean> {
   try {
     let content: string | null | undefined;
     if (item.sourcePath && props.loadFileHtml) {
-      content = await props.loadFileHtml(item.sourcePath, item.sourceSessionId);
+      const latestRun = boundTasks(item).flatMap(task => task.runs)
+        .filter(run => run.status === 'completed' && run.session_id)
+        .toSorted((a, b) => b.started_at.localeCompare(a.started_at))[0];
+      content = await props.loadFileHtml(item.sourcePath, latestRun?.session_id ?? item.sourceSessionId);
       if (content === null) throw new Error('源文件不可用，请检查文件路径和读取权限。');
     } else {
       content = item.htmlContent;
@@ -181,6 +220,7 @@ async function refresh(id: string): Promise<boolean> {
 
 async function refreshBoard(): Promise<void> {
   financeRefresh.value += 1;
+  await work.refresh();
   const boardName = activeBoardName.value;
   const ids = visibleDashboards.value.map((item) => item.id);
   const results = await Promise.all(ids.map((id) => refresh(id)));
@@ -238,6 +278,7 @@ onBeforeUnmount(() => {
       <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" @click="setActiveBoard(board.id)"><Icon name="board" />{{ board.name }}</button>
       <button type="button" class="add-board" aria-label="新建看板" title="新建看板" @click="createBoard"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
     </nav>
+    <p v-if="boardActionError" role="alert">{{ boardActionError }}</p>
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
     <div id="active-board-panel" class="board-content" :class="{ 'show-grid': gridVisible }" :role="embedded ? 'region' : 'tabpanel'" :aria-label="embedded ? activeBoardName : undefined" :aria-labelledby="embedded ? undefined : `tab-${activeBoardId}`">
       <OriginalPresetBoard v-if="activeBoardPreset" :preset="activeBoardPreset" :refresh-token="financeRefresh" @open-board="openPresetBoard" @create-with-prompt="createWidget" />
@@ -249,22 +290,23 @@ onBeforeUnmount(() => {
         </article>
       </div>
     <div v-if="focusedId" class="focus-toolbar"><Button variant="secondary" size="sm" @click="focusedId = null">← 返回看板网格</Button><span>专注视图</span></div>
-    <div v-if="activeBoardId !== 'onboarding' && visibleDashboards.length" class="widget-grid" :class="{ focused: focusedId !== null }">
+    <div v-if="visibleDashboards.length" class="widget-grid" :class="{ focused: focusedId !== null }">
       <article v-for="item in visibleDashboards" v-show="!focusedId || focusedId === item.id" :key="item.id" class="widget-card" :class="{ wide: item.span === 2, expanded: focusedId === item.id }" :aria-label="item.title">
         <header class="widget-header">
-          <button v-if="item.sourceSessionId" type="button" class="task-link" :aria-label="`查看关联任务：${item.title}`" @click="taskWidgetId = item.id"><Icon name="clock" size="sm" />关联任务</button>
+          <button v-if="item.sourceSessionId" type="button" class="task-link" :aria-label="`查看关联任务：${item.title}`" @click="taskWidgetId = item.id"><Icon name="clock" size="sm" />{{ boundTasks(item).length ? '已关联任务' : '关联任务' }}</button><Button v-if="boundTasks(item).length" variant="ghost" size="sm" :disabled="boundTasks(item).some(task => pendingAutomations.has(task.id) || task.runs.some(run => run.status === 'running'))" @click="runWidget(item)">运行</Button>
           <button type="button" :aria-label="`聚焦：${item.title}`" :aria-pressed="focusedId === item.id" title="切换专注视图" @click="toggleFocus(item.id)"><Icon name="expand" size="sm" /></button>
           <button type="button" :aria-label="`更多操作：${item.title}`" :aria-expanded="widgetMenuOpen && menuWidgetId === item.id" aria-haspopup="menu" @click="menuWidgetId = item.id; toggleWidgetMenu($event, 'right')"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="4" cy="10" r="1" fill="currentColor" /><circle cx="10" cy="10" r="1" fill="currentColor" /><circle cx="16" cy="10" r="1" fill="currentColor" /></svg></button>
         </header>
         <div class="viewer" :aria-busy="views.get(item.id)?.loading">
           <p v-if="views.get(item.id)?.loading" class="viewer-message" role="status">正在加载小组件…</p>
           <div v-else-if="views.get(item.id)?.error" class="viewer-message error" role="alert"><Icon name="warning" /><p>{{ views.get(item.id)?.error }}</p><Button variant="secondary" size="sm" @click="refresh(item.id)">重新加载</Button></div>
-          <iframe v-else-if="views.get(item.id)?.html != null" :key="views.get(item.id)?.version" :title="item.title" sandbox="allow-scripts" referrerpolicy="no-referrer" :srcdoc="views.get(item.id)?.html ?? ''" />
+          <PresetWidgetFrame v-else-if="views.get(item.id)?.html != null" board="generated" :widget="{ id: item.id, title: item.title, html: views.get(item.id)?.html ?? '' }" :refresh-token="0" auto-height />
         </div>
 
       </article>
     </div>
-      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length" class="empty-state">
+      <WorkCanvasWidgets v-if="activeBoardId" :canvas-id="activeBoardId" @edit="editAsset" />
+      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length && !assetCanvas?.placements.length" class="empty-state">
         <img class="empty-icon" :src="isDark ? emptyBoardDark : emptyBoard" width="120" height="120" alt="" />
         <p>看板是展示小组件的地方<br>描述一个小组件让 Kimi 做出来放这</p>
       </div>
@@ -272,10 +314,11 @@ onBeforeUnmount(() => {
     <Dialog v-model:open="renameOpen" title="编辑看板名称" size="sm" initial-focus="input">
       <form class="rename-form" @submit.prevent="saveBoardName"><Input v-model="boardTitle" aria-label="看板名称" autofocus /><p v-if="renameError" class="error" role="alert">{{ renameError }}</p><Button type="submit" variant="primary" :disabled="!boardTitle.trim()">保存</Button></form>
     </Dialog>
+    <p v-if="automationError" class="error" role="alert">{{ automationError }}</p>
     <Dialog v-model:open="taskDialogOpen" :title="taskWidget?.title ?? '关联任务'" size="lg">
       <template v-if="taskWidget?.sourceSessionId">
-        <div class="widget-task-actions"><Button variant="secondary" @click="emit('openTask', taskWidget.sourceSessionId); taskWidgetId = undefined">打开来源对话</Button><Button variant="primary" @click="requestWidgetTask('请立即运行数据更新流程，重新生成这个小组件。', true)">更新小组件</Button></div>
-        <TaskCenterView class="widget-task-center" :tasks="[]" :session-id="taskWidget.sourceSessionId" @create-task-prompt="requestWidgetTask($event)" />
+        <div class="widget-task-actions"><Button variant="secondary" @click="emit('openTask', taskWidget.sourceSessionId); taskWidgetId = undefined">打开来源对话</Button><Button variant="primary" @click="runWidget(taskWidget)">更新小组件</Button></div>
+        <TaskCenterView class="widget-task-center" :tasks="[]" :session-id="taskWidget.sourceSessionId" :widget-path="taskWidget.sourcePath" :board-name="taskWidget.boardName" @create-task-prompt="requestWidgetTask($event)" />
       </template>
     </Dialog>
     <Teleport to="body">
@@ -295,7 +338,7 @@ onBeforeUnmount(() => {
         <MenuItem danger @click="removeWidget(menuWidget.id)">移除小组件</MenuItem>
       </Menu>
     </Teleport>
-    <div class="floating-controls" :class="{ 'with-prompt': showPrompt }">
+    <div v-if="!embedded" class="floating-controls" :class="{ 'with-prompt': showPrompt }">
       <div v-if="showPresets" id="financial-widget-presets" class="presets" aria-label="选择金融小组件">
         <button v-for="preset in presets" :key="preset.title" type="button" @click="createWidget(preset.prompt)"><strong>{{ preset.title }}</strong><span>{{ preset.description }}</span></button>
         <button type="button" @click="setActiveBoard('onboarding')">浏览看板模板 <span>从一个喜欢的模板开始</span></button>
@@ -331,7 +374,7 @@ h2 { font-size: var(--text-sm); line-height: 1.5; font-weight: 600; }
 button:hover { background: var(--color-hover); }
 button:disabled { opacity: .5; cursor: wait; }
 button:focus-visible, select:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
-.wide .viewer { height: 420px; }
+.wide .viewer { min-height: 420px; }
 iframe { display: block; width: 100%; height: 100%; border: 0; }
 .focus-toolbar { display: flex; align-items: center; gap: var(--space-3); color: var(--color-text-muted); font-size: var(--text-xs); }
 .widget-grid.focused { grid-template-columns: minmax(0, 1fr); flex: 1; }
@@ -359,7 +402,7 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 .widget-header .task-link { width: auto; gap: 4px; padding-inline: 8px; font-size: 12px; }
 .widget-task-actions { display: flex; gap: 12px; }
 .widget-task-center { padding: 24px 0 0; height: auto; min-height: 260px; }
-.viewer { display: flex; overflow: hidden; background: var(--color-surface-raised); border: 0; height: 360px; }
+.viewer { display: flex; overflow: hidden; background: var(--color-surface-raised); border: 0; min-height: 160px; }
 .widget-menu { position: fixed; z-index: var(--z-popover, 1000); max-width: 300px; }
 .widget-menu-heading { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; color: var(--color-text-faint); font-size: 12px; overflow-wrap: anywhere; }
 .widget-menu-heading strong { font-size: 14px; font-weight: 500; color: var(--color-text); }

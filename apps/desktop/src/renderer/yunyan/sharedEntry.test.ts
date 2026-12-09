@@ -16,6 +16,7 @@ import ExpertsHubView from './components/ExpertsHubView.vue';
 import SkillsHubView from './components/SkillsHubView.vue';
 import CatalogResourceDetails from './components/CatalogResourceDetails.vue';
 import TaskCenterView from './components/TaskCenterView.vue';
+import SessionTaskView from './components/SessionTaskView.vue';
 import CloudTaskCenterView from './components/CloudTaskCenterView.vue';
 import * as khaApi from '../api/khaClient';
 import YunyanChatView from './components/YunyanChatView.vue';
@@ -937,7 +938,7 @@ describe('shared research entry integration', () => {
       components: { WorkPluginsView, PluginsHubView },
       setup: () => ({
         ...mode, catalog: useKhaCatalog(), khaChat: useKhaChat(), showSettings: ref(false),
-        handleHandoffToWork: handoff,
+        handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff,
         handleOpenDashboardSource: vi.fn(),
         handleSwitchToCloudPlugins: () => {
           mode.setAppMode('chat');
@@ -1005,7 +1006,7 @@ describe('shared research entry integration', () => {
     const routes = defineComponent({
       components: { PluginsHubView, SkillsHubView, TaskCenterView },
       setup: () => ({
-        ...mode, sessionsStore, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff,
+        ...mode, sessionsStore, showSettings, catalog: { ...catalog, connected, loadCatalog }, handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff,
         handleOpenDashboardSource: vi.fn(),
         khaChat: useKhaChat(), activeTasks: [], cancellingTaskIds: new Set(), handleCancelTask: vi.fn(), handleInspectTask: vi.fn(),
       }),
@@ -1043,12 +1044,10 @@ describe('shared research entry integration', () => {
     mode.setAppMode('work');
     mode.setNavTab('tasks');
     await nextTick();
-    host.querySelector<HTMLButtonElement>('[aria-label="常用研究任务"]')!.click();
-    await nextTick();
-    document.querySelector<HTMLButtonElement>('[role="menu"][aria-label="常用研究任务"] button')!.click();
+    host.querySelector<HTMLButtonElement>('.task-center .heading button')!.click();
     await handoff.mock.results.at(-1)!.value;
     await nextTick();
-    expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('每日盘前公告监控任务'));
+    expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('对话类'));
     expect(mode.navTab.value).toBe('work');
     expect(mode.appMode.value).toBe('work');
     expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe(handoff.mock.calls.at(-1)![0]);
@@ -1098,7 +1097,7 @@ describe('shared research entry integration', () => {
       components: { Sidebar, PluginsHubView, SkillsHubView, TaskCenterView, YunyanChatView },
       setup: () => ({
         ...mode, sessionsStore, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
-        handleHandoffToWork: handoff,
+        handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff,
         handleOpenDashboardSource: vi.fn(), showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
         handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), handlePreviewKhaArtifact: vi.fn(),
         pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [],
@@ -1131,7 +1130,7 @@ describe('shared research entry integration', () => {
 
   it('keeps Work task presets reachable from the compact creation menu with keyboard navigation', async () => {
     const createTaskPrompt = vi.fn();
-    app = createApp(TaskCenterView, { tasks: [], onCreateTaskPrompt: createTaskPrompt });
+    app = createApp(SessionTaskView, { tasks: [], onCreateTaskPrompt: createTaskPrompt });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     expect(host.querySelector('.quick-start')).toBeNull();
@@ -1225,7 +1224,7 @@ describe('shared research entry integration', () => {
       setup: () => ({
         ...mode, sessionsStore, activeTasks: [localTask], cancellingTaskIds: new Set(),
         handleCancelTask: cancel, handleInspectTask: inspect,
-        handleHandoffToWork: handoff, khaChat: useKhaChat(),
+        handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff, khaChat: useKhaChat(),
       }),
       render: compile(template),
     });
@@ -1238,19 +1237,21 @@ describe('shared research entry integration', () => {
     mode.setNavTab('tasks');
     await nextTick();
     expect(host.textContent).not.toContain(localTask.name);
-    expect(host.querySelector('.categories')).toBeNull();
+    expect(host.querySelector('.categories')?.textContent).toContain('对话任务');
+    expect(host.querySelector('.categories')?.textContent).toContain('小组件任务');
     expect(host.querySelector('.metrics')).toBeNull();
-    expect(host.querySelector('.heading p')?.textContent).toBe('让 Kimi 按计划自动执行任务，并把结果定时送达');
-    expect(host.querySelector('.scheduled-empty')).not.toBeNull();
-    host.querySelector<HTMLButtonElement>('.heading .create-actions button')!.click();
-    host.querySelector<HTMLButtonElement>('.scheduled-empty button')!.click();
+    expect(host.querySelector('.heading p')?.textContent).toContain('发到会话里');
+    host.querySelector<HTMLButtonElement>('.heading button')!.click();
+    host.querySelectorAll<HTMLButtonElement>('.categories button')[1]!.click();
+    await nextTick();
+    expect(host.querySelector('.heading p')?.textContent).toContain('更新到看板上');
+    host.querySelector<HTMLButtonElement>('.heading button')!.click();
     expect(handoff).toHaveBeenCalledTimes(2);
-    expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('创建一个任务'));
+    expect(handoff).toHaveBeenLastCalledWith(expect.stringContaining('小组件类'));
     expect(host.querySelector('.quick-start')).toBeNull();
     mode.setEngineeringMode(true);
     await nextTick();
-    host.querySelectorAll<HTMLButtonElement>('.categories button')[1]!.click();
-    await nextTick();
+    expect(host.querySelector('.session-tasks')).not.toBeNull();
     expect(host.querySelector('.task-title')?.textContent).toContain(localTask.name);
     const actions = host.querySelectorAll<HTMLButtonElement>('.task-actions button');
     actions[0]!.click();
@@ -1259,10 +1260,10 @@ describe('shared research entry integration', () => {
     expect(inspect).toHaveBeenCalledWith(localTask);
     mode.setEngineeringMode(false);
     await nextTick();
-    expect(host.querySelector('.categories')).toBeNull();
+    expect(host.querySelector('.categories')?.textContent).toContain('对话任务');
     expect(host.querySelector('.metrics')).toBeNull();
     expect(host.querySelector('.task-list')).toBeNull();
-    expect(host.querySelector('.scheduled-empty')).not.toBeNull();
+    expect(host.querySelector('.session-tasks')).toBeNull();
     mode.setEngineeringMode(true);
     await nextTick();
     expect(host.querySelector('.task-title')?.textContent).toContain(localTask.name);

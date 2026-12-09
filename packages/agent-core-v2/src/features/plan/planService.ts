@@ -157,7 +157,7 @@ export class AgentPlanService extends Service implements IAgentPlanService {
       });
     }
 
-    if (toolName === 'CronCreate' || toolName === 'CronDelete') {
+    if ((toolName === 'WorkAssets' && !(typeof context.args === 'object' && context.args !== null && 'operation' in context.args && ['list', 'read_widget', 'show_widget'].includes(String(context.args.operation)))) || toolName === 'CronCreate' || toolName === 'CronDelete' || (toolName === 'Automation' && !(typeof context.args === 'object' && context.args !== null && 'operation' in context.args && context.args.operation === 'list'))) {
       return legacyStartingDecision(context, {
         veto: denyToolExecution(
           this.toolApproval.formatDenyMessage(

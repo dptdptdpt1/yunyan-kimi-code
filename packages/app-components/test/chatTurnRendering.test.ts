@@ -330,3 +330,18 @@ describe('activityRunTailIndex', () => {
     expect(activityRunTailIndex(tool, 'a1', [], [{ toolCallId: 'call-1' }])).toBeNull();
   });
 });
+
+it('keeps an explicit WorkAssets widget view at its message position outside activity and final-answer folds', () => {
+  const widget = { id: 'show-widget', name: 'WorkAssets', arg: '{"operation":"show_widget","widget_id":"widget-a"}', status: 'ok' as const, resultText: '{"widget_view":{"widget_id":"widget-a","title":"Counter"}}' };
+  const value = turn({ role: 'assistant', blocks: [
+    { kind: 'tool', tool: { id: 'read-widget', name: 'WorkAssets', arg: '{}', status: 'ok', resultText: '{}' } },
+    { kind: 'tool', tool: widget },
+    { kind: 'text', text: 'The counter is ready.', final: true },
+  ] });
+  expect(assistantRenderBlocks(value).some(block => block.kind === 'tool' && block.tool.id === 'show-widget')).toBe(true);
+  const folded = splitAssistantFold(value);
+  expect(folded.visible[0]).toMatchObject({ kind: 'tool', tool: { id: 'show-widget' } });
+  expect(folded.folded).toHaveLength(1);
+  const only = turn({ role: 'assistant', blocks: [{ kind: 'tool', tool: widget }] });
+  expect(splitAssistantFold(only).visible).toHaveLength(1);
+});

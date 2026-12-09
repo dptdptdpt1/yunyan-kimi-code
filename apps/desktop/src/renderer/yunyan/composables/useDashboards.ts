@@ -2,7 +2,7 @@ import { computed, ref, watch, type ComputedRef, type Ref } from 'vue';
 import { v4 as uuid } from 'uuid';
 import type { PresetBoardId } from '../presets/catalog';
 
-interface CustomBoard { id: string; name: string; preset?: PresetBoardId }
+interface CustomBoard { id: string; name: string; preset?: PresetBoardId; serverOwned?: boolean }
 
 export interface DashboardTask {
   sessionId: string;
@@ -135,6 +135,7 @@ function initialize(): void {
           const entry = board as Record<string, unknown>;
           return typeof entry.id === 'string' && Boolean(entry.id.trim())
             && typeof entry.name === 'string' && Boolean(entry.name.trim())
+            && (entry.serverOwned === undefined || typeof entry.serverOwned === 'boolean')
             && (entry.preset === undefined || entry.preset === 'productivity' || entry.preset === 'cool-stuff')
             && !builtInBoards.some((builtin) => builtin.id === entry.id || builtin.name === entry.name);
         })) throw new Error('自定义看板存储字段无效');
@@ -272,6 +273,23 @@ function setActiveBoard(name: string): void {
   }
 }
 
+function registerBoard(id: string, name: string): void {
+  initialize();
+  if (builtInBoards.some(item => item.id === id)) return;
+  const existing = customBoards.value.find(item => item.id === id);
+  if (existing) {
+    if (existing.name !== name) renameBoard(id, name);
+    existing.serverOwned = true;
+  }
+  else customBoards.value.push({ id, name, serverOwned: true });
+}
+
+function syncBoards(canvases: Array<{ id: string; title: string }>): void {
+  initialize();
+  for (const board of customBoards.value) if (board.serverOwned && !canvases.some(item => item.id === board.id)) removeBoard(board.id);
+  for (const canvas of canvases) registerBoard(canvas.id, canvas.title);
+}
+
 function addBoard(title = '未命名看板'): { id: string; name: string } {
   initialize();
   const base = title.trim();
@@ -366,6 +384,8 @@ export function useDashboards() {
     openPresetBoard,
     activeBoardId,
     addBoard,
+    registerBoard,
+    syncBoards,
     renameBoard,
     removeBoard,
     activeBoardName,

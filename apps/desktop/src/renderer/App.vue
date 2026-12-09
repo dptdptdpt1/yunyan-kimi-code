@@ -8,6 +8,10 @@ import { showBrowserTab, openBrowserLinkTab } from './lib/browserTabVisibility';
 import { browserControlOutOfView, createBrowserLiveView } from './lib/browserLiveView';
 import { browserFaviconSignature, createBrowserFaviconSource } from './lib/browserFavicons';
 import { commandArgumentText, commandPromptContent, composerSnapshotFromMetadata } from '@moonshot-ai/app-client/lib';
+import { createComposerSnapshot, textToDoc } from '@moonshot-ai/app-composer/model';
+import { WorkWidgetRendererKey } from '@moonshot-ai/app-client/contracts';
+import WorkWidgetView from './yunyan/components/WorkWidgetView.vue';
+import { useWorkAssets } from './yunyan/composables/useWorkAssets';
 import type { ComposerDocumentSnapshot } from '@moonshot-ai/app-composer/model';
 import { BrowserFaviconSourceKey, BrowserLiveViewKey, BrowserReceiptReaderKey, ComposerBrowserReferenceHostKey, ComposerNativeMenuHostKey } from '@moonshot-ai/app-components';
 import { registerBrowserOverlayMenu } from './lib/browserOverlayMenu';
@@ -35,6 +39,7 @@ import ArtifactsDrawerPanel from './yunyan/components/ArtifactsDrawerPanel.vue';
 import YunyanChatView from './yunyan/components/YunyanChatView.vue';
 import ResearchDashboardView from './yunyan/components/ResearchDashboardView.vue';
 import TaskCenterView from './yunyan/components/TaskCenterView.vue';
+import { useAutomations } from './yunyan/composables/useAutomations';
 import CloudTaskCenterView from './yunyan/components/CloudTaskCenterView.vue';
 import { collectWorkspaceArtifacts, type ArtifactItem } from './yunyan/lib/artifactIndex';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
@@ -179,17 +184,23 @@ watch([appMode, client.initialized], ([mode, initialized]) => {
   if (mode === 'work' && initialized) void localPlugins.refresh();
 }, { immediate: true });
 const khaChat = useKhaChat();
+provide(WorkWidgetRendererKey, WorkWidgetView);
+const workAssets = useWorkAssets(client.initialized);
 const dashboards = useDashboards();
+watch(() => workAssets.assets.value.canvases, canvases => { dashboards.syncBoards(canvases); });
 const dashboardTasks = useDashboardTasks();
 const conversationBoard = computed(() => {
+  const canvasId = workAssets.assets.value.sessions.find(item => item.session_id === client.activeSessionId.value)?.canvas_id;
+  const canvas = workAssets.assets.value.canvases.find(item => item.id === canvasId);
+  if (canvas) return { id: canvas.id, name: canvas.title };
   const task = dashboards.tasks.value.find(item => item.sessionId === client.activeSessionId.value);
   return task ? dashboards.boardTabs.value.find(board => board.id === task.boardId) : undefined;
 });
 const conversationBoardOpen = ref(false);
 const showConversationBoard = computed(() => navTab.value === 'work' && conversationBoardOpen.value && Boolean(conversationBoard.value) && !engineeringMode.value);
-watch(conversationBoard, board => {
-  conversationBoardOpen.value = Boolean(board);
-  if (board) dashboards.setActiveBoard(board.id);
+watch(() => conversationBoard.value?.id, boardId => {
+  conversationBoardOpen.value = Boolean(boardId);
+  if (boardId) dashboards.setActiveBoard(boardId);
 }, { immediate: true });
 watch(navTab, tab => {
   if (tab === 'work' && conversationBoard.value && conversationBoardOpen.value) dashboards.setActiveBoard(conversationBoard.value.id);
@@ -1452,19 +1463,30 @@ function onTerminalWindowResize(): void {
 
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
-const pendingDashboardPrompt = ref<{ sessionId: string; prompt: string }>();
+const pendingDashboardPrompt = ref<{ sessionId: string; prompt: string; displayText?: string }>();
 async function dispatchDashboardPrompt(): Promise<void> {
   const pending = pendingDashboardPrompt.value;
   await nextTick();
   if (!pending || pendingDashboardPrompt.value !== pending || client.activeSessionId.value !== pending.sessionId || navTab.value !== 'work') return;
   if (!conversationPaneRef.value?.canSubmitPrompt()) return;
   pendingDashboardPrompt.value = undefined;
-  await handleSubmit({ text: pending.prompt, attachments: [] });
+  await handleSubmit({ text: pending.prompt, attachments: [], ...(pending.displayText ? { snapshot: createComposerSnapshot(textToDoc(pending.displayText), [], []) } : {}) });
 }
 watch(client.activeWorkspaceTrust, trusted => { if (trusted) void dispatchDashboardPrompt(); });
 watch([client.activeSessionId, navTab], ([id, tab]) => {
   if (pendingDashboardPrompt.value && (id !== pendingDashboardPrompt.value.sessionId || tab !== 'work')) pendingDashboardPrompt.value = undefined;
 });
+
+const { draftRequest: automationDraftRequest } = useAutomations();
+watch(automationDraftRequest, async (request) => {
+  if (!request) return;
+  await handleCreateAutomationPrompt(request.prompt);
+});
+
+async function handleCreateAutomationPrompt(prompt: string): Promise<void> {
+  workspaces.openUnscopedDraft();
+  await handleHandoffToWork(prompt);
+}
 
 async function handleHandoffToWork(prompt: string): Promise<void> {
   setNavTab('work');
@@ -2721,6 +2743,7 @@ function openPr(url: string): void {
         fullscreen: isFullscreen,
         'panel-expanded': navTab === 'work' && !showArtifactsDrawer && !showConversationBoard && panel.panelExpanded.value,
         'right-panel-open': navTab === 'work' && (showArtifactsDrawer || showConversationBoard || panel.panelVisible.value),
+        'conversation-board-open': showConversationBoard,
         'panel-context-switching': panelContextSwitching,
       }"
       :inert="showOnboarding"
@@ -2900,7 +2923,7 @@ function openPr(url: string): void {
       :cancelling-ids="cancellingTaskIds"
       @cancel="handleCancelTask"
       @inspect="handleInspectTask"
-      @create-task-prompt="handleHandoffToWork"
+      @create-task-prompt="handleCreateAutomationPrompt"
     />
     <ArtifactsDrawerPanel
       v-if="showArtifactsDrawer"
@@ -3289,7 +3312,8 @@ function openPr(url: string): void {
 <style scoped>
 .yunyan-main { grid-column: 3 / -1; grid-row: 1 / -1; box-sizing: border-box; }
 .app > .yunyan-artifacts { grid-column: 4; grid-row: 1 / -1; width: min(340px, 40vw); border-left: var(--p-hairline) solid var(--color-line); }
-.yunyan-conversation-board { grid-column: 4; grid-row: 1 / -1; display: flex; flex-direction: column; width: min(560px, 44vw); min-height: 0; border-left: var(--p-hairline) solid var(--color-line); }
+.yunyan-conversation-board { grid-column: 4; grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; border-left: var(--p-hairline) solid var(--color-line); }
+.app.conversation-board-open:not(.mobile) { grid-template-columns: auto 0 minmax(320px, 0.8fr) minmax(0, 2fr); }
 .yunyan-conversation-board > header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: var(--p-hairline) solid var(--color-line); }
 .yunyan-conversation-board > header > strong { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .yunyan-conversation-board > .research-dashboard { flex: 1; }

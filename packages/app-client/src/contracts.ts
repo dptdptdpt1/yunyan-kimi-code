@@ -1,5 +1,5 @@
 
-import type { InjectionKey, ComputedRef } from 'vue';
+import type { InjectionKey, ComputedRef, Component } from 'vue';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import type {
   AppEvent,
@@ -220,3 +220,5 @@ export function registerModelPickerOpener(opener: (sessionId?: string) => Promis
 export async function openModelPicker(sessionId?: string): Promise<void> {
   await modelPickerOpener?.(sessionId);
 }
+
+export const WorkWidgetRendererKey: InjectionKey<Component> = Symbol('workWidgetRenderer');

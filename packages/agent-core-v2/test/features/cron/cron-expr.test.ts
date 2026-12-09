@@ -1,3 +1,4 @@
+import { nextAutomationRun, validateAutomation } from '#/features/cron/automationTask';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -292,5 +293,19 @@ describe('cronToHuman', () => {
 
   it('falls back to the raw expression for unrecognized shapes', () => {
     expect(cronToHuman(parseCronExpression('1,7,23 5,17 * * *'))).toBe('1,7,23 5,17 * * *');
+  });
+});
+
+describe('persistent Work schedules', () => {
+  it('distinguishes manual, once, interval and cron schedules', () => {
+    const now = localDate(2026, 11, 9, 10, 0);
+    expect(nextAutomationRun({ kind: 'manual' }, now)).toBeNull();
+    expect(nextAutomationRun({ kind: 'once', at: '2026-12-10T01:00:00Z' }, now)).toBe('2026-12-10T01:00:00Z');
+    expect(nextAutomationRun({ kind: 'interval', minutes: 15 }, now)).toBe(new Date(now + 900_000).toISOString());
+    expect(nextAutomationRun({ kind: 'cron', expression: '30 10 * * *', timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }, now)).toBe(new Date(localDate(2026, 11, 9, 10, 30)).toISOString());
+  });
+  it('rejects missing widget bindings and unsupported timezones explicitly', () => {
+    expect(() => validateAutomation({ title: 'Widget', description: 'Update', prompt: 'Update', kind: 'widget', enabled: false, schedule: { kind: 'manual' } })).toThrow('必须绑定');
+    expect(() => nextAutomationRun({ kind: 'cron', expression: '* * * * *', timezone: 'invalid/timezone' }, Date.now())).toThrow('时区');
   });
 });
