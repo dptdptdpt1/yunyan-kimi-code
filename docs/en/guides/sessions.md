@@ -2,6 +2,14 @@
 
 Kimi Code CLI persists every conversation as a "session" — storing message history and metadata so you can close the terminal and pick up right where you left off. This page covers how to resume sessions, manage context, and export or fork sessions.
 
+## Cloud Chat in Yunyan desktop
+
+Chat mode in Yunyan desktop uses KHA (Kimi Hosted Agents) sessions. When HTTP `429` rejects a request, the client retries up to three times after 5, 15, and 30 seconds. A longer server `Retry-After` takes precedence. Delays longer than five minutes require manual recovery. The message shows a cancellable countdown, followed by **Retry sending** when automatic attempts are exhausted.
+
+After a disconnection, the client reconnects up to three times only when it has a recovery cursor (a marker for the last received position). It does not resubmit accepted input. Use **Receive output again** to reconnect manually, or **Refresh session** to reload cloud history when no cursor is available. Restore the session before sending another message while its reception state is unknown. Cancelling reception does not stop the cloud task.
+
+When the cloud reports a model execution failure, the message retains the original reason. Expand **Error details** for the error type, request ID, and retry time supplied by the server. **Continue current conversation** sends a new continuation instruction; it requires a user action and does not automatically rerun tools. The client submits only one foreground turn at a time; KHA still manages concurrency for cloud scheduled tasks.
+
 ## Session storage
 
 All sessions are saved under `$KIMI_CODE_HOME/sessions/` (default: `~/.kimi-code/sessions/`), grouped by working directory:

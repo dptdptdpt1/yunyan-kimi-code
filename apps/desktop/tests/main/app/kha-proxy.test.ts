@@ -100,3 +100,15 @@ it('preserves request cancellation', async () => {
   const fetchUpstream = vi.fn<typeof fetch>().mockRejectedValue(controller.signal.reason);
   await expect(handleKhaProxyRequest(incoming, fetchUpstream)).rejects.toThrow();
 });
+
+it('forwards rate-limit diagnostics without forwarding private upstream headers', async () => {
+  const fetchUpstream = vi.fn<typeof fetch>().mockResolvedValue(new Response('limited', { status: 429, headers: {
+    'retry-after': '15', 'x-request-id': 'request-1', 'request-id': 'request-2', 'set-cookie': 'private-cookie',
+  } }));
+  const response = await handleKhaProxyRequest(request(), fetchUpstream);
+  expect(response.status).toBe(429);
+  expect(response.headers.get('retry-after')).toBe('15');
+  expect(response.headers.get('x-request-id')).toBe('request-1');
+  expect(response.headers.get('request-id')).toBe('request-2');
+  expect(response.headers.get('set-cookie')).toBeNull();
+});

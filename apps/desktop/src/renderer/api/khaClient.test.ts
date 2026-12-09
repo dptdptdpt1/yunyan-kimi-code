@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent, type KhaTrigger, type KhaTriggerInput } from './khaClient';
+import { KhaError, khaHttpError, retryKhaRateLimit } from './khaErrors';
 import { useKhaTasks } from '../yunyan/composables/useKhaTasks';
 import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
@@ -68,6 +69,7 @@ beforeEach(() => {
 afterEach(() => {
   resetKhaChatForTest();
   for (const scope of scopes.splice(0)) scope.stop();
+  vi.useRealTimers();
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -1029,6 +1031,230 @@ describe('KHA chat state', () => {
     expect(chat.sessionStatus.value).toBe('error');
     expect(chat.error.value).toContain(ending === 'session.error' ? 'quota exhausted' : '断开');
     expect(chat.sending.value).toBe(false);
+  });
+});
+
+describe('KHA rate limits and recovery', () => {
+  it.each(['20', 'Wed, 09 Dec 2026 00:00:20 GMT'])('preserves diagnostic fields and Retry-After %s', async (retryAfter) => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date('2026-12-09T00:00:00Z'));
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValue(Response.json({ error: { type: 'rate_limit_error', message: 'slow down' } }, {
+      status: 429, headers: { 'retry-after': retryAfter, 'x-request-id': 'request-1' },
+    }));
+    await expect(client.createSession({ agentId: 'research', environmentId: 'env' })).rejects.toMatchObject({
+      details: { kind: 'http', status: 429, errorType: 'rate_limit_error', requestId: 'request-1', retryAfter, retryAt: Date.now() + 20000 },
+    });
+  });
+
+  it('bounds 429 retries and obeys a longer server cooldown', async () => {
+    vi.useFakeTimers();
+    const controller = new AbortController();
+    const operation = vi.fn(async () => { throw khaHttpError(new Response('limited', { status: 429, headers: { 'retry-after': '20' } }), 'limited'); });
+    const onWait = vi.fn();
+    const result = retryKhaRateLimit(operation, controller.signal, onWait).catch((reason: unknown) => reason);
+    await vi.advanceTimersByTimeAsync(19999);
+    expect(operation).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(operation).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(20000);
+    expect(operation).toHaveBeenCalledTimes(3);
+    await vi.advanceTimersByTimeAsync(30000);
+    expect(operation).toHaveBeenCalledTimes(4);
+    expect(await result).toBeInstanceOf(KhaError);
+    expect(onWait).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it.each([401, 503])('does not automatically retry HTTP %s', async (status) => {
+    const operation = vi.fn(async () => { throw khaHttpError(new Response('failed', { status }), 'failed'); });
+    await expect(retryKhaRateLimit(operation, new AbortController().signal, vi.fn())).rejects.toMatchObject({ details: { status } });
+    expect(operation).toHaveBeenCalledOnce();
+  });
+
+  it('retries rejected input in place and keeps a single accepted input', async () => {
+    vi.useFakeTimers();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    let posts = 0;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.includes('/events/stream')) return new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (init?.method === 'POST') {
+        if (++posts === 1) return new Response('limited', { status: 429 });
+        source.enqueue(streamEvent('agent.message', { text: '完成' }, 'cursor-1'));
+        source.enqueue(streamEvent('session.status', { status: 'completed' }, 'cursor-2'));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('research');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.retrySeconds.value).toBe(5);
+    expect(chat.sending.value).toBe(true);
+    await chat.sendMessage('duplicate');
+    await vi.advanceTimersByTimeAsync(5000);
+    await turn;
+    expect(posts).toBe(2);
+    expect(chat.messages.value).toHaveLength(2);
+    expect(chat.messages.value[1]?.text).toBe('完成');
+    expect(chat.error.value).toBe('');
+    expect(chat.retryWait.value).toBeUndefined();
+    expect(chat.recoveryLabel.value).toBe('');
+  });
+
+  it.each(['cancel', 'switch', 'dispose'])('stops pending retries on %s', async (action) => {
+    vi.useFakeTimers();
+    const fetchImpl = vi.fn<typeof fetch>().mockImplementation(async () => new Response('limited', { status: 429 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('research');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.retryWait.value?.kind).toBe('rate-limit');
+    if (action === 'cancel') chat.abortStream();
+    else if (action === 'switch') chat.startNewSession();
+    else resetKhaChatForTest();
+    await turn;
+    await vi.advanceTimersByTimeAsync(60000);
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    expect(chat.sending.value).toBe(false);
+    expect(chat.retryWait.value).toBeUndefined();
+    const expected = action === 'switch' ? { messageCount: 0, recovery: '' } : { messageCount: 2, recovery: '重试发送' };
+    expect({ messageCount: chat.messages.value.length, recovery: chat.recoveryLabel.value }).toEqual(expected);
+  });
+
+  it('ignores a rejected request that arrives after switching sessions', async () => {
+    const pending = deferred<Response>();
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockReturnValue(pending.promise));
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('old input');
+    chat.startNewSession();
+    pending.resolve(new Response('limited', { status: 429 }));
+    await turn;
+    expect(chat.messages.value).toEqual([]);
+    expect(chat.recoveryLabel.value).toBe('');
+    expect(chat.retryWait.value).toBeUndefined();
+  });
+
+  it('keeps reception blocked when refreshing a session fails, then restores its pending output', async () => {
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(new Response('unavailable', { status: 503 }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.sessions.value = [{ id: session.id, title: 'Research', agentId: 'research', status: 'running', updatedAt: '' }];
+    await chat.selectSession(session.id);
+    expect(chat.recoveryLabel.value).toBe('刷新会话');
+    await chat.sendMessage('duplicate');
+    expect(fetchImpl).toHaveBeenCalledOnce();
+    fetchImpl.mockResolvedValueOnce(Response.json({ items: [{ id: 'user-1', type: 'user.message', data: { text: 'original' } }], stream_cursor: 'cursor-0' }));
+    await chat.recoverLastTurn();
+    expect(chat.recoveryLabel.value).toBe('重新接收输出');
+    expect(chat.messages.value).toHaveLength(2);
+    fetchImpl.mockResolvedValueOnce(sseResponse([streamEvent('agent.message', { text: 'completed' }), streamEvent('session.status', { status: 'completed' })]));
+    await chat.recoverLastTurn();
+    expect(chat.messages.value[1]?.text).toBe('completed');
+    expect(chat.awaitingRecovery.value).toBe(false);
+    expect(fetchImpl.mock.calls.every(([, init]) => init?.method === 'GET')).toBe(true);
+  });
+
+  it('reconnects with the transport cursor, deduplicates replay, and never resubmits accepted input', async () => {
+    vi.useFakeTimers();
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    let streams = 0;
+    const message = new TextEncoder().encode('id: cursor-1\ndata: {"id":"business-1","type":"agent.message","data":{"delta":"结果"}}\n\n');
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.includes('/events/stream')) {
+        if (++streams === 1) return new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+        return sseResponse([message, streamEvent('agent.message', { delta: '完成' }, 'cursor-2'), streamEvent('session.status', { status: 'completed' }, 'cursor-3')]);
+      }
+      source.enqueue(message);
+      source.close();
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('research');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(chat.retryWait.value?.kind).toBe('reconnect');
+    await vi.advanceTimersByTimeAsync(5000);
+    await turn;
+    const connections = fetchImpl.mock.calls.filter(([url]) => requestUrl(url).includes('/events/stream'));
+    expect(connections).toHaveLength(2);
+    expect(new Headers(connections[1]?.[1]?.headers).get('Last-Event-ID')).toBe('cursor-1');
+    expect(chat.messages.value[1]?.text).toBe('结果完成');
+    expect(chat.sessionId.value).toBe(session.id);
+    expect(chat.error.value).toBe('');
+    expect(fetchImpl.mock.calls.filter(([url, init]) => requestUrl(url).endsWith('/events') && init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('does not block a completed session when loading its artifact fails', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.includes('/events/stream')) return new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (url.includes('/artifacts/')) return new Response('unavailable', { status: 503 });
+      source.enqueue(streamEvent('agent.message', { text: '报告已生成', artifacts: [artifact.id] }, 'cursor-1'));
+      source.enqueue(streamEvent('session.status', { status: 'completed' }, 'cursor-2'));
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.sendMessage('research');
+    expect(chat.messages.value[1]?.error).toContain('无法加载产物');
+    expect(chat.sessionStatus.value).toBe('completed');
+    expect(chat.awaitingRecovery.value).toBe(false);
+    expect(chat.recoveryLabel.value).toBe('');
+  });
+
+  it('preserves cloud model errors without automatically adding a continuation', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } }))
+      .mockImplementationOnce(async () => {
+        source.enqueue(streamEvent('session.error', { error_type: 'model_rate_limit', message: 'rate limited', request_id: 'request-2' }, 'cursor-1'));
+        return new Response(null, { status: 204 });
+      });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.sendMessage('research');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    expect(chat.messages.value[1]?.diagnostic).toMatchObject({ kind: 'session', errorType: 'model_rate_limit', requestId: 'request-2' });
+    expect(chat.recoveryLabel.value).toBe('继续当前对话');
+    expect(chat.sessionId.value).toBe(session.id);
+  });
+
+  it('does not replay an input whose network response is unknown', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(Response.json(session))
+      .mockResolvedValueOnce(new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } }))
+      .mockImplementationOnce(async () => {
+        source.enqueue(streamEvent('control', {}, 'cursor-0'));
+        throw new Error('connection reset');
+      });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.sendMessage('research');
+    expect(chat.sessionId.value).toBe(session.id);
+    expect(chat.awaitingRecovery.value).toBe(true);
+    await chat.sendMessage('duplicate');
+    expect(fetchImpl).toHaveBeenCalledTimes(3);
+    fetchImpl.mockResolvedValueOnce(sseResponse([streamEvent('agent.message', { text: '已完成' }, 'cursor-1'), streamEvent('session.status', { status: 'completed' }, 'cursor-2')]));
+    await chat.recoverLastTurn();
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(fetchImpl.mock.calls[3]?.[1]?.method).toBe('GET');
+    expect(chat.messages.value).toHaveLength(2);
+    expect(chat.messages.value[1]?.text).toBe('已完成');
   });
 });
 

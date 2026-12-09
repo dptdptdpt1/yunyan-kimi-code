@@ -453,13 +453,37 @@ describe('shared research entry integration', () => {
     chat.messages.value[0]!.text = '未能取得来源';
     chat.apiKey.value = 'YOUR_API_KEY';
     chat.messages.value[0]!.error = '执行失败';
+    chat.error.value = '执行失败';
+    chat.messages.value[0]!.diagnostic = { kind: 'session', message: '执行失败', errorType: 'model_rate_limit', requestId: 'request-1' };
     chat.sending.value = false;
     await nextTick();
     expect(host.querySelector('.thinking summary')?.textContent).toBe('思考已结束');
     expect(host.querySelector('.tool-chip.failed summary')?.textContent).toContain('失败 / 中断');
     expect(host.querySelector('.tool-summary')?.textContent).toBe('数据源拒绝请求');
     expect(host.querySelector('.message-error[role="alert"]')?.textContent).toBe('执行失败');
+    expect(host.querySelector('.error-banner')).toBeNull();
+    expect(host.querySelector('.error-details')?.textContent).toContain('request-1');
+    expect(host.querySelector('.error-details')?.textContent).toContain('model_rate_limit');
     expect(host.querySelector('[aria-label="复制回复"]')).not.toBeNull();
+  });
+
+  it('shows the retry countdown and lets the user cancel from the message tail', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockImplementation(async () => Response.json({ items: [] })));
+    const chat = useKhaChat();
+    chat.apiKey.value = 'YOUR_API_KEY';
+    chat.messages.value = [{ id: 'answer', role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] }];
+    chat.sending.value = true;
+    chat.retryWait.value = { kind: 'rate-limit', attempt: 1, retryAt: Date.now() + 15000 };
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelector('.retry-status')?.textContent).toContain('15 秒后自动重试');
+    host.querySelector<HTMLButtonElement>('.retry-status button')!.click();
+    await nextTick();
+    expect(chat.sending.value).toBe(false);
+    expect(host.querySelector('.retry-status')).toBeNull();
+    expect(host.querySelector('.message-error')?.textContent).toBe('已取消自动等待。');
+    expect(host.querySelector('.error-banner')).toBeNull();
   });
 
   it('selects each official finance expert and keeps Chat mode when opening plugins', async () => {

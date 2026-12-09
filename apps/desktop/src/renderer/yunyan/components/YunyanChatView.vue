@@ -26,6 +26,7 @@ const {
   configRevision, apiKey, selectedAgentId,
   messages, draft, artifacts, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
+  retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
 } = useKhaChat();
 const { setNavTab, engineeringMode } = useWorkMode();
 const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
@@ -49,9 +50,9 @@ const selectedAgent = computed({
   get: () => selectedAgentId.value,
   set: (id: string) => selectAgent(id),
 });
-const lastPrompt = computed(() => messages.value.findLast((message) => message.role === 'user')?.text ?? '');
+const bannerError = computed(() => error.value && !messages.value.some((message) => message.error === error.value) ? error.value : '');
 const needsSettings = computed(() => !apiKey.value.trim() || /KHA 401\b/.test(error.value));
-const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value);
+const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value && !awaitingRecovery.value);
 const toolLabels = { running: '执行中', done: '已完成', error: '失败 / 中断' };
 const copiedMessageId = ref('');
 const copyError = ref<{ id: string; message: string }>();
@@ -107,11 +108,7 @@ function onKeydown(event: KeyboardEvent) {
   void submit();
 }
 
-async function retry() {
-  const prompt = lastPrompt.value;
-  if (!prompt || sending.value) return;
-  await sendMessage(sessionId.value ? '请从刚才中断的位置继续完成任务。' : prompt);
-}
+
 
 async function openArtifact(artifact: KhaArtifact, preview: boolean) {
   if (busyArtifacts.value.has(artifact.id)) return;
@@ -191,6 +188,20 @@ watch(configRevision, () => {
           <p v-else-if="isStreaming(message) && !message.thinking && !message.toolCalls.length" class="waiting" role="status">正在处理…</p>
           <p v-if="message.artifacts.length" class="artifact-count">已生成 {{ message.artifacts.length }} 个产物</p>
           <p v-if="message.error && !needsSettings" class="message-error" role="alert">{{ message.error }}</p>
+          <details v-if="message.diagnostic && !needsSettings" class="error-details">
+            <summary>错误详情</summary>
+            <div>来源：{{ { http: 'HTTP 请求', session: '云端执行', stream: '事件流', network: '网络连接' }[message.diagnostic.kind] }}</div>
+            <div v-if="message.diagnostic.status">HTTP {{ message.diagnostic.status }}</div>
+            <div v-if="message.diagnostic.errorType">类型：{{ message.diagnostic.errorType }}</div>
+            <div v-if="message.diagnostic.requestId">请求 ID：{{ message.diagnostic.requestId }}</div>
+            <div v-if="message.diagnostic.retryAfter">Retry-After：{{ message.diagnostic.retryAfter }}</div>
+            <div v-if="message.diagnostic.retryAt">服务端建议重试时间：{{ new Date(message.diagnostic.retryAt).toLocaleString() }}</div>
+          </details>
+          <div v-if="message === messages.at(-1) && retryWait" class="retry-status" role="status">
+            {{ retryWait.kind === 'rate-limit' ? '请求被限流' : '连接已断开' }}，{{ retrySeconds }} 秒后自动{{ retryWait.kind === 'rate-limit' ? '重试' : '重新接收' }}（{{ retryWait.attempt }}/3）
+            <Button variant="ghost" size="sm" @click="abortStream">取消等待</Button>
+          </div>
+          <Button v-if="message === messages.at(-1) && !sending && recoveryLabel && !needsSettings" variant="ghost" size="sm" :disabled="loadingHistory" @click="recoverLastTurn">{{ recoveryLabel }}</Button>
           <p v-if="engineeringMode && message.usage" class="usage-footer">输入 {{ message.usage.input_tokens }} · 输出 {{ message.usage.output_tokens }} · 共 {{ message.usage.total_tokens }} tokens</p>
         </div>
         <div v-if="message.text && (message.role === 'user' || !isStreaming(message))" class="message-actions">
@@ -214,10 +225,10 @@ watch(configRevision, () => {
       <span>{{ apiKey.trim() ? 'KHA 认证失败，请检查连接配置。' : '配置 KHA 云端连接后即可开始对话。' }}</span>
       <Button variant="ghost" size="sm" @click="emit('openSettings')">前往设置配置</Button>
     </div>
-    <div v-else-if="error" class="error-banner" role="alert">
-      <span>{{ error }}</span>
-      <Button v-if="lastPrompt" variant="ghost" size="sm" :disabled="sending" @click="retry">{{ sessionId ? '继续当前对话' : '新会话重试' }}</Button>
-      <Button v-else-if="apiKey" variant="ghost" size="sm" :loading="loadingAgents" @click="refreshAgents">重新加载 Agents</Button>
+    <div v-else-if="bannerError" class="error-banner" role="alert">
+      <span>{{ bannerError }}</span>
+      <Button v-if="recoveryLabel && !messages.length" variant="ghost" size="sm" :disabled="sending || loadingHistory" @click="recoverLastTurn">{{ recoveryLabel }}</Button>
+      <Button v-if="!hasConversation && apiKey" variant="ghost" size="sm" :loading="loadingAgents" @click="refreshAgents">重新加载 Agents</Button>
     </div>
 
     <form class="composer" @submit.prevent="submit">
@@ -274,6 +285,8 @@ watch(configRevision, () => {
 </template>
 
 <style scoped>
+.retry-status, .error-details { margin: 8px 0; color: var(--color-text-muted); font-size: 12px; overflow-wrap: anywhere; }
+.error-details summary { cursor: pointer; }
 .expert-more { display: inline-flex; align-items: center; gap: 4px; padding: 8px; border: 0; background: transparent; color: var(--color-text-muted); font: inherit; cursor: pointer; }
 .kha-chat { box-sizing: border-box; display: flex; flex-direction: column; height: 100%; min-height: 0; min-width: 0; background: light-dark(#fff, var(--color-surface)); color: var(--color-text); font-family: var(--font-ui); font-size: var(--text-base); container-type: inline-size; }
 .chat-toolbar { display: flex; flex: none; align-items: center; justify-content: space-between; gap: 8px; box-sizing: border-box; height: 44px; padding: 8px 20px; }

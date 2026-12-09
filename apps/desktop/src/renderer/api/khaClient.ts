@@ -1,3 +1,5 @@
+import { KhaError, khaHttpError } from './khaErrors';
+
 export interface KhaClientConfig {
   baseUrl: string;
   apiKey: string;
@@ -259,10 +261,16 @@ export function createKhaClient(config: KhaClientConfig) {
     headers.set('kimi-api-version', config.apiVersion ?? '2026-09-01-beta');
     headers.set('Content-Type', 'application/json');
     if (desktopProxy) headers.set('x-kimi-kha-proxy', '1');
-    const response = await fetchImpl(`${requestBaseUrl}${path}`, { ...init, signal: init.signal ?? config.signal, headers });
+    const signal = init.signal ?? config.signal;
+    let response: Response;
+    try { response = await fetchImpl(`${requestBaseUrl}${path}`, { ...init, signal, headers }); }
+    catch (cause) {
+      signal?.throwIfAborted();
+      throw new KhaError({ kind: 'network', message: `KHA 网络请求失败：${cause instanceof Error ? cause.message : String(cause)}` });
+    }
     if (!response.ok) {
       const detail = await response.text();
-      throw new Error(`KHA ${response.status} ${response.statusText}${detail ? `: ${detail}` : ''}`);
+      throw khaHttpError(response, detail);
     }
     return response;
   }
@@ -443,7 +451,10 @@ export function createKhaClient(config: KhaClientConfig) {
         opts.signal?.throwIfAborted();
         opts.onOpen?.();
         while (true) {
-          const { done, value } = await Promise.race([reader.read(), aborted]);
+          const { done, value } = await Promise.race([reader.read(), aborted]).catch((cause: unknown) => {
+            opts.signal?.throwIfAborted();
+            throw new KhaError({ kind: 'network', message: `KHA 事件流连接断开：${cause instanceof Error ? cause.message : String(cause)}` });
+          });
           opts.signal?.throwIfAborted();
           if (done) {
             parser.push(decoder.decode());

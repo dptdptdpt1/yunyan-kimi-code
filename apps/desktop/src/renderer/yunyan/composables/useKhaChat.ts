@@ -1,8 +1,9 @@
-import { effectScope, onScopeDispose, ref, watch } from 'vue';
+import { computed, effectScope, onScopeDispose, ref, watch } from 'vue';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
 import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
+import { KhaError, khaErrorText as errorText, khaEventError, retryKhaRateLimit, waitForKhaRetry, type KhaErrorDetails, type KhaRetryWait } from '../../api/khaErrors';
 
 let singleton: ReturnType<typeof createKhaChat> | undefined;
 let scope: ReturnType<typeof effectScope> | undefined;
@@ -37,13 +38,8 @@ export interface KhaChatMessage {
   toolCalls: { name: string; status: 'running' | 'done' | 'error'; summary?: string }[];
   artifacts: KhaArtifact[];
   error?: string;
+  diagnostic?: KhaErrorDetails;
   usage?: KhaUsage;
-}
-
-function errorText(reason: unknown): string {
-  const message = reason instanceof Error ? reason.message : String(reason);
-  return /rate.?limit|KHA 429\b/i.test(message)
-    ? `KHA 云端模型当前限流，请稍后手动继续。原始原因：${message}` : message;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -107,6 +103,30 @@ function createKhaChat() {
   const agentsError = ref('');
   const sending = ref(false);
   const error = ref('');
+  const retryWait = ref<KhaRetryWait>();
+  const retrySeconds = ref(0);
+  const recoveryMode = ref<'send' | 'listen' | 'refresh' | 'continue' | ''>('');
+  const recoveryLabel = computed(() => ({ send: '重试发送', listen: '重新接收输出', refresh: '刷新会话', continue: '继续当前对话', '': '' })[recoveryMode.value]);
+  const awaitingRecovery = computed(() => recoveryMode.value === 'listen' || recoveryMode.value === 'refresh');
+  let recoveryAction: (() => Promise<void>) | undefined;
+  watch(retryWait, (wait, _old, cleanup) => {
+    if (!wait) { retrySeconds.value = 0; return; }
+    const update = () => { retrySeconds.value = Math.max(0, Math.ceil((wait.retryAt - Date.now()) / 1000)); };
+    update();
+    const timer = setInterval(update, 250);
+    cleanup(() => clearInterval(timer));
+  }, { flush: 'sync' });
+
+  function setRecovery(mode: typeof recoveryMode.value, action?: () => Promise<void>) {
+    recoveryMode.value = mode;
+    recoveryAction = action;
+  }
+
+  async function recoverLastTurn() {
+    if (sending.value || loadingHistory.value) return;
+    await recoveryAction?.();
+  }
+
   let activeController: AbortController | undefined;
   let activeArtifactController: AbortController | undefined;
   let agentsController: AbortController | undefined;
@@ -137,15 +157,12 @@ function createKhaChat() {
     if (sending.value) {
       const response = messages.value.at(-1);
       if (response?.role === 'assistant') {
-        response.error = '已停止接收；云端任务可能仍在运行。下次发送将创建新会话。';
-        for (const call of response.toolCalls) {
-          if (call.status === 'running') call.status = 'error';
-        }
+        response.error = retryWait.value ? '已取消自动等待。' : '已停止接收；云端任务可能仍在运行。';
+        error.value = response.error;
       }
-      sessionId.value = null;
-      lastEventId = undefined;
       sessionStatus.value = 'idle';
     }
+    retryWait.value = undefined;
     sending.value = false;
   }
 
@@ -156,6 +173,7 @@ function createKhaChat() {
       });
     }
     abortStream();
+    setRecovery('');
     draft.value = '';
     sessionId.value = null;
     sessionTitle.value = '';
@@ -168,8 +186,8 @@ function createKhaChat() {
     error.value = '';
   }
 
-  async function selectSession(id: string) {
-    if (sessionId.value === id && !error.value) return;
+  async function selectSession(id: string, force = false) {
+    if (sessionId.value === id && !error.value && !force) return;
     const session = sessions.value.find((item) => item.id === id);
     if (!session) {
       sessionsError.value = '找不到此云端会话，请刷新对话列表。';
@@ -181,6 +199,8 @@ function createKhaChat() {
     if (cached) selectedEnvironmentId.value = cached.environmentId;
     sessionTitle.value = session.title;
     sessionId.value = id;
+    if (session.status === 'running') sessionStatus.value = 'running';
+    setRecovery('refresh', () => selectSession(id, true));
     const turn = generation;
     const controller = new AbortController();
     historyController = controller;
@@ -211,7 +231,9 @@ function createKhaChat() {
             }
             sessionStatus.value = status as typeof sessionStatus.value;
           } else if (event.type === 'session.error' && response) {
-            response.error = errorText(record(event.data.error)?.message ?? event.data.message ?? event.data.error ?? 'KHA 会话执行失败');
+            const reason = khaEventError(event.data, 'session');
+            response.error = errorText(reason);
+            response.diagnostic = reason.details;
           } else {
             applyMessageEvent(event, response, toolIndices);
           }
@@ -235,6 +257,15 @@ function createKhaChat() {
       artifacts.value = [...restoredArtifacts.values()];
       if (artifactError) error.value = artifactError;
       lastEventId = history.streamCursor;
+      setRecovery('');
+      if (sessionStatus.value === 'running' && messages.value.at(-1)?.role !== 'assistant') {
+        messages.value.push({ id: uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] });
+      }
+      const latest = messages.value.at(-1);
+      if (latest?.role === 'assistant' && (sessionStatus.value === 'running' || latest.error)) {
+        if (latest.diagnostic?.kind === 'session') setRecovery('continue', continueSession);
+        else setStreamRecovery(latest, toolIndices);
+      }
     } catch (reason) {
       if (turn === generation && !controller.signal.aborted) error.value = `无法加载云端会话历史：${errorText(reason)}`;
     } finally {
@@ -432,9 +463,33 @@ function createKhaChat() {
     }
   }
 
+  async function continueSession() {
+    setRecovery('');
+    await sendMessage('请从刚才中断的位置继续完成任务。');
+  }
+
+  function setStreamRecovery(response: KhaChatMessage, toolIndices: Map<string, number>) {
+    if (lastEventId) {
+      setRecovery('listen', () => runTurn('', { response, toolIndices, listenOnly: true }));
+    } else {
+      const id = sessionId.value;
+      setRecovery('refresh', async () => {
+        if (!id) return;
+        const turn = generation;
+        await refreshSessions();
+        if (turn === generation && sessionId.value === id) await selectSession(id, true);
+      });
+    }
+  }
+
   async function sendMessage(text: string) {
+    if (awaitingRecovery.value) return;
+    await runTurn(text);
+  }
+
+  async function runTurn(text: string, resume?: { response: KhaChatMessage; toolIndices: Map<string, number>; listenOnly: boolean }) {
     const prompt = text.trim();
-    if (!prompt || sending.value || loadingHistory.value) return;
+    if ((!prompt && !resume?.listenOnly) || sending.value || loadingHistory.value) return;
     if (!apiKey.value.trim()) {
       error.value = '请先配置 KIMI_API_KEY';
       return;
@@ -448,14 +503,22 @@ function createKhaChat() {
     sending.value = true;
     lastUsage.value = null;
     error.value = '';
-    messages.value.push({ id: uuid(), role: 'user', text: prompt, thinking: '', toolCalls: [], artifacts: [] });
-    messages.value.push({ id: uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] });
-    const response = messages.value[messages.value.length - 1]!;
-    const toolIndices = new Map<string, number>();
+    if (!resume) {
+      messages.value.push({ id: uuid(), role: 'user', text: prompt, thinking: '', toolCalls: [], artifacts: [] });
+      messages.value.push({ id: uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] });
+    }
+    const response = resume?.response ?? messages.value[messages.value.length - 1]!;
+    response.error = undefined;
+    response.diagnostic = undefined;
+    const toolIndices = resume?.toolIndices ?? new Map<string, number>();
+    setRecovery('');
+    const retrySend = () => runTurn(prompt, { response, toolIndices, listenOnly: false });
+    const onWait = (wait: KhaRetryWait | undefined) => { if (turn === generation) retryWait.value = wait; };
+
     const artifactLoads = new Map<string, Promise<void>>();
-    let submitted = false;
+    let submitted = resume?.listenOnly ?? false;
     let terminal = false;
-    let observedActivity = false;
+    let observedActivity = resume?.listenOnly ?? false;
     let stream: Promise<void> | undefined;
     let streamError: unknown;
 
@@ -468,7 +531,14 @@ function createKhaChat() {
         ...config, signal: controller.signal,
       });
       if (!sessionId.value) {
-        const session = await client.createSession({ agentId: selectedAgentId.value, environmentId: selectedEnvironmentId.value });
+        const session = await retryKhaRateLimit(async () => {
+          setRecovery('');
+          try { return await client.createSession({ agentId: selectedAgentId.value, environmentId: selectedEnvironmentId.value }); }
+          catch (reason) {
+            if (turn === generation && !controller.signal.aborted && reason instanceof KhaError && reason.details.status === 429) setRecovery('send', retrySend);
+            throw reason;
+          }
+        }, controller.signal, onWait);
         if (turn !== generation) return;
         sessionId.value = session.id;
         sessionTitle.value = prompt.slice(0, 80);
@@ -476,6 +546,8 @@ function createKhaChat() {
       }
       controller.signal.throwIfAborted();
       const id = sessionId.value;
+      if (resume?.listenOnly) setStreamRecovery(response, toolIndices);
+      else setRecovery('send', retrySend);
       let markReady: () => void = () => {};
       let failReady: (reason: unknown) => void = () => {};
       const ready = new Promise<void>((resolve, reject) => {
@@ -508,8 +580,9 @@ function createKhaChat() {
         if (event.eventId && seenEventIds.has(event.eventId)) return;
         if (event.eventId) seenEventIds.add(event.eventId);
         const data = event.data;
-        if (event.type === 'error') throw new Error(errorText(record(data.error)?.message ?? data.message ?? 'KHA 事件流错误'));
+        if (event.type === 'error') throw khaEventError(data, 'stream');
         if (!submitted) return;
+        setStreamRecovery(response, toolIndices);
         if (submitted && event.type.startsWith('agent.')) observedActivity = true;
         if (event.type === 'session.status') {
           const status = data.status;
@@ -523,15 +596,20 @@ function createKhaChat() {
               || (status === 'idle' && record(data.stop_reason)?.type === 'end_turn')) {
               terminal = true;
               if (status === 'error') {
-                response.error = errorText(typeof data.message === 'string' ? data.message : 'KHA 会话执行失败');
+                const reason = khaEventError(data, 'session');
+                response.error = errorText(reason);
+                response.diagnostic = reason.details;
+                setRecovery('continue', continueSession);
                 error.value = response.error;
               }
               controller.abort();
             }
           }
         } else if (event.type === 'session.error') {
-          const detail = record(data.error)?.message ?? data.message ?? data.error;
-          response.error = errorText(typeof detail === 'string' ? detail : 'KHA 会话执行失败');
+          const reason = khaEventError(data, 'session');
+          response.error = errorText(reason);
+          response.diagnostic = reason.details;
+          setRecovery('continue', continueSession);
           error.value = response.error;
           sessionStatus.value = 'error';
           terminal = true;
@@ -542,11 +620,30 @@ function createKhaChat() {
         eventArtifactIds(data).forEach(collectArtifact);
       }
 
-      stream = client.streamSessionEvents(id, {
-        signal: controller.signal, lastEventId, onEvent, onOpen: markReady,
-      }).then(() => {
-        if (!terminal && turn === generation) throw new Error('KHA 事件流在回合结束前断开，请新建会话后重试');
-      }).catch((reason: unknown) => {
+      stream = (async () => {
+        const delays = [5000, 15000, 30000];
+        let opened = false;
+        for (let attempt = 0; ; attempt++) {
+          try {
+            await client.streamSessionEvents(id, {
+              signal: controller.signal, lastEventId, onEvent,
+              onOpen: () => { opened = true; markReady(); },
+            });
+            if (terminal || turn !== generation) return;
+            throw new KhaError({ kind: 'network', message: 'KHA 事件流在回合结束前断开。' });
+          } catch (reason) {
+            if (terminal || controller.signal.aborted || turn !== generation) throw reason;
+            const limited = reason instanceof KhaError && reason.details.status === 429;
+            const disconnected = reason instanceof KhaError && reason.details.kind === 'network' && opened && submitted && lastEventId;
+            if ((!limited && !disconnected) || attempt >= delays.length) throw reason;
+            const delay = Math.max(delays[attempt]!, limited ? (reason.details.retryAt ?? 0) - Date.now() : 0);
+            if (delay > 300000) throw reason;
+            onWait({ kind: limited ? 'rate-limit' : 'reconnect', attempt: attempt + 1, retryAt: Date.now() + delay });
+            try { await waitForKhaRetry(delay, controller.signal); }
+            finally { onWait(undefined); }
+          }
+        }
+      })().catch((reason: unknown) => {
         failReady(reason);
         if (!terminal && turn === generation) {
           streamError = reason;
@@ -555,26 +652,41 @@ function createKhaChat() {
       });
       await ready;
       controller.signal.throwIfAborted();
-      submitted = true;
       sessionStatus.value = 'running';
-      await client.sendUserMessage(id, prompt);
+      if (!resume?.listenOnly) {
+        await retryKhaRateLimit(async () => {
+          submitted = true;
+          setStreamRecovery(response, toolIndices);
+          try { await client.sendUserMessage(id, prompt); }
+          catch (reason) {
+            if (turn === generation && !controller.signal.aborted && reason instanceof KhaError && reason.details.kind === 'http' && reason.details.status! >= 400 && reason.details.status! < 500) {
+              submitted = false;
+              setRecovery('send', retrySend);
+            }
+            throw reason;
+          }
+        }, controller.signal, onWait);
+      }
       await stream;
       if (streamError !== undefined) throw streamError instanceof Error ? streamError : new Error(errorText(streamError));
     } catch (reason) {
       if (turn === generation && !terminal) {
-        response.error = errorText(streamError ?? reason);
+        const failure = streamError ?? reason;
+        response.error = errorText(failure);
+        response.diagnostic = failure instanceof KhaError ? failure.details : undefined;
+        if (submitted) setStreamRecovery(response, toolIndices);
         error.value = response.error;
         sessionStatus.value = 'error';
-        sessionId.value = null;
-        lastEventId = undefined;
       }
     } finally {
       controller.abort();
       await stream;
       await Promise.all(artifactLoads.values());
       if (turn === generation) {
+        retryWait.value = undefined;
+        if (terminal && response.diagnostic?.kind !== 'session') setRecovery('');
         for (const call of response.toolCalls) {
-          if (call.status === 'running') {
+          if (call.status === 'running' && terminal) {
             call.status = 'error';
             call.summary = '未收到工具执行结果';
           }
@@ -613,6 +725,7 @@ function createKhaChat() {
   return {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession,
+    retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
     loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
   };
 }

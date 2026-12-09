@@ -1,7 +1,7 @@
 const KHA_ORIGIN = 'https://api.moonshot.cn';
 const PROXY_PREFIX = '/__kha';
 const REQUEST_HEADERS = ['authorization', 'content-type', 'accept', 'kimi-api-version', 'last-event-id'];
-const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'retry-after'];
+const RESPONSE_HEADERS = ['content-type', 'content-disposition', 'retry-after', 'x-request-id', 'request-id'];
 
 export async function handleKhaProxyRequest(request: Request, fetchUpstream: (url: string, options: RequestInit) => Promise<Response>): Promise<Response> {
   const url = new URL(request.url);
