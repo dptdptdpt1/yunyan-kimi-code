@@ -173,6 +173,7 @@ jobs:
       - run: pnpm run lint
       - run: node --test 'scripts/checks/*.test.mjs'
       - run: node --test scripts/check-comments.test.mjs
+      - run: node --test scripts/mirror-yunyan-release.test.mjs
       - name: Release workflow tests
         if: ${{ !cancelled() }}
         run: node --test scripts/release.test.mjs scripts/release-trigger.test.mjs scripts/canary-release.test.mjs scripts/desktop-nightly-guard.test.mjs

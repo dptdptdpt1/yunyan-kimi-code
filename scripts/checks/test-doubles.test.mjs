@@ -9,6 +9,7 @@ import {
   isCheckedFile,
   KIMI_CLIENT_PROTOCOL_TESTS,
   MODEL_CATALOG_CLIENT_PROTOCOL_TESTS,
+  NON_KIMI_PROTOCOL_TESTS,
   PLUGIN_MARKETPLACE_CLIENT_PROTOCOL_TESTS,
   PROXY_CLIENT_PROTOCOL_TESTS,
   REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS,
@@ -89,6 +90,23 @@ await test('a hand-written Kimi service stub counts everywhere except the manage
   assert.deepEqual(counts['kimi-service-stub'], { 'packages/kap-server/test/feedback.test.ts': 6 });
   const added = formatReport(compareCounts({}, counts)).join('\n');
   assert.match(added, /instead: script session titles, feedback and client or resource configs with the testkit fake Kimi services/);
+});
+
+await test('the GitCode protocol exception is an exact file match and preserves other guards', () => {
+  const file = 'scripts/mirror-yunyan-release.test.mjs';
+  assert.match(NON_KIMI_PROTOCOL_TESTS.get(file), /GitCode Release/);
+  const counts = countLegacyDoubles([
+    { file, text: "path.endsWith('/upload_url'); object: 'chat.completion.chunk'" },
+    { file: 'scripts/mirror-yunyan-release.test.mjs.extra.test.mjs', text: "path.endsWith('/upload_url')" },
+    { file: 'packages/kap-server/test/feedback.test.ts', text: "path.endsWith('/upload_url')" },
+  ]);
+  assert.deepEqual(counts, {
+    'inline-openai-stream': { [file]: 1 },
+    'kimi-service-stub': {
+      'scripts/mirror-yunyan-release.test.mjs.extra.test.mjs': 1,
+      'packages/kap-server/test/feedback.test.ts': 1,
+    },
+  });
 });
 
 await test('a hand-written config service counts unless the file is a listed client protocol test', () => {

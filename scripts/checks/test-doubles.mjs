@@ -41,6 +41,10 @@ export const KIMI_CLIENT_PROTOCOL_TESTS = new Map([
   ['apps/kimi-code/test/utils/recommended-effort-config.test.ts', 'the CLI tests how it parses the effort_switch_confirm envelope'],
 ]);
 
+export const NON_KIMI_PROTOCOL_TESTS = new Map([
+  ['scripts/mirror-yunyan-release.test.mjs', 'GitCode Release upload_url tests a third-party upload API, not the Kimi feedback service'],
+]);
+
 export const REMOTE_CONTROL_CLIENT_PROTOCOL_TESTS = new Map([
   ['packages/remote-control/test/', 'the tunnel and device clients test their own relay protocol, including the frames and failures the fake relay does not model'],
 ]);
@@ -79,7 +83,7 @@ export const LEGACY_DOUBLES = [
   {
     id: 'kimi-service-stub',
     instead: `script session titles, feedback and client or resource configs with the testkit fake Kimi services (@moonshot-ai/testkit/services): createKimiServices() answers through its fetch, startKimiServices() over HTTP, and verify() checks every request. Only the clients' own protocol tests listed in KIMI_CLIENT_PROTOCOL_TESTS write the wire format by hand`,
-    applies: (file) => !isListed(KIMI_CLIENT_PROTOCOL_TESTS, file),
+    applies: (file) => !isListed(KIMI_CLIENT_PROTOCOL_TESTS, file) && !NON_KIMI_PROTOCOL_TESTS.has(file),
     count: (text) => occurrences(text, KIMI_SERVICE_PROTOCOL),
   },
   {

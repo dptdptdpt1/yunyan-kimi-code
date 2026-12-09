@@ -1,0 +1,89 @@
+name: Yunyan GitCode mirror
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published stable release tag to mirror (v1.6.0)
+        required: false
+        type: string
+      verify-only:
+        description: Check API access and Git push authentication without publishing files
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: yunyan-gitcode-mirror
+  cancel-in-progress: false
+
+jobs:
+  mirror:
+    if: github.event_name == 'workflow_dispatch' || (github.event.release.prerelease == false && startsWith(github.event.release.tag_name, 'v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: pnpm/action-setup@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: node --test scripts/mirror-yunyan-release.test.mjs
+      - name: Validate configuration and tag
+        env:
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          VERIFY_ONLY: ${{ inputs.verify-only }}
+        run: |
+          node --input-type=module <<'NODE'
+          if (process.env.VERIFY_ONLY !== 'true' && !/^v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(process.env.RELEASE_TAG)) throw new Error('A stable v<version> tag is required');
+          if (!process.env.GITCODE_TOKEN) throw new Error('Missing repository secret: GITCODE_TOKEN');
+          NODE
+          node scripts/mirror-yunyan-release.mjs --check-connection
+      - name: Download and verify published assets
+        if: inputs.verify-only != true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+        run: |
+          gh api "repos/$GH_REPO/releases/tags/$RELEASE_TAG" > "$RUNNER_TEMP/yunyan-release.json"
+          gh release download "$RELEASE_TAG" --dir "$RUNNER_TEMP/yunyan-assets"
+          node scripts/mirror-yunyan-release.mjs "$RUNNER_TEMP/yunyan-release.json" "$RUNNER_TEMP/yunyan-assets" --validate
+          git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          echo "RELEASE_COMMIT=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" >> "$GITHUB_ENV"
+      - name: Sync source tag and publish verified mirror
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
+          VERIFY_ONLY: ${{ inputs.verify-only }}
+        run: |
+          askpass="$RUNNER_TEMP/gitcode-askpass.sh"
+          cat > "$askpass" <<'SH'
+          #!/bin/sh
+          case "$1" in
+            *Username*) printf '%s\n' 'm0_66925868' ;;
+            *Password*) printf '%s\n' "$GITCODE_TOKEN" ;;
+            *) exit 1 ;;
+          esac
+          SH
+          chmod 700 "$askpass"
+          trap 'rm -f "$askpass"' EXIT
+          export GIT_ASKPASS="$askpass" GIT_TERMINAL_PROMPT=0
+          mirror='https://gitcode.com/m0_66925868/yunyan-kimi-code.git'
+          if [ "$VERIFY_ONLY" = 'true' ]; then
+            git -c credential.helper= push --dry-run "$mirror" HEAD:refs/heads/main
+            exit 0
+          fi
+          git -c credential.helper= push "$mirror" "$RELEASE_COMMIT:refs/heads/main" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+          node scripts/mirror-yunyan-release.mjs "$RUNNER_TEMP/yunyan-release.json" "$RUNNER_TEMP/yunyan-assets"
