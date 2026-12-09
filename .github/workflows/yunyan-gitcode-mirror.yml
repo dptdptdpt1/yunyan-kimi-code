@@ -105,6 +105,12 @@ jobs:
           node scripts/mirror-yunyan-release.mjs "$RUNNER_TEMP/yunyan-release.json" "$RUNNER_TEMP/yunyan-assets" --validate
           git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           echo "RELEASE_COMMIT=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" >> "$GITHUB_ENV"
+      - name: Enable TCP BBR congestion control
+        run: |
+          sysctl net.ipv4.tcp_congestion_control net.ipv4.tcp_available_congestion_control || true
+          sudo modprobe tcp_bbr || true
+          sudo sysctl -w net.core.default_qdisc=fq net.ipv4.tcp_congestion_control=bbr || true
+          sysctl net.ipv4.tcp_congestion_control net.core.default_qdisc || true
       - name: Check large transfer without updating the channel
         if: inputs.transfer-check == true
         env:
