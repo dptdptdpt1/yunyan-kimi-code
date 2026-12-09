@@ -43,6 +43,8 @@ Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保�
 
 排查传输速度时，填写已发布的稳定版本标签并勾选 `transfer-check`，不要同时勾选 `verify-only`。工作流从 GitHub 下载并校验发布文件，再使用正式上传路径将其中最大的安装包或源码包临时上传到 `desktop-updates`，完整匿名下载核对 SHA-256 和大小后删除测试附件。此模式不推送源码、不替换更新清单、不改变版本发布状态。上传与下载校验分别记录开始、耗时和错误，每 30 秒输出仍在执行的提示；提示不代表已传输字节数。上传或校验失败仍尝试清理本次测试附件；工作流被取消时需检查并清理对应 `transfer-check-<run-id>-<attempt>-...` 附件。
 
+若需区分客户端和网络问题，改选 `diagnose-transfer`，与其他检查模式互斥。它在同一 Ubuntu runner 上分别用 Node fetch 和预装 curl 上传 1 MiB、16 MiB 的临时样本，每次上传最多 120 秒，完整回读校验后清理。Node 诊断记录客户端写出的字节数、请求体完成状态和响应状态；curl 记录发送量、速度和连接阶段耗时。客户端写出字节不代表远端已确认保存。日志不输出签名 URL 或上传凭证，任一样本失败会使诊断失败；不改正式上传方式及更新入口。
+
 ## v1.6.1 发布验收记录（2026-12-09）
 
 发布提交为 `5f6c002c3163aa3fe8e23b7c5fb6560cebe11ae7`。[GitHub Release](https://github.com/dptdptdpt1/yunyan-kimi-code/releases/tag/v1.6.1) 和 [GitCode Release](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/v1.6.1) 已发布。
