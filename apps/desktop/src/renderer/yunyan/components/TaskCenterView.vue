@@ -105,7 +105,7 @@ function durationLabel(task: TaskItem): string {
         <li v-for="task in scheduled.tasks" :key="task.id" class="scheduled-card">
           <div class="scheduled-top"><Icon name="clock" /><strong>{{ task.recurring ? '重复任务' : '单次任务' }}</strong><Button variant="ghost" size="sm" :disabled="cancelling.has(task.id)" :aria-label="`取消定时任务：${task.prompt}`" @click="cancelScheduledTask(task.id)">{{ cancelling.has(task.id) ? '取消中…' : '取消任务' }}</Button></div>
           <p class="scheduled-prompt">{{ task.prompt }}</p>
-          <footer><code>{{ task.cron }}</code><span>{{ scheduled.timezone }}</span><span v-if="task.nextFireAt">下次预计 {{ new Date(task.nextFireAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-else>暂无下次执行时间</span><span v-if="task.stale">已到期，按引擎规则清理</span></footer>
+          <footer><code>{{ task.cron }}</code><span>{{ scheduled.timezone }}</span><span v-if="task.lastFiredAt">上次触发 {{ new Date(task.lastFiredAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-if="task.nextFireAt">下次预计 {{ new Date(task.nextFireAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-else>暂无下次执行时间</span><span v-if="task.stale">已到期，按引擎规则清理</span></footer>
         </li>
       </ul>
       <div v-else-if="!loading && !error" class="empty-state scheduled-empty"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前服务未提供定时任务管理' : '当前会话暂无定时任务' }}</h2><button type="button" class="empty-create" @click="emit('createTaskPrompt', createTaskPrompt)">通过会话创建</button></div>

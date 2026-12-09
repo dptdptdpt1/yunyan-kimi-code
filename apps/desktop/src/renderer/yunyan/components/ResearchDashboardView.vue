@@ -6,18 +6,22 @@ import { useDashboards, type DashboardRefreshInterval, type DashboardTask } from
 import { useAnchoredMenu } from '@moonshot-ai/app-components';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import OriginalPresetBoard from './OriginalPresetBoard.vue';
+import TaskCenterView from './TaskCenterView.vue';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import emptyBoard from '../assets/board-empty.svg';
 import emptyBoardDark from '../assets/board-empty-dark.svg';
 
 const props = defineProps<{
   loadFileHtml?: (path: string, sessionId?: string) => Promise<string | null>;
+  creating?: boolean;
+  embedded?: boolean;
 }>();
 const emit = defineEmits<{
   openSourceFile: [path: string, sessionId?: string];
   createWithPrompt: [request: DashboardTaskRequest];
   openTask: [sessionId: string];
   checkTask: [task: DashboardTask];
+  taskPrompt: [sessionId: string, prompt: string, send: boolean];
 }>();
 const {
   tasks, boardTabs, activeBoardPreset, openPresetBoard, activeBoardId, activeBoardName, visibleDashboards, storageError, addBoard,
@@ -25,6 +29,15 @@ const {
   setRefreshInterval, touchRefresh, refreshAllOnBoard,
 } = useDashboards();
 const pendingTasks = computed(() => tasks.value.filter(task => task.boardId === activeBoardId.value && (!task.published || task.error)));
+const taskWidgetId = ref<string>();
+const taskWidget = computed(() => visibleDashboards.value.find(item => item.id === taskWidgetId.value));
+const taskDialogOpen = computed({ get: () => Boolean(taskWidget.value), set: (open: boolean) => { if (!open) taskWidgetId.value = undefined; } });
+function requestWidgetTask(prompt: string, send = false): void {
+  const item = taskWidget.value;
+  if (!item?.sourceSessionId || !item.sourcePath) return;
+  emit('taskPrompt', item.sourceSessionId, `${prompt}\n\n目标是「${item.title}」小组件，更新现有 HTML：${item.sourcePath}。辅助脚本和数据在同一目录；保持现有交互，标注来源与更新时间，缺失数据如实说明。`, send);
+  taskWidgetId.value = undefined;
+}
 interface WidgetView {
   html: string | null;
   error: string;
@@ -102,7 +115,7 @@ function createBoard(): void {
 }
 function submitPrompt(): void {
   const text = prompt.value.trim();
-  if (!text) return;
+  if (!text || props.creating) return;
   createWidget(text);
   prompt.value = '';
 }
@@ -221,12 +234,12 @@ onBeforeUnmount(() => {
 
 <template>
   <section class="research-dashboard" :class="{ 'board-expanded': expandedBoard }" aria-label="投研看板" @keydown.esc="expandedBoard = false; showPresets = false">
-    <nav class="board-tabs" aria-label="选择看板" role="tablist">
+    <nav v-if="!embedded" class="board-tabs" aria-label="选择看板" role="tablist">
       <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" @click="setActiveBoard(board.id)"><Icon name="board" />{{ board.name }}</button>
       <button type="button" class="add-board" aria-label="新建看板" title="新建看板" @click="createBoard"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
     </nav>
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
-    <div id="active-board-panel" class="board-content" :class="{ 'show-grid': gridVisible }" role="tabpanel" :aria-labelledby="`tab-${activeBoardId}`">
+    <div id="active-board-panel" class="board-content" :class="{ 'show-grid': gridVisible }" :role="embedded ? 'region' : 'tabpanel'" :aria-label="embedded ? activeBoardName : undefined" :aria-labelledby="embedded ? undefined : `tab-${activeBoardId}`">
       <OriginalPresetBoard v-if="activeBoardPreset" :preset="activeBoardPreset" :refresh-token="financeRefresh" @open-board="openPresetBoard" @create-with-prompt="createWidget" />
       <div v-if="pendingTasks.length" class="board-tasks" aria-label="看板生成任务">
         <article v-for="task in pendingTasks" :key="task.sessionId" class="board-task">
@@ -239,6 +252,7 @@ onBeforeUnmount(() => {
     <div v-if="activeBoardId !== 'onboarding' && visibleDashboards.length" class="widget-grid" :class="{ focused: focusedId !== null }">
       <article v-for="item in visibleDashboards" v-show="!focusedId || focusedId === item.id" :key="item.id" class="widget-card" :class="{ wide: item.span === 2, expanded: focusedId === item.id }" :aria-label="item.title">
         <header class="widget-header">
+          <button v-if="item.sourceSessionId" type="button" class="task-link" :aria-label="`查看关联任务：${item.title}`" @click="taskWidgetId = item.id"><Icon name="clock" size="sm" />关联任务</button>
           <button type="button" :aria-label="`聚焦：${item.title}`" :aria-pressed="focusedId === item.id" title="切换专注视图" @click="toggleFocus(item.id)"><Icon name="expand" size="sm" /></button>
           <button type="button" :aria-label="`更多操作：${item.title}`" :aria-expanded="widgetMenuOpen && menuWidgetId === item.id" aria-haspopup="menu" @click="menuWidgetId = item.id; toggleWidgetMenu($event, 'right')"><svg viewBox="0 0 20 20" width="16" height="16" aria-hidden="true"><circle cx="4" cy="10" r="1" fill="currentColor" /><circle cx="10" cy="10" r="1" fill="currentColor" /><circle cx="16" cy="10" r="1" fill="currentColor" /></svg></button>
         </header>
@@ -258,6 +272,12 @@ onBeforeUnmount(() => {
     <Dialog v-model:open="renameOpen" title="编辑看板名称" size="sm" initial-focus="input">
       <form class="rename-form" @submit.prevent="saveBoardName"><Input v-model="boardTitle" aria-label="看板名称" autofocus /><p v-if="renameError" class="error" role="alert">{{ renameError }}</p><Button type="submit" variant="primary" :disabled="!boardTitle.trim()">保存</Button></form>
     </Dialog>
+    <Dialog v-model:open="taskDialogOpen" :title="taskWidget?.title ?? '关联任务'" size="lg">
+      <template v-if="taskWidget?.sourceSessionId">
+        <div class="widget-task-actions"><Button variant="secondary" @click="emit('openTask', taskWidget.sourceSessionId); taskWidgetId = undefined">打开来源对话</Button><Button variant="primary" @click="requestWidgetTask('请立即运行数据更新流程，重新生成这个小组件。', true)">更新小组件</Button></div>
+        <TaskCenterView class="widget-task-center" :tasks="[]" :session-id="taskWidget.sourceSessionId" @create-task-prompt="requestWidgetTask($event)" />
+      </template>
+    </Dialog>
     <Teleport to="body">
       <Menu v-if="boardMenuOpen" ref="boardMenu" class="widget-menu" :style="boardMenuStyle" aria-label="看板操作">
         <MenuItem :disabled="!boardEditable" @click="editBoardName">编辑看板名称</MenuItem>
@@ -265,7 +285,8 @@ onBeforeUnmount(() => {
       </Menu>
       <Menu v-if="widgetMenuOpen && menuWidget" ref="widgetMenu" class="widget-menu" :style="widgetMenuStyle" :aria-label="`${menuWidget.title}操作`">
         <div class="widget-menu-heading"><strong>{{ menuWidget.title }}</strong><span v-if="menuWidget.subtitle">{{ menuWidget.subtitle }}</span><span v-if="menuWidget.dataSource">{{ menuWidget.dataSource }}</span><span>最近刷新 {{ new Date(menuWidget.lastRefreshedAt).toLocaleString('zh-CN') }}</span></div>
-        <MenuItem :disabled="views.get(menuWidget.id)?.loading" @click="refresh(menuWidget.id); closeWidgetMenu()">刷新小组件</MenuItem>
+        <MenuItem :disabled="views.get(menuWidget.id)?.loading" @click="refresh(menuWidget.id); closeWidgetMenu()">重新加载小组件</MenuItem>
+        <MenuItem v-if="menuWidget.sourceSessionId" @click="taskWidgetId = menuWidget.id; closeWidgetMenu()">查看关联任务</MenuItem>
         <MenuItem @click="toggleWidgetSpan(menuWidget.id); closeWidgetMenu()">{{ menuWidget.span === 2 ? '切换为单列宽度' : '切换为双列宽度' }}</MenuItem>
         <MenuItem v-if="menuWidget.sourcePath" @click="emit('openSourceFile', menuWidget.sourcePath, menuWidget.sourceSessionId); closeWidgetMenu()">打开源文件</MenuItem>
         <MenuItem separator />
@@ -280,7 +301,7 @@ onBeforeUnmount(() => {
         <button type="button" @click="setActiveBoard('onboarding')">浏览看板模板 <span>从一个喜欢的模板开始</span></button>
       </div>
       <div class="floating-toolbar" role="toolbar" aria-label="看板工具栏"><button v-for="item in toolbarButtons" :key="item.id" type="button" :class="{ active: item.id === 'edit' && showPrompt }" :aria-label="item.id === 'expand' && expandedBoard ? '收起看板' : item.label" :title="item.label" :aria-pressed="item.id === 'edit' ? showPrompt : item.id === 'grid' ? gridVisible : item.id === 'expand' ? expandedBoard : item.id === 'more' ? boardMenuOpen : undefined" :disabled="item.id === 'refresh' && boardLoading" @click="toolbarAction(item.id, $event)"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" :stroke-width="item.id === 'more' ? 2 : 1.3" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path :d="item.path" /></svg></button></div>
-      <form v-if="showPrompt" class="prompt-card" @submit.prevent="submitPrompt"><textarea v-model="prompt" :placeholder="promptPlaceholder" aria-label="描述你想搭建的小组件" rows="2" @keydown.enter.exact.prevent="!$event.isComposing && submitPrompt()" /><div class="prompt-footer"><button type="button" aria-label="选择小组件模板" @click="showPresets = !showPresets"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button><span class="prompt-hint">描述需求，让 Kimi 帮你搭建</span><button type="submit" class="send-prompt" aria-label="发送小组件需求" :disabled="!prompt.trim()"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 15V5m-4 4 4-4 4 4" /></svg></button></div></form>
+      <form v-if="showPrompt" class="prompt-card" @submit.prevent="submitPrompt"><textarea v-model="prompt" :placeholder="promptPlaceholder" aria-label="描述你想搭建的小组件" rows="2" @keydown.enter.exact.prevent="!$event.isComposing && submitPrompt()" /><div class="prompt-footer"><button type="button" aria-label="选择小组件模板" @click="showPresets = !showPresets"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" aria-hidden="true"><path d="M10 4v12M4 10h12" /></svg></button><span class="prompt-hint">描述需求，让 Kimi 帮你搭建</span><button type="submit" class="send-prompt" aria-label="发送小组件需求" :disabled="!prompt.trim() || creating"><svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" aria-hidden="true"><path d="M10 15V5m-4 4 4-4 4 4" /></svg></button></div></form>
     </div>
   </section>
 </template>
@@ -335,6 +356,9 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 .widget-header { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; flex-wrap: nowrap; gap: 4px; padding: 0; opacity: 0; transition: opacity .15s; }
 .widget-card:hover .widget-header, .widget-card:focus-within .widget-header { opacity: 1; }
 .widget-header button { display: flex; align-items: center; justify-content: center; width: 28px; height: 28px; padding: 4px; border: .5px solid var(--color-line); border-radius: 8px; background: var(--color-surface); color: var(--color-text-muted); cursor: pointer; }
+.widget-header .task-link { width: auto; gap: 4px; padding-inline: 8px; font-size: 12px; }
+.widget-task-actions { display: flex; gap: 12px; }
+.widget-task-center { padding: 24px 0 0; height: auto; min-height: 260px; }
 .viewer { display: flex; overflow: hidden; background: var(--color-surface-raised); border: 0; height: 360px; }
 .widget-menu { position: fixed; z-index: var(--z-popover, 1000); max-width: 300px; }
 .widget-menu-heading { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; color: var(--color-text-faint); font-size: 12px; overflow-wrap: anywhere; }

@@ -98,7 +98,7 @@ import { stripSkillPrefix, skillCommandArgs } from '@moonshot-ai/app-core/lib';
 import { TOWER_STATUS_PROMPT, TOWER_TEARDOWN_PROMPT } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions } from '@moonshot-ai/app-core/composables';
 import { sessionDisplayStatus, type SessionDisplayStatus } from '@moonshot-ai/app-core/lib';
-import { Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, installImeCompositionLatch, StatusDot } from '@moonshot-ai/app-ui';
 import { hasCustomTitleBar, hasDesktopBridge, isMacosDesktop, isWindowsDesktop } from '@moonshot-ai/app-core/lib';
 import CustomTitleBar from './components/window/CustomTitleBar.vue';
 import TerminalDropZone from './components/terminal/TerminalDropZone.vue';
@@ -181,6 +181,19 @@ watch([appMode, client.initialized], ([mode, initialized]) => {
 const khaChat = useKhaChat();
 const dashboards = useDashboards();
 const dashboardTasks = useDashboardTasks();
+const conversationBoard = computed(() => {
+  const task = dashboards.tasks.value.find(item => item.sessionId === client.activeSessionId.value);
+  return task ? dashboards.boardTabs.value.find(board => board.id === task.boardId) : undefined;
+});
+const conversationBoardOpen = ref(false);
+const showConversationBoard = computed(() => navTab.value === 'work' && conversationBoardOpen.value && Boolean(conversationBoard.value) && !engineeringMode.value);
+watch(conversationBoard, board => {
+  conversationBoardOpen.value = Boolean(board);
+  if (board) dashboards.setActiveBoard(board.id);
+}, { immediate: true });
+watch(navTab, tab => {
+  if (tab === 'work' && conversationBoard.value && conversationBoardOpen.value) dashboards.setActiveBoard(conversationBoard.value.id);
+});
 const catalog = useKhaCatalog();
 const { enabledPluginNames } = useEnabledPlugins();
 const pluginShortNames: Readonly<Record<string, string>> = {
@@ -225,7 +238,7 @@ watch([navTab, appMode, khaChat.configRevision], ([tab, mode]) => {
   }
 }, { immediate: true });
 const artifactsDrawerOpen = ref(false);
-const showArtifactsDrawer = computed(() => navTab.value === 'work' && !engineeringMode.value && artifactsDrawerOpen.value);
+const showArtifactsDrawer = computed(() => navTab.value === 'work' && !engineeringMode.value && artifactsDrawerOpen.value && !showConversationBoard.value);
 const artifactsCount = computed(() => collectWorkspaceArtifacts(client.changes.value, client.status.value.cwd).length);
 const activeTasks = client.tasks;
 const cancellingTaskIds = computed(() => new Set(Object.keys(client.pendingTaskCancellations)));
@@ -1439,6 +1452,19 @@ function onTerminalWindowResize(): void {
 
 const conversationPaneRef = ref<InstanceType<typeof ConversationPane> | null>(null);
 const panelTabsRef = ref<InstanceType<typeof PanelTabs> | null>(null);
+const pendingDashboardPrompt = ref<{ sessionId: string; prompt: string }>();
+async function dispatchDashboardPrompt(): Promise<void> {
+  const pending = pendingDashboardPrompt.value;
+  await nextTick();
+  if (!pending || pendingDashboardPrompt.value !== pending || client.activeSessionId.value !== pending.sessionId || navTab.value !== 'work') return;
+  if (!conversationPaneRef.value?.canSubmitPrompt()) return;
+  pendingDashboardPrompt.value = undefined;
+  await handleSubmit({ text: pending.prompt, attachments: [] });
+}
+watch(client.activeWorkspaceTrust, trusted => { if (trusted) void dispatchDashboardPrompt(); });
+watch([client.activeSessionId, navTab], ([id, tab]) => {
+  if (pendingDashboardPrompt.value && (id !== pendingDashboardPrompt.value.sessionId || tab !== 'work')) pendingDashboardPrompt.value = undefined;
+});
 
 async function handleHandoffToWork(prompt: string): Promise<void> {
   setNavTab('work');
@@ -1459,6 +1485,8 @@ async function handleCreateDashboardTask(request: DashboardTaskRequest): Promise
       client.closeSessionAdmin();
       artifactsDrawerOpen.value = false;
       if (panel.panelExpanded.value) panel.toggleExpanded();
+      pendingDashboardPrompt.value = result;
+      await dispatchDashboardPrompt();
     }
   } catch (error) {
     client.notify({ severity: 'warning', title: `看板任务创建失败：${error instanceof Error ? error.message : String(error)}` });
@@ -1471,6 +1499,16 @@ async function handleOpenDashboardTask(sessionId: string): Promise<void> {
     setNavTab('work');
     client.closeSessionAdmin();
     artifactsDrawerOpen.value = false;
+  }
+}
+
+async function handleDashboardPrompt(sessionId: string, prompt: string, send: boolean): Promise<void> {
+  await handleOpenDashboardTask(sessionId);
+  if (client.activeSessionId.value !== sessionId) return;
+  await handleHandoffToWork(prompt);
+  if (send && client.activeSessionId.value === sessionId) {
+    pendingDashboardPrompt.value = { sessionId, prompt };
+    await dispatchDashboardPrompt();
   }
 }
 
@@ -1721,7 +1759,7 @@ const browserConfirmUsesNativeSurface = computed(
     panel.panelVisible.value &&
     panel.activeTab.value?.type === 'browser',
 );
-const browserOccluded = computed(() => navTab.value !== 'work' || showArtifactsDrawer.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
+const browserOccluded = computed(() => navTab.value !== 'work' || showArtifactsDrawer.value || showConversationBoard.value || interruptiveOverlayOpen.value || globalFeedbackTarget.value !== null);
 
 
 async function confirmLogout(): Promise<void> {
@@ -2681,8 +2719,8 @@ function openPr(url: string): void {
         'custom-titlebar': hasCustomTitleBar,
         vibrancy: isMacosDesktop && vibrancy,
         fullscreen: isFullscreen,
-        'panel-expanded': navTab === 'work' && !showArtifactsDrawer && panel.panelExpanded.value,
-        'right-panel-open': navTab === 'work' && (showArtifactsDrawer || panel.panelVisible.value),
+        'panel-expanded': navTab === 'work' && !showArtifactsDrawer && !showConversationBoard && panel.panelExpanded.value,
+        'right-panel-open': navTab === 'work' && (showArtifactsDrawer || showConversationBoard || panel.panelVisible.value),
         'panel-context-switching': panelContextSwitching,
       }"
       :inert="showOnboarding"
@@ -2738,13 +2776,17 @@ function openPr(url: string): void {
       ref="conversationPaneRef"
       v-show="navTab === 'work' && mainView === 'chat'"
       :mobile="isMobile"
-      :right-panel-open="showArtifactsDrawer || panel.panelVisible.value"
+      :right-panel-open="showArtifactsDrawer || showConversationBoard || panel.panelVisible.value"
+      :dashboard-title="conversationBoard?.name"
+      :dashboard-open="showConversationBoard"
+      @toggle-dashboard="conversationBoardOpen = !conversationBoardOpen"
+      @workspace-trust-rejected="pendingDashboardPrompt = undefined"
       :artifacts-open="showArtifactsDrawer"
       :artifacts-count="artifactsCount"
       :enabled-plugin-labels="localPluginLabels"
       :kha-connected="catalog.connected.value"
       @launch-kha-agent="handleLaunchKhaAgent"
-      @toggle-artifacts="artifactsDrawerOpen = !artifactsDrawerOpen"
+      @toggle-artifacts="conversationBoardOpen = false; artifactsDrawerOpen = !artifactsDrawerOpen"
       :main-view="mainView"
       :session-id="activeSessionId"
       :supports-reply-feedback="supportsReplyFeedback"
@@ -2837,10 +2879,12 @@ function openPr(url: string): void {
       v-if="navTab === 'dashboard'"
       class="yunyan-main"
       :load-file-html="dashboardTasks.loadFileHtml"
+      :creating="dashboardTasks.creating.value"
       @open-source-file="handleOpenDashboardSource"
       @create-with-prompt="handleCreateDashboardTask"
       @open-task="handleOpenDashboardTask"
       @check-task="dashboardTasks.check"
+      @task-prompt="handleDashboardPrompt"
     />
     <CloudTaskCenterView
       v-if="appMode === 'chat' && navTab === 'tasks'"
@@ -2870,6 +2914,10 @@ function openPr(url: string): void {
       @pin-dashboard="handlePinDashboard"
       @close="artifactsDrawerOpen = false"
     />
+    <aside v-if="showConversationBoard" class="yunyan-conversation-board" aria-label="对话关联看板">
+      <header><strong>{{ conversationBoard?.name }}</strong><Button variant="ghost" size="sm" @click="setNavTab('dashboard')">展开看板</Button><Button variant="ghost" size="sm" aria-label="关闭对话看板" @click="conversationBoardOpen = false">关闭</Button></header>
+      <ResearchDashboardView embedded :load-file-html="dashboardTasks.loadFileHtml" :creating="dashboardTasks.creating.value" @open-source-file="handleOpenDashboardSource" @create-with-prompt="handleCreateDashboardTask" @open-task="handleOpenDashboardTask" @check-task="dashboardTasks.check" @task-prompt="handleDashboardPrompt" />
+    </aside>
 
     <!-- Session admin page (/admin/sessions): a full-pane main view switched
          with ConversationPane via v-show so the chat keeps its state. -->
@@ -2883,7 +2931,7 @@ function openPr(url: string): void {
     <PanelTabs
       v-if="!isMobile || panel.panelVisible.value || panelHasTermTabs"
       ref="panelTabsRef"
-      v-show="navTab === 'work' && !showArtifactsDrawer"
+      v-show="navTab === 'work' && !showArtifactsDrawer && !showConversationBoard"
       :panel="panel"
       :sidebar-collapsed="sidebarCollapsed"
       :file-preview="filePreview"
@@ -2901,7 +2949,7 @@ function openPr(url: string): void {
     />
 
     <IconButton
-      v-if="!isMobile && navTab === 'work' && !showArtifactsDrawer && (engineeringMode || activeSessionId || panel.panelVisible.value || browserOutOfView)"
+      v-if="!isMobile && navTab === 'work' && !showArtifactsDrawer && !showConversationBoard && (engineeringMode || activeSessionId || panel.panelVisible.value || browserOutOfView)"
       class="right-panel-toggle"
       size="sm"
       :label="rightPanelToggleLabel"
@@ -3241,6 +3289,11 @@ function openPr(url: string): void {
 <style scoped>
 .yunyan-main { grid-column: 3 / -1; grid-row: 1 / -1; box-sizing: border-box; }
 .app > .yunyan-artifacts { grid-column: 4; grid-row: 1 / -1; width: min(340px, 40vw); border-left: var(--p-hairline) solid var(--color-line); }
+.yunyan-conversation-board { grid-column: 4; grid-row: 1 / -1; display: flex; flex-direction: column; width: min(560px, 44vw); min-height: 0; border-left: var(--p-hairline) solid var(--color-line); }
+.yunyan-conversation-board > header { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: var(--p-hairline) solid var(--color-line); }
+.yunyan-conversation-board > header > strong { flex: 1; min-width: 0; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.yunyan-conversation-board > .research-dashboard { flex: 1; }
+.app.mobile > .yunyan-conversation-board { position: absolute; inset: 0; width: 100%; z-index: var(--z-sticky); background: var(--color-surface); }
 .app.mobile > .yunyan-main { grid-column: 1; grid-row: 2; }
 .app.mobile > .yunyan-artifacts { position: absolute; inset: 0 0 0 auto; width: min(340px, 100%); z-index: var(--z-sticky); }
 

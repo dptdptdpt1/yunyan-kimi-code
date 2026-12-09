@@ -56,6 +56,23 @@ it('creates a separate unsent session, keeps the original draft, and assigns an 
   expect(boards.dashboards.value).toEqual([]);
 });
 
+it('continues editing a board in its existing conversation and updates the same widget file', async () => {
+  const boards = useDashboards();
+  const board = boards.addBoard();
+  const service = mountTasks();
+  await service.create({ boardId: board.id, prompt: '创建计数器' });
+  await service.check(boards.tasks.value[0]!);
+  activeSessionId.value = 'unrelated-session';
+  const result = await service.create({ boardId: board.id, prompt: '把按钮改成蓝色' });
+  expect(result?.sessionId).toBe('widget-session');
+  expect(result?.prompt).toContain('把按钮改成蓝色');
+  expect(result?.prompt).toContain(boards.tasks.value[0]!.sourcePath);
+  expect(mocks.api.createSession).toHaveBeenCalledOnce();
+  expect(boards.tasks.value).toHaveLength(1);
+  expect(boards.dashboards.value).toHaveLength(1);
+  expect(activeSessionId.value).toBe('widget-session');
+});
+
 it('publishes a shell-generated HTML to the original renamed board without changing the selected board', async () => {
   const boards = useDashboards();
   const target = boards.addBoard();
@@ -71,6 +88,19 @@ it('publishes a shell-generated HTML to the original renamed board without chang
   expect(boards.activeBoardId.value).toBe(other.id);
   await service.check(boards.tasks.value[0]!);
   expect(boards.dashboards.value).toHaveLength(1);
+});
+
+it('uses the generated HTML title for the widget and keeps it on later updates', async () => {
+  const boards = useDashboards();
+  const board = boards.addBoard();
+  const service = mountTasks();
+  await service.create({ boardId: board.id, prompt: '请创建一个计数器，不需要联网' });
+  mocks.api.readFile.mockResolvedValue({ content: '<html><head><title>简单计数器</title></head><body>0</body></html>', encoding: 'utf-8', truncated: false, isBinary: false });
+  await service.check(boards.tasks.value[0]!);
+  expect(boards.dashboards.value[0]?.title).toBe('简单计数器');
+  mocks.api.readFile.mockResolvedValue({ content: '<html><head><title>改版计数器</title></head><body>0</body></html>', encoding: 'utf-8', truncated: false, isBinary: false });
+  await service.check(boards.tasks.value[0]!);
+  expect(boards.dashboards.value[0]?.title).toBe('简单计数器');
 });
 
 it('restores bindings and publishes a completed task after reopening the app', async () => {

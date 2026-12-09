@@ -118,6 +118,7 @@ export interface KhaTriggerRun {
 
 export interface KhaSseEvent {
   id?: string;
+  eventId?: string;
   type: string;
   data: Record<string, unknown>;
 }
@@ -174,16 +175,13 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
   let eventType = '';
   let dataLines: string[] = [];
   let lastEventId = initialId;
-  let hasEventId = false;
 
   function consumeLine(value: string) {
     if (value === '') {
       const type = eventType;
       const lines = dataLines;
-      const explicitId = hasEventId;
       eventType = '';
       dataLines = [];
-      hasEventId = false;
       if (lines.length === 0) return;
       let data: unknown;
       try {
@@ -195,9 +193,9 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
         throw new Error('KHA SSE 事件数据必须是对象');
       }
       const envelope = data as Record<string, unknown>;
-      if (!explicitId && typeof envelope.type === 'string' && typeof envelope.id === 'string' && !envelope.id.includes('\0')) lastEventId = envelope.id;
       onEvent({
         ...(lastEventId === undefined ? {} : { id: lastEventId }),
+        ...(typeof envelope.type === 'string' && typeof envelope.id === 'string' ? { eventId: envelope.id } : {}),
         type: type && type !== 'message' ? type : typeof envelope.type === 'string' ? envelope.type : 'message',
         data: isRecord(envelope.data) ? envelope.data : envelope,
       });
@@ -212,7 +210,6 @@ export function createKhaSseParser(onEvent: (event: KhaSseEvent) => void, initia
     else if (field === 'event') eventType = content;
     else if (field === 'id' && !content.includes('\0')) {
       lastEventId = content;
-      hasEventId = true;
     }
   }
 
@@ -366,21 +363,34 @@ export function createKhaClient(config: KhaClientConfig) {
 
     async listSessionEvents(sessionId: string, opts?: { limit?: number }): Promise<{ items: KhaSseEvent[]; streamCursor?: string }> {
       const limit = opts?.limit ?? 100;
-      const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events?limit=${limit}`, { method: 'GET' });
-      const body: unknown = await response.json();
-      if (!isRecord(body) || !Array.isArray(body.items)
-        || (body.stream_cursor !== undefined && typeof body.stream_cursor !== 'string')) {
-        throw new Error('KHA 会话历史格式无效');
-      }
-      const items = body.items.map((item: unknown): KhaSseEvent => {
-        if (!isRecord(item) || typeof item.type !== 'string'
-          || (item.data !== undefined && !isRecord(item.data))
-          || (item.id !== undefined && typeof item.id !== 'string')) {
-          throw new Error('KHA 会话历史事件格式无效');
+      const items: KhaSseEvent[] = [];
+      const seenTokens = new Set<string>();
+      let pageToken: string | undefined;
+      let streamCursor: string | undefined;
+      do {
+        const query = new URLSearchParams({ page_size: String(limit) });
+        if (pageToken) query.set('page_token', pageToken);
+        const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events?${query}`, { method: 'GET' });
+        const body: unknown = await response.json();
+        if (!isRecord(body) || !Array.isArray(body.items)
+          || (body.next_page_token !== undefined && body.next_page_token !== null && typeof body.next_page_token !== 'string')
+          || (body.stream_cursor !== undefined && typeof body.stream_cursor !== 'string')) {
+          throw new Error('KHA 会话历史格式无效');
         }
-        return { ...(item.id === undefined ? {} : { id: item.id }), type: item.type, data: isRecord(item.data) ? item.data : {} };
-      });
-      return { items, ...(body.stream_cursor === undefined ? {} : { streamCursor: body.stream_cursor }) };
+        items.push(...body.items.map((item: unknown): KhaSseEvent => {
+          if (!isRecord(item) || typeof item.type !== 'string'
+            || (item.data !== undefined && !isRecord(item.data))
+            || (item.id !== undefined && typeof item.id !== 'string')) {
+            throw new Error('KHA 会话历史事件格式无效');
+          }
+          return { ...(item.id === undefined ? {} : { id: item.id }), type: item.type, data: isRecord(item.data) ? item.data : {} };
+        }));
+        streamCursor = body.stream_cursor;
+        pageToken = typeof body.next_page_token === 'string' && body.next_page_token ? body.next_page_token : undefined;
+        if (pageToken && seenTokens.has(pageToken)) throw new Error('KHA 会话历史分页游标重复');
+        if (pageToken) seenTokens.add(pageToken);
+      } while (pageToken);
+      return { items, ...(streamCursor === undefined ? {} : { streamCursor }) };
     },
 
     async createSession(params: { agentId: string; environmentId: string; vaultIds?: string[] }): Promise<KhaSession> {
@@ -411,7 +421,7 @@ export function createKhaClient(config: KhaClientConfig) {
       opts.signal?.throwIfAborted();
       const headers = new Headers({ Accept: 'text/event-stream' });
       if (opts.lastEventId !== undefined) headers.set('Last-Event-ID', opts.lastEventId);
-      const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events/stream`, {
+      const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events/stream${opts.lastEventId === undefined ? '?cursor=now' : ''}`, {
         method: 'GET', headers, signal: opts.signal,
       });
       if (!response.body) throw new Error('KHA SSE 响应没有数据流');

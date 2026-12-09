@@ -41,7 +41,9 @@ export interface KhaChatMessage {
 }
 
 function errorText(reason: unknown): string {
-  return reason instanceof Error ? reason.message : String(reason);
+  const message = reason instanceof Error ? reason.message : String(reason);
+  return /rate.?limit|KHA 429\b/i.test(message)
+    ? `KHA 云端模型当前限流，请稍后手动继续。原始原因：${message}` : message;
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -111,6 +113,7 @@ function createKhaChat() {
   let generation = 0;
   let disposed = false;
   let lastEventId: string | undefined;
+  const seenEventIds = new Set<string>();
   const objectUrls = new Set<string>();
 
   try {
@@ -158,6 +161,7 @@ function createKhaChat() {
     sessionTitle.value = '';
     lastUsage.value = null;
     lastEventId = undefined;
+    seenEventIds.clear();
     sessionStatus.value = 'idle';
     messages.value = [];
     artifacts.value = [];
@@ -190,12 +194,13 @@ function createKhaChat() {
       let response: KhaChatMessage | undefined;
       const artifactOwners = new Map<string, KhaChatMessage | undefined>();
       for (const event of history.items) {
+        if (event.id) seenEventIds.add(event.id);
         if (event.type === 'user.message') {
           replayed.push({ id: event.id ?? uuid(), role: 'user', text: eventText(event.data), thinking: '', toolCalls: [], artifacts: [] });
           response = undefined;
           toolIndices.clear();
         } else {
-          if (['agent.thinking', 'agent.tool_use', 'agent.tool_result', 'agent.message'].includes(event.type) && !response) {
+          if (['agent.thinking', 'agent.tool_use', 'agent.tool_result', 'agent.message', 'session.error'].includes(event.type) && !response) {
             response = { id: event.id ?? uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] };
             replayed.push(response);
           }
@@ -205,6 +210,8 @@ function createKhaChat() {
               throw new Error(`未知的 KHA 会话状态：${String(status)}`);
             }
             sessionStatus.value = status as typeof sessionStatus.value;
+          } else if (event.type === 'session.error' && response) {
+            response.error = errorText(record(event.data.error)?.message ?? event.data.message ?? event.data.error ?? 'KHA 会话执行失败');
           } else {
             applyMessageEvent(event, response, toolIndices);
           }
@@ -498,7 +505,11 @@ function createKhaChat() {
       function onEvent(event: KhaSseEvent) {
         if (turn !== generation || terminal) return;
         if (event.id !== undefined) lastEventId = event.id;
+        if (event.eventId && seenEventIds.has(event.eventId)) return;
+        if (event.eventId) seenEventIds.add(event.eventId);
         const data = event.data;
+        if (event.type === 'error') throw new Error(errorText(record(data.error)?.message ?? data.message ?? 'KHA 事件流错误'));
+        if (!submitted) return;
         if (submitted && event.type.startsWith('agent.')) observedActivity = true;
         if (event.type === 'session.status') {
           const status = data.status;
@@ -512,7 +523,7 @@ function createKhaChat() {
               || (status === 'idle' && record(data.stop_reason)?.type === 'end_turn')) {
               terminal = true;
               if (status === 'error') {
-                response.error = typeof data.message === 'string' ? data.message : 'KHA 会话执行失败';
+                response.error = errorText(typeof data.message === 'string' ? data.message : 'KHA 会话执行失败');
                 error.value = response.error;
               }
               controller.abort();
@@ -520,7 +531,7 @@ function createKhaChat() {
           }
         } else if (event.type === 'session.error') {
           const detail = record(data.error)?.message ?? data.message ?? data.error;
-          response.error = typeof detail === 'string' ? detail : 'KHA 会话执行失败';
+          response.error = errorText(typeof detail === 'string' ? detail : 'KHA 会话执行失败');
           error.value = response.error;
           sessionStatus.value = 'error';
           terminal = true;
@@ -571,10 +582,6 @@ function createKhaChat() {
         sending.value = false;
         activeController = undefined;
         activeArtifactController = undefined;
-        if (sessionStatus.value === 'error') {
-          sessionId.value = null;
-          lastEventId = undefined;
-        }
       }
     }
   }

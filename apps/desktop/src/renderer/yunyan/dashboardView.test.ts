@@ -6,18 +6,64 @@ import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import ResearchDashboardView from './components/ResearchDashboardView.vue';
 import OriginalPresetBoard from './components/OriginalPresetBoard.vue';
 import PresetWidgetFrame from './components/PresetWidgetFrame.vue';
+import ConversationWidgets from './components/ConversationWidgets.vue';
+import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 import { presetCatalog } from './presets/catalog';
 import { readPresetStorage } from './presets/storage';
 import { resetDashboardsForTest, useDashboards } from './composables/useDashboards';
 
 let app: App | undefined;
 let host: HTMLDivElement;
+const api = vi.hoisted(() => ({ readFile: vi.fn(), getMeta: vi.fn(), listCronTasks: vi.fn(), deleteCronTask: vi.fn() }));
+vi.mock('@moonshot-ai/app-client/client', async importOriginal => ({
+  ...await importOriginal<typeof import('@moonshot-ai/app-client/client')>(),
+  getClientApi: () => api,
+}));
 beforeEach(() => {
+  vi.resetAllMocks();
+  resetWorkModeForTest();
+  api.getMeta.mockResolvedValue({ capabilities: { cron_tasks: true } });
+  api.listCronTasks.mockResolvedValue({ schedulerEnabled: true, timezone: 'Asia/Shanghai', tasks: [{ id: 'daily', prompt: '更新行情', cron: '0 17 * * 1-5', recurring: true, nextFireAt: '2026-12-10T09:00:00Z', lastFiredAt: '2026-12-09T09:00:00Z' }] });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   resetDashboardsForTest();
+  resetWorkModeForTest();
   localStorage.clear();
   host = document.createElement('div');
   document.body.append(host);
+});
+
+it('shows interactive widgets inside their source conversation and opens the associated board', async () => {
+  const boards = useDashboards();
+  boards.addBoard('每日行情');
+  const widget = boards.addDashboard({ title: '行情', sourcePath: '/work/widget.html', sourceSessionId: 'source-session' });
+  api.readFile.mockResolvedValue({ content: '<html><body><button onclick="this.textContent=2">1</button></body></html>', encoding: 'utf-8' });
+  app = createApp(ConversationWidgets, { sessionId: 'source-session' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('iframe')).not.toBeNull());
+  expect(api.readFile).toHaveBeenCalledWith('source-session', { path: '/work/widget.html', length: 10_485_760 });
+  expect(host.querySelector('iframe')?.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(host.querySelector('iframe')?.srcdoc).toContain('onclick');
+  host.querySelector('button')!.click();
+  expect(boards.activeDashboardId.value).toBe(widget.id);
+  expect(useWorkMode().navTab.value).toBe('dashboard');
+});
+
+it('shows the widget source session schedule and routes data updates back to that session', async () => {
+  const boards = useDashboards();
+  boards.addBoard('每日行情');
+  boards.addDashboard({ title: '行情', sourcePath: '/work/widget.html', sourceSessionId: 'source-session' });
+  const taskPrompt = vi.fn();
+  app = createApp(ResearchDashboardView, { loadFileHtml: async () => '<html>行情</html>', onTaskPrompt: taskPrompt });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await nextTick();
+  host.querySelector<HTMLButtonElement>('[aria-label="查看关联任务：行情"]')!.click();
+  await vi.waitFor(() => expect(document.body.textContent).toContain('0 17 * * 1-5'));
+  expect(api.listCronTasks).toHaveBeenCalledWith('source-session', expect.any(Object));
+  expect(document.body.textContent).toContain('上次触发');
+  [...document.querySelectorAll('button')].find(button => button.textContent === '更新小组件')!.click();
+  expect(taskPrompt).toHaveBeenCalledExactlyOnceWith('source-session', expect.stringContaining('/work/widget.html'), true);
 });
 afterEach(() => {
   app?.unmount();

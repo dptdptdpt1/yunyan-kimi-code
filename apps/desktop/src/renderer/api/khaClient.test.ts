@@ -141,7 +141,7 @@ describe('KHA client HTTP contract', () => {
     fetchImpl.mockResolvedValue(Response.json({ items: [{ ...event, created_at: '2026-01-01' }], stream_cursor: '1679' }));
     await expect(client.listSessionEvents('session / 1', opts)).resolves.toEqual({ items: [event], streamCursor: '1679' });
     const [url, init] = fetchImpl.mock.calls[0]!;
-    expect(url).toBe(`https://example.test/v1/sessions/session%20%2F%201/events?limit=${opts?.limit ?? 100}`);
+    expect(url).toBe(`https://example.test/v1/sessions/session%20%2F%201/events?page_size=${opts?.limit ?? 100}`);
     expect(init?.method).toBe('GET');
     expect(new Headers(init?.headers).get('Authorization')).toBe('Bearer YOUR_API_KEY');
     expect(new Headers(init?.headers).get('kimi-api-version')).toBe('2026-09-01-beta');
@@ -318,6 +318,12 @@ describe('KHA client HTTP contract', () => {
 });
 
 describe('KHA incremental SSE', () => {
+  it('subscribes from now for a new stream without replaying prior errors', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValue(sseResponse([]));
+    await client.streamSessionEvents('s', { onEvent: vi.fn() });
+    expect(fetchImpl.mock.calls[0]?.[0]).toBe('https://example.test/v1/sessions/s/events/stream?cursor=now');
+  });
   it('keeps flat tool call IDs separate from stream IDs and honors an explicit SSE ID', () => {
     const events: KhaSseEvent[] = [];
     const parser = createKhaSseParser((event) => events.push(event), 'previous');
@@ -325,12 +331,12 @@ describe('KHA incremental SSE', () => {
     parser.push('id: frame-id\nevent: message\ndata: {"id":"envelope-id","type":"agent.message","data":{"text":"联通"}}\n\n');
     expect(events).toEqual([
       { id: 'previous', type: 'agent.tool_use', data: { id: 'call-1', name: 'search' } },
-      { id: 'frame-id', type: 'agent.message', data: { text: '联通' } },
+      { id: 'frame-id', eventId: 'envelope-id', type: 'agent.message', data: { text: '联通' } },
     ]);
     expect(parser.lastEventId).toBe('frame-id');
   });
 
-  it('unwraps live envelopes and uses their IDs when the SSE frame has no ID', async () => {
+  it('keeps business event IDs separate from the resume cursor when frames have no ID', async () => {
     const { client, fetchImpl } = fixture();
     const envelopes = [
       { id: '1', type: 'session.status', data: { status: 'running' } },
@@ -344,8 +350,8 @@ describe('KHA incremental SSE', () => {
     fetchImpl.mockResolvedValue(sseResponse(Array.from(new TextEncoder().encode(wire), (byte) => Uint8Array.of(byte))));
     const events: KhaSseEvent[] = [];
     await expect(client.streamSessionEvents('s', { lastEventId: 'previous', onEvent: (event) => events.push(event) }))
-      .resolves.toEqual({ lastEventId: '6' });
-    expect(events).toEqual(envelopes);
+      .resolves.toEqual({ lastEventId: 'previous' });
+    expect(events).toEqual(envelopes.map(({ id, ...event }) => ({ ...event, id: 'previous', eventId: id })));
   });
 
   it('parses multiline events across every byte boundary and returns the final event ID', async () => {
@@ -446,6 +452,60 @@ describe('KHA incremental SSE', () => {
   });
 });
 
+it('keeps a rate-limited conversation and ignores its replayed error when the user continues', async () => {
+  let source!: ReadableStreamDefaultController<Uint8Array>;
+  let round = 0;
+  const failure = { id: 'failed-event', type: 'session.error', data: { error_type: 'rate_limited', message: 'The model is rate limited. Please retry shortly.' } };
+  const fetchImpl = vi.fn<typeof fetch>(async input => {
+    const url = requestUrl(input);
+    if (url.endsWith('/sessions')) return Response.json(session);
+    if (new URL(url).pathname.endsWith('/events/stream')) {
+      return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    if (url.endsWith('/events')) {
+      round += 1;
+      source.enqueue(streamEvent('session.error', failure, 'cursor-error'));
+      if (round === 2) {
+        source.enqueue(streamEvent('session.status', { status: 'running' }, 'cursor-running'));
+        source.enqueue(streamEvent('agent.message', { text: '接着上文完成分析' }, 'cursor-answer'));
+        source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, 'cursor-done'));
+      }
+      return new Response(null, { status: 202 });
+    }
+    throw new Error(`Unexpected URL ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchImpl);
+  const chat = startChat();
+  chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+  chat.selectedAgentId.value = 'research';
+  await chat.sendMessage('先分析我的材料');
+  expect(chat.error.value).toContain('云端模型当前限流');
+  expect(chat.sessionId.value).toBe(session.id);
+  expect(round).toBe(1);
+  await chat.sendMessage('继续');
+  expect(chat.error.value).toBe('');
+  expect(chat.messages.value.at(-1)?.text).toBe('接着上文完成分析');
+  expect(chat.messages.value[0]?.text).toBe('先分析我的材料');
+  expect(fetchImpl.mock.calls.filter(([input]) => requestUrl(input).endsWith('/sessions'))).toHaveLength(1);
+  const streams = fetchImpl.mock.calls.filter(([input]) => new URL(requestUrl(input)).pathname.endsWith('/events/stream'));
+  expect(new Headers(streams[1]?.[1]?.headers).get('Last-Event-ID')).toBe('cursor-error');
+});
+
+it('loads every history page and preserves a failed response after reopening the conversation', async () => {
+  const fetchImpl = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json({ items: [{ id: 'user', type: 'user.message', data: { text: '分析材料' } }], next_page_token: 'next/page', stream_cursor: 'first' }))
+    .mockResolvedValueOnce(Response.json({ items: [{ id: 'error', type: 'session.error', data: { error_type: 'rate_limited', message: 'The model is rate limited.' } }], stream_cursor: 'last' }));
+  vi.stubGlobal('fetch', fetchImpl);
+  const chat = startChat();
+  chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+  chat.sessions.value = [{ id: session.id, title: '分析材料', agentId: 'research', status: 'idle', updatedAt: '' }];
+  await chat.selectSession(session.id);
+  expect(fetchImpl).toHaveBeenCalledTimes(2);
+  expect(requestUrl(fetchImpl.mock.calls[1]![0])).toContain('page_token=next%2Fpage');
+  expect(chat.messages.value.at(-1)?.error).toContain('云端模型当前限流');
+  expect(chat.sessionId.value).toBe(session.id);
+});
+
 describe('KHA chat state', () => {
   it.each(['live', 'history'])('reads hosted tool envelopes and matches parallel results by ID in %s events', async (mode) => {
     const events = [
@@ -461,8 +521,8 @@ describe('KHA chat state', () => {
     vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
       const url = requestUrl(input);
       if (url.endsWith('/sessions')) return Response.json(session);
-      if (url.endsWith('/events?limit=100')) return Response.json({ items: [{ type: 'user.message', data: { content: [{ type: 'text', text: '研究公司' }] } }, ...events], stream_cursor: '7' });
-      if (url.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (url.endsWith('/events?page_size=100')) return Response.json({ items: [{ type: 'user.message', data: { content: [{ type: 'text', text: '研究公司' }] } }, ...events], stream_cursor: '7' });
+      if (new URL(url).pathname.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
       if (url.endsWith('/events')) {
         for (const [index, event] of events.entries()) source.enqueue(new TextEncoder().encode(`data: ${JSON.stringify({ id: String(index), ...event })}\n\n`));
         return new Response(null, { status: 202 });
@@ -530,8 +590,8 @@ describe('KHA chat state', () => {
     let source!: ReadableStreamDefaultController<Uint8Array>;
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = requestUrl(input);
-      if (url.endsWith('/events?limit=100')) return history.promise;
-      if (url.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (url.endsWith('/events?page_size=100')) return history.promise;
+      if (new URL(url).pathname.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
       if (url.endsWith('/events')) {
         source.enqueue(streamEvent('agent.message', { content: [{ type: 'text', text: '续聊回答' }] }, '1680'));
         source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, '1681'));
@@ -582,7 +642,7 @@ describe('KHA chat state', () => {
     await chat.sendMessage('继续');
     expect(chat.messages.value).toHaveLength(6);
     expect(chat.messages.value[5]?.text).toBe('续聊回答');
-    const streamRequest = fetchImpl.mock.calls.find(([url]) => requestUrl(url).endsWith('/events/stream'))!;
+    const streamRequest = fetchImpl.mock.calls.find(([url]) => new URL(requestUrl(url)).pathname.endsWith('/events/stream'))!;
     expect(new Headers(streamRequest[1]?.headers).get('Last-Event-ID')).toBe('1679');
     expect(fetchImpl.mock.calls.some(([url]) => requestUrl(url).endsWith('/sessions'))).toBe(false);
   });
@@ -692,7 +752,7 @@ describe('KHA chat state', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = requestUrl(input);
       if (url.endsWith('/sessions')) return Response.json(session);
-      if (url.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (new URL(url).pathname.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
       if (url.endsWith('/events')) {
         const events = [
           { type: 'session.status', data: { status: 'running' } },
@@ -814,11 +874,11 @@ describe('KHA chat state', () => {
       if (url.endsWith('/agents')) return Response.json({ items: agents });
       if (url.endsWith('/environments')) return Response.json({ items: [{ id: 'env-compatible', name: 'agent_toolset_20261101' }] });
       if (url.endsWith('/sessions')) return Response.json(session);
-      if (url.endsWith('/events/stream')) {
+      if (new URL(url).pathname.endsWith('/events/stream')) {
         openedRequest.resolve();
         return streamResponse.promise;
       }
-      if (url.endsWith('/events?limit=100')) return Response.json({ items: [
+      if (url.endsWith('/events?page_size=100')) return Response.json({ items: [
         { type: 'user.message', data: { text: '研究公司' } },
         { type: 'agent.message', data: { text: '研究结论' } },
       ], stream_cursor: '7' });
@@ -894,7 +954,7 @@ describe('KHA chat state', () => {
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
       const url = requestUrl(input);
       if (url.endsWith('/sessions')) return Response.json(session);
-      if (url.endsWith('/events/stream')) {
+      if (new URL(url).pathname.endsWith('/events/stream')) {
         return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), {
           headers: { 'Content-Type': 'text/event-stream' },
         });
@@ -919,7 +979,7 @@ describe('KHA chat state', () => {
     expect(chat.messages.value[3]?.text).toBe('answer-2');
     expect(chat.error.value).toBe('');
     expect(fetchImpl.mock.calls.filter(([url]) => requestUrl(url).endsWith('/sessions'))).toHaveLength(1);
-    const streams = fetchImpl.mock.calls.filter(([url]) => requestUrl(url).endsWith('/events/stream'));
+    const streams = fetchImpl.mock.calls.filter(([url]) => new URL(requestUrl(url)).pathname.endsWith('/events/stream'));
     expect(new Headers(streams[1]?.[1]?.headers).get('Last-Event-ID')).toBe('end-1');
   });
 

@@ -27,6 +27,15 @@ export function useDashboardTasks() {
     try {
       const board = boards.boardTabs.value.find(item => item.id === request.boardId);
       if (!board) throw new Error('目标看板已被删除');
+      const existing = boards.tasks.value.find(task => task.boardId === board.id && task.sessionId === client.activeSessionId.value)
+        ?? boards.tasks.value.findLast(task => task.boardId === board.id);
+      if (existing) {
+        const prompt = `${request.prompt}\n\n继续完成「${board.name}」中的小组件，保留已有交互和已确认的数据来源，输出到同一文件：${existing.sourcePath}。文件尚不存在时直接创建父目录和独立 HTML，无需搜索会话记录或外部看板；文件已存在时更新原文件，不要重复创建组件。使用内联 CSS 和脚本，不引用外部脚本或 CDN；缺失数据明确标注。需要定时更新时使用应用提供的定时任务工具，仍更新此文件。`;
+        persistComposerDraftSnapshot(existing.sessionId, prompt);
+        await client.selectSession(existing.sessionId);
+        if (client.activeSessionId.value !== existing.sessionId) throw new Error('看板会话未打开，请从看板继续任务');
+        return { sessionId: existing.sessionId, prompt };
+      }
       const currentSessionId = client.activeSessionId.value;
       const currentWorkspaceId = client.activeWorkspaceId.value;
       const target = await workspace.resolveWorkspace(() => client.activeSessionId.value === currentSessionId && client.activeWorkspaceId.value === currentWorkspaceId);
@@ -71,6 +80,8 @@ export function useDashboardTasks() {
       }
       const board = boards.boardTabs.value.find(item => item.id === task.boardId);
       if (!board || !boards.tasks.value.includes(task)) return;
+      const title = new DOMParser().parseFromString(file.content, 'text/html').title.trim();
+      if (!task.published && title) task.title = title;
       boards.addDashboard({ title: task.title, sourcePath: task.sourcePath, sourceSessionId: task.sessionId, sourceVersion: file.etag, boardName: board.name, tags: ['会话产物'], select: false });
       task.published = true;
       task.error = undefined;

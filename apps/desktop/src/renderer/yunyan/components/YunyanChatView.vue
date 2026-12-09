@@ -110,8 +110,7 @@ function onKeydown(event: KeyboardEvent) {
 async function retry() {
   const prompt = lastPrompt.value;
   if (!prompt || sending.value) return;
-  startNewSession();
-  await sendMessage(prompt);
+  await sendMessage(sessionId.value ? '请从刚才中断的位置继续完成任务。' : prompt);
 }
 
 async function openArtifact(artifact: KhaArtifact, preview: boolean) {
@@ -217,7 +216,7 @@ watch(configRevision, () => {
     </div>
     <div v-else-if="error" class="error-banner" role="alert">
       <span>{{ error }}</span>
-      <Button v-if="lastPrompt" variant="ghost" size="sm" :disabled="sending" @click="retry">新会话重试</Button>
+      <Button v-if="lastPrompt" variant="ghost" size="sm" :disabled="sending" @click="retry">{{ sessionId ? '继续当前对话' : '新会话重试' }}</Button>
       <Button v-else-if="apiKey" variant="ghost" size="sm" :loading="loadingAgents" @click="refreshAgents">重新加载 Agents</Button>
     </div>
 

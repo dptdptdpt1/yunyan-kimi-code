@@ -181,6 +181,7 @@ defineSlots<{
   'assistant-leading'?: (props: { turn: ChatTurn; index: number }) => unknown;
   'assistant-reply-actions'?: (props: { turn: ChatTurn | undefined }) => unknown;
   'assistant-reply-status'?: (props: { turn: ChatTurn | undefined }) => unknown;
+  'assistant-artifacts'?: (props: { turn: ChatTurn }) => unknown;
 }>();
 
 const topSentinelRef = ref<HTMLElement | null>(null);
@@ -1693,6 +1694,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
           <NotificationCard v-else-if="blk.kind === 'notification'" :data-block-key="renderBlockKey(blk, bi)" :items="blk.items" />
           <template v-if="blk.kind === 'thinking' || blk.kind === 'text' || blk.kind === 'tool'"><RequestDebugRow v-for="(debug, di) in blk.debug ?? []" :key="di" :debug="debug" /></template>
         </template></BlockList>
+        <slot v-if="isAssistantRunEnd(ti)" name="assistant-artifacts" :turn="turn" />
         <BrowserSources
           v-if="!inspector && turn.id !== streamingTurnId && isAssistantRunEnd(ti)"
           :turns="stableAssistantRun(ti)"

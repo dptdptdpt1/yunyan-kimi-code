@@ -21,6 +21,7 @@ import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTrans
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import { useWorkMode } from '../../yunyan/composables/useWorkMode';
 import YunyanFinanceHome from '../../yunyan/components/YunyanFinanceHome.vue';
+import ConversationWidgets from '../../yunyan/components/ConversationWidgets.vue';
 import WorkspaceHome from './WorkspaceHome.vue';
 import { WorkspaceRecentSessions } from '@moonshot-ai/app-components';
 import { ConversationToc, type ConversationTocItem } from '@moonshot-ai/app-components';
@@ -77,6 +78,8 @@ const props = defineProps<{
   rightPanelOpen?: boolean;
   artifactsOpen?: boolean;
   artifactsCount?: number;
+  dashboardTitle?: string;
+  dashboardOpen?: boolean;
   enabledPluginLabels?: readonly string[];
   khaConnected?: boolean;
   mainView?: 'chat' | 'sessionAdmin';
@@ -108,6 +111,8 @@ const emit = defineEmits<{
   showTabs: [];
   togglePin: [id: string];
   toggleArtifacts: [];
+  toggleDashboard: [];
+  workspaceTrustRejected: [];
   launchKhaAgent: [agentId: string, prompt?: string];
 }>();
 
@@ -208,6 +213,7 @@ const {
 });
 
 function onRejectTrust(): void {
+  emit('workspaceTrustRejected');
   trustGateOpen.value = false;
   if (isEmptyDraft.value) rejectTrust();
 }
@@ -865,11 +871,12 @@ const showEmptyToggles = computed(
   () => !props.mobile && turns.value.length === 0 && !sessionLoading.value,
 );
 
-defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
+defineExpose({ canSubmitPrompt: gateSubmit, applyDraftPrompt, loadComposerForEdit, insertComposerQuote, insertComposerPathMention, insertScreenshotAnnotation, addComposerFiles, hasInsertableComposer, isComposerEmpty, clearComposerAfterDispatch, focusComposer, openModelMenu: (targetSid?: string) => (dockedComposerRef.value ?? emptyComposerRef.value)?.openModelMenu?.(targetSid), notifyUndone, selectAllRegion, focusGoal, closeDockPanel, composerPopupOpen });
 </script>
 
 <template>
   <section ref="conversationRootRef" class="con" :class="{ mobile, 'office-conversation': !engineeringMode, 'office-home': !engineeringMode && turns.length === 0 && !sessionLoading }">
+    <button v-if="dashboardTitle && !engineeringMode" type="button" class="conversation-board-link" :aria-pressed="dashboardOpen" @click="emit('toggleDashboard')"><Icon name="board" size="sm" />{{ dashboardTitle }}<span>{{ dashboardOpen ? '收起看板' : '查看看板' }}</span></button>
     <ChatHeader
       v-if="!mobile && !(turns.length === 0 && !sessionLoading)"
       :artifacts-open="artifactsOpen"
@@ -1099,6 +1106,9 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
               <template v-if="supportsReplyFeedback" #assistant-reply-status="{ turn }">
                 <TurnFeedbackStatus :target="feedbackTurnTarget(sessionId, turn)" />
               </template>
+              <template v-if="!engineeringMode && sessionId" #assistant-artifacts="{ turn }">
+                <ConversationWidgets v-if="turn.id === turns.findLast(item => item.role === 'assistant')?.id" :session-id="sessionId" />
+              </template>
             </ChatPane>
             </ErrorBoundary>
           </template>
@@ -1203,6 +1213,8 @@ defineExpose({ applyDraftPrompt, loadComposerForEdit, insertComposerQuote, inser
 <style scoped src="@moonshot-ai/app-components/chip-trigger.css"></style>
 <style scoped src="../../yunyan/components/work-conversation.css"></style>
 <style scoped>
+.conversation-board-link { display: flex; flex: none; align-items: center; gap: 8px; padding: 8px 16px; border: 0; border-bottom: 1px solid var(--color-line); background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 13px; text-align: left; cursor: pointer; }
+.conversation-board-link span { margin-left: auto; color: var(--color-text-muted); }
 .con {
   --read-max: 760px;
   display: flex;
