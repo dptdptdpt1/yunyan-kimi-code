@@ -51,7 +51,7 @@ Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保�
 - 上述升级测试把生产 GitCode 请求重定向到暂存的原始发布文件，因此只能证明安装流程，不能证明真实 GitCode 请求成功。
 - [国内镜像校验与发布](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48240961031)：15 个附件通过完整匿名下载及摘要、大小校验，两个通道清单均指向 1.6.1。三个安装包另做了本机完整下载校验。
 - 首次源码同步经 GitCode Pull mirror 完成后关闭该同步开关。后续源码由工作流推送。本次 GitHub runner 向 GitCode 上传大文件过慢，中止后由本机补传，最后工作流校验并发布。**尚未完成大文件无人值守上传验收，不能保证以后无需人工介入。**
-- 发布后发现正式 1.6.1 的检查更新失败：更新库在清单地址追加 `?noCache=…`，GitCode 返回 404；相同地址不带查询参数返回 200，Mac 和 Windows 清单均复现。源码修复改为无查询参数请求，并使用 `Cache-Control: no-cache` 和 `Pragma: no-cache` 请求头。**已发布的 1.6.1 安装包仍含此问题；源码修复不等于已安装应用修复，需另行发布并手动安装修正版。** 后续验收必须包含未经重定向的正式下载源检查。修复源码已在 Mac 上通过真实 Electron 更新检查，两种平台清单均正确返回最新版 1.6.1；未重跑修正版安装包及 Windows 实机验收。
+- 发布后发现正式 1.6.1 的检查更新失败：更新库在清单地址追加 `?noCache=…`，GitCode 返回 404；相同地址不带查询参数返回 200，Mac 和 Windows 清单均复现。源码修复改为无查询参数请求，并使用 `Cache-Control: no-cache` 和 `Pragma: no-cache` 请求头。**已发布的 1.6.1 安装包仍含此问题；源码修复不等于已安装应用修复，需另行发布并手动安装修正版。** 后续验收必须包含未经重定向的正式下载源检查。修复源码已在 Mac 上通过真实 Electron 更新检查，两种平台清单均正确返回最新版 1.6.1；当时未重跑修正版安装包及 Windows 实机验收；后续结果见下方 v1.6.2 记录。
 
 安装包 SHA-256：
 
@@ -62,6 +62,24 @@ Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保�
 | [Windows x64](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/YunyanWork-1.6.1-win-x64.exe) | `97f88198b284460461c6c4d795efb9f48d684704ab340a8c9fa561509f63e29e` |
 
 流水线产物包含验收报告、应用日志和三阶段截图，有保留期限；发布维护者应保存下载副本。不要将原始用户日志或凭证提交到公开仓库。
+
+## v1.6.2 修正版验收（2026-12-09）
+
+发布提交为 `5db7b3cde3834da40c2e3250dc96bc0f3d813f02`。[GitHub Release](https://github.com/dptdptdpt1/yunyan-kimi-code/releases/tag/v1.6.2) 和 [GitCode Release](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/v1.6.2) 已发布。**1.6.1 用户需下载对应安装包覆盖安装一次，修复检查更新失败；以后仍通过应用内下载和“重启更新”升级。**
+
+- [构建与升级验收](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48244985802)：macOS arm64、macOS x64、Windows x64 均完成真实安装包从 1.6.1 到 1.6.2 的下载、按钮切换、安装、自动重启和启动完成检查，并验证同一数据目录中的主题、引导状态及测试标记保留。未验证完整真实用户历史迁移。
+- 升级下载使用暂存的原始发布文件；升级完成后，在各平台的新进程中额外检查真实 GitCode 通道，不重定向请求。三个平台均成功返回 `latest`，请求 URL 不含 `noCache` 查询参数。该检查发生在通道仍为 1.6.1 时，验证的是实际网络连通性和新版客户端不会降级。
+- [国内镜像校验与发布，第 2 次执行](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48246506189/attempts/2)：15 个附件全部通过完整匿名下载、摘要及大小校验，随后两个通道清单切换为 1.6.2，版本标记为 Latest。该校验及发布步骤耗时约 119 秒。三个安装包随后在本机完整匿名下载，SHA-256 与大小均匹配。
+- 本次首轮自动同步已完成源码、标签和小文件；大文件阶段在约 6 分半时被主动取消，没有等到上传成功或超时结论。大文件由本机补传后完成上述校验，因此此发布结果本身不能证明大文件已实现无人值守上传。正式工作流继续使用 GitHub → GitCode 直接同步。
+- [大文件直传专项验收](https://github.com/dptdptdpt1/yunyan-kimi-code/actions/runs/48249901946)：GitHub Ubuntu runner 使用正式上传路径上传 317,843,968 字节（约 303 MiB）的原始源码包，在 1200.0 秒时以 `TimeoutError` 失败，未进入回读校验。测试结束后确认没有残留测试附件，两个客户端清单仍为 1.6.2。小文件自动上传和 GitCode → GitHub 完整下载已通过，但大文件 GitHub → GitCode 直传未通过。此日志不含已发送字节数，尚不能区分低吞吐、连接停滞或等待服务端响应；未增加自动重试、延长超时或改成本机同步。
+
+安装包 SHA-256：
+
+| 安装包 | SHA-256 |
+| --- | --- |
+| [Mac Apple Silicon](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.2/YunyanWork-1.6.2-mac-arm64.dmg) | `1163419c5c25898a86cd48538254ace7a15c742768bea6d1e60b81987d817926` |
+| [Mac Intel](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.2/YunyanWork-1.6.2-mac-x64.dmg) | `2fe094850a86750983722cb79d53ce923644b25e9a0eb21d3f800fe19a766eb3` |
+| [Windows x64](https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.2/YunyanWork-1.6.2-win-x64.exe) | `0fab5faa78516a00cf5e31003bcd8cc4306ac40627cfc883ad653abaa3075ba8` |
 
 ## 资源来源
 
