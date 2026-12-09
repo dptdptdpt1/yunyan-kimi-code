@@ -3,6 +3,10 @@ name: Yunyan desktop release
 on:
   workflow_dispatch:
     inputs:
+      build-only:
+        description: Build and verify installers without creating a release
+        type: boolean
+        default: false
       notes-zh:
         description: Chinese release notes
         required: true
@@ -29,35 +33,13 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version-file: .nvmrc
-      - name: Validate release version and signing configuration
+      - name: Validate release version
         id: version
-        env:
-          APPLE_CERTIFICATE_P12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-          APPLE_NOTARIZATION_KEY_P8: ${{ secrets.APPLE_NOTARIZATION_KEY_P8 }}
-          APPLE_NOTARIZATION_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
-          APPLE_NOTARIZATION_ISSUER_ID: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
-          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
-          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
-          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
-          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
         run: |
           node --input-type=module <<'NODE'
           import fs from 'node:fs';
           const version = JSON.parse(fs.readFileSync('apps/desktop/package.json', 'utf8')).version;
           if (!/^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/.test(version)) throw new Error('A stable desktop version is required');
-          for (const key of ['APPLE_CERTIFICATE_P12', 'APPLE_CERTIFICATE_PASSWORD', 'APPLE_NOTARIZATION_KEY_P8', 'APPLE_NOTARIZATION_KEY_ID', 'APPLE_NOTARIZATION_ISSUER_ID']) {
-            if (!process.env[key]) throw new Error(`Missing repository secret: ${key}`);
-          }
-          for (const key of ['AZURE_TENANT_ID', 'AZURE_CLIENT_ID', 'AZURE_CLIENT_SECRET']) {
-            if (!process.env[key]) throw new Error(`Missing repository secret: ${key}`);
-          }
-          for (const key of ['AZURE_TRUSTED_SIGNING_ENDPOINT', 'AZURE_TRUSTED_SIGNING_ACCOUNT_NAME', 'AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME', 'AZURE_TRUSTED_SIGNING_PUBLISHER_NAME']) {
-            if (!process.env[key]) throw new Error(`Missing repository variable: ${key}`);
-          }
           fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\n`);
           NODE
       - name: Reject an existing version tag
@@ -93,40 +75,23 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - uses: ./.github/actions/macos-keychain-setup
-        with:
-          certificate-p12: ${{ secrets.APPLE_CERTIFICATE_P12 }}
-          certificate-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
-      - name: Prepare signing and notarization
+      - name: Build ad-hoc signed Yunyan Work installers
         env:
-          APPLE_NOTARIZATION_KEY_P8: ${{ secrets.APPLE_NOTARIZATION_KEY_P8 }}
-        run: |
-          name="${APPLE_SIGNING_IDENTITY#Developer ID Application: }"
-          echo "CSC_NAME=$name" >> "$GITHUB_ENV"
-          key_path="$RUNNER_TEMP/notary-AuthKey.p8"
-          printf '%s' "$APPLE_NOTARIZATION_KEY_P8" | base64 -d > "$key_path"
-          echo "APPLE_API_KEY=$key_path" >> "$GITHUB_ENV"
-      - name: Build signed Yunyan Work installers
-        env:
-          CSC_KEYCHAIN: ${{ env.APPLE_KEYCHAIN_PATH }}
-          CSC_IDENTITY_AUTO_DISCOVERY: 'true'
-          KIMI_DESKTOP_NOTARIZE: 'true'
-          APPLE_API_KEY_ID: ${{ secrets.APPLE_NOTARIZATION_KEY_ID }}
-          APPLE_API_ISSUER: ${{ secrets.APPLE_NOTARIZATION_ISSUER_ID }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          KIMI_DESKTOP_NOTARIZE: 'false'
         run: >-
           pnpm --filter kimi-code-app run dist --mac --${{ matrix.arch }} --publish never
           --config.appId=com.yunyan.work.desktop
           --config.productName="Yunyan Work"
+          --config.mac.identity=-
           --config.mac.artifactName='YunyanWork-${version}-${os}-${arch}.${ext}'
-      - name: Verify signed installers and prepare update metadata
+      - name: Verify ad-hoc installers and prepare update metadata
         env:
           BUILD_ARCH: ${{ matrix.arch }}
         run: |
-          bash scripts/verify-macos-installers.sh apps/desktop/dist-app
+          bash scripts/verify-macos-installers.sh apps/desktop/dist-app ad-hoc
           node scripts/set-mac-update-minimum-system-version.mjs apps/desktop/dist-app
           mv apps/desktop/dist-app/latest-mac.yml "apps/desktop/dist-app/latest-mac-${BUILD_ARCH}.yml"
-      - uses: ./.github/actions/macos-keychain-cleanup
-        if: always()
       - uses: actions/upload-artifact@v7
         with:
           name: yunyan-macos-${{ matrix.arch }}
@@ -149,24 +114,17 @@ jobs:
           node-version-file: .nvmrc
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build signed Windows x64 installer
+      - name: Build Windows x64 installer without a signing certificate
         shell: pwsh
         env:
-          KIMI_DESKTOP_AZURE_TRUSTED_SIGNING: 'true'
-          AZURE_TRUSTED_SIGNING_ENDPOINT: ${{ vars.AZURE_TRUSTED_SIGNING_ENDPOINT }}
-          AZURE_TRUSTED_SIGNING_ACCOUNT_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_ACCOUNT_NAME }}
-          AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME }}
-          AZURE_TRUSTED_SIGNING_PUBLISHER_NAME: ${{ vars.AZURE_TRUSTED_SIGNING_PUBLISHER_NAME }}
-          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
-          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
-          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          KIMI_DESKTOP_AZURE_TRUSTED_SIGNING: 'false'
         run: >-
           pnpm --filter kimi-code-app run dist --win --x64 --publish never
           --config.appId=com.yunyan.work.desktop
           --config.productName="Yunyan Work"
-          --config.forceCodeSigning=true
+          --config.forceCodeSigning=false
           --config.win.artifactName='YunyanWork-${version}-${os}-${arch}.${ext}'
-          --config.win.azureSignOptions.publisherName="$env:AZURE_TRUSTED_SIGNING_PUBLISHER_NAME"
       - name: Verify Windows installer and bundled runtime
         shell: pwsh
         run: |
@@ -175,10 +133,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $installers = @(Get-ChildItem 'apps/desktop/dist-app/YunyanWork-*-win-x64.exe')
           if ($installers.Count -ne 1) { throw 'Expected one Windows x64 installer' }
-          $executables = @($installers) + @(Get-ChildItem 'apps/desktop/dist-app/win-unpacked' -Recurse -Filter *.exe)
-          foreach ($file in $executables) {
-            $signature = Get-AuthenticodeSignature -LiteralPath $file.FullName
-            if ($signature.Status -ne 'Valid') { throw "Signature verification failed: $($file.Name): $($signature.Status)" }
+          $app = 'apps/desktop/dist-app/win-unpacked/Yunyan Work.exe'
+          if (!(Test-Path $app)) { throw 'Missing Windows application executable' }
+          foreach ($file in @($installers[0].FullName, $app)) {
+            if ((Get-Item $file).Length -eq 0) { throw "Empty executable: $file" }
+            $signature = Get-AuthenticodeSignature -LiteralPath $file
+            if ($signature.Status -ne 'NotSigned') { throw "Expected an unsigned build: $file : $($signature.Status)" }
           }
           if (!(Test-Path 'apps/desktop/dist-app/latest.yml')) { throw 'Missing Windows update manifest' }
       - name: Bundle corresponding Windows Bash sources
@@ -194,6 +154,7 @@ jobs:
             apps/desktop/dist-app/Windows-Bash-Sources.tar
 
   draft:
+    if: ${{ !inputs.build-only }}
     needs: [prepare, build, build-windows]
     runs-on: ubuntu-latest
     permissions:

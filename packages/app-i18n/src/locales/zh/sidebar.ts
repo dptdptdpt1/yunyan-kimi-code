@@ -110,6 +110,8 @@ export default {
   updateDone: '重启并更新',
   updateFailed: '下载失败',
   updateRetry: '重试',
+  updateManualDownload: '下载新版',
+  updateManualHint: '从 GitCode 国内镜像下载对应安装包。下载完成后退出应用，手动安装新版；不会自动安装或重启。',
   updateDownloadNow: '下载并更新',
   updateSkip: '本次跳过',
   updateRestartNow: '立即重启',

@@ -322,3 +322,17 @@ describe('auto-download mode', () => {
     expect(tracker.autoDownload.value).toBe(false);
   });
 });
+
+
+it('hides automatic installation controls for manual updates while preserving downloads', async () => {
+  const { bridge, emit } = fakeBridge({ state: 'idle', manualInstall: true });
+  const tracker = createUpdateTracker(bridge);
+  await flush();
+  expect(tracker.canToggleAutoDownload).toBe(false);
+  tracker.setAutoDownload(true, 'settings');
+  expect(bridge.setUpdateAutoDownload).not.toHaveBeenCalled();
+  emit({ state: 'available', version: '1.6.1', manualInstall: true });
+  tracker.download();
+  expect(bridge.downloadUpdate).toHaveBeenCalledOnce();
+  expect(tracker.status.value.state).toBe('available');
+});

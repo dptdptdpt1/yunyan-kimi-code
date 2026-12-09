@@ -4,33 +4,23 @@ This is an independent adaptation of Kimi Code, not an official Moonshot AI dist
 
 ## Setup
 
-Configure these repository Actions secrets:
+This workflow does not require an Apple developer certificate, notarization credentials, or a Windows signing service. macOS uses a local ad-hoc signature; Windows installers are unsigned. These do not provide a verified publisher identity, and first installation may be blocked or require confirmation by the operating system. On macOS, review the app in System Settings → Privacy & Security; managed computers may prohibit installation.
 
-| Secret | Value |
-| --- | --- |
-| `APPLE_CERTIFICATE_P12` | Base64-encoded Developer ID Application certificate and private key exported as P12 |
-| `APPLE_CERTIFICATE_PASSWORD` | P12 export password |
-| `APPLE_NOTARIZATION_KEY_P8` | Base64-encoded App Store Connect API private key |
-| `APPLE_NOTARIZATION_KEY_ID` | Notarization API key ID |
-| `APPLE_NOTARIZATION_ISSUER_ID` | Notarization API issuer ID |
-
-Keep credentials in GitHub Secrets, never in the repository. Missing signing configuration fails the workflow rather than producing unsigned updates.
-
-Windows uses the repository's existing Azure Artifact Signing integration. Configure repository Secrets `AZURE_TENANT_ID`, `AZURE_CLIENT_ID`, and `AZURE_CLIENT_SECRET`, plus Actions Variables `AZURE_TRUSTED_SIGNING_ENDPOINT`, `AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`, `AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`, and `AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`. The publisher must match your signing certificate; the workflow overrides the upstream publisher identity. Windows update signature verification remains enabled.
+GitCode mirroring requires only the repository's `GITCODE_TOKEN` secret. The app never receives this token.
 
 ## Publish
 
 1. Increase the stable version in `apps/desktop/package.json`. The `v<version>` tag must not already exist.
 2. Commit and push validated code. The workflow must be present on the default branch before it can be dispatched from Actions.
-3. Run **Yunyan desktop release** against the intended branch and enter Chinese and English release notes.
-4. The workflow builds signed, notarized Apple Silicon and Intel DMG/ZIP installers plus a signed Windows x64 NSIS EXE. It verifies signatures, bundles corresponding Windows Bash sources, merges `latest-mac.yml`, and creates a draft Release including Windows `latest.yml` and all installers.
+3. Run **Yunyan desktop release** against the intended branch and enter Chinese and English release notes. Select `build-only` to build and verify artifacts without creating a Release.
+4. The workflow builds ad-hoc signed Apple Silicon and Intel DMG/ZIP installers plus an unsigned Windows x64 NSIS EXE. It checks macOS bundle integrity, Windows executable presence and Bash runtime, bundles corresponding Bash sources, merges `latest-mac.yml`, and creates a draft Release including Windows `latest.yml` and all installers unless `build-only` was selected.
 5. Review the draft, source commit, and installers. Test installation and upgrading from an older version on a test machine, then publish the Release as Latest. Drafts are not offered as updates.
 
 Installers use the name **Yunyan Work** and bundle identifier `com.yunyan.work.desktop`, separate from the official Kimi Code application. Development and packaged apps may use different Electron configuration directories; this workflow does not migrate development data.
 
 ## Update behavior
 
-Packaged clients use the built-in GitCode mirror without a source selector or user configuration. macOS reads `latest-mac.yml`; Windows reads `latest.yml`. The existing Electron download/install flow is retained. Release notes come from `changelog.zh.md` and `changelog.en.md` on the same source and version tag. Updates no longer use GitHub downloads, the upstream CDN, or KAP's `update_channel` setting. Stable and Canary installations stay on their respective channels and cannot downgrade. Development and Preview builds do not check for updates.
+Packaged clients use the built-in GitCode mirror without a source selector or user configuration. macOS reads `latest-mac.yml`; Windows reads `latest.yml`. The update dialog opens the matching GitCode installer in the default browser. After downloading, quit the app and install the new version manually over the existing installation. Background download, installation on quit, and automatic restart are disabled; saved auto-download preferences do not enable them. Browser download progress is not displayed as in-app installation progress. Release notes come from `changelog.zh.md` and `changelog.en.md` on the same source and version tag. Updates no longer use GitHub downloads, the upstream CDN, or KAP's `update_channel` setting. Stable and Canary installations stay on their respective channels and cannot downgrade. Development and Preview builds do not check for updates.
 
 This workflow publishes macOS Apple Silicon, macOS Intel, and Windows x64 stable releases. Linux, Windows ARM64, and Canary packages are not integrated here. Missing metadata and connection failures are reported as check errors, without switching sources or claiming the app is up to date. Checks may fail before the first published installer exists.
 

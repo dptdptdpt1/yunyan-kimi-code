@@ -4,33 +4,23 @@
 
 ## 发布前准备
 
-在仓库 Settings → Secrets and variables → Actions 配置：
+本工作流不需要 Apple 开发者证书、公证凭证或 Windows 签名服务。macOS 使用本地 ad-hoc 签名，Windows 安装器不签名；它们不能证明发布者身份，首次安装可能被系统拦截或要求确认。macOS 可在系统设置 → 隐私与安全中查看应用提示；受管理电脑可能禁止安装。
 
-| Secret | 内容 |
-| --- | --- |
-| `APPLE_CERTIFICATE_P12` | Developer ID Application 证书及私钥导出的 P12，使用 Base64 编码 |
-| `APPLE_CERTIFICATE_PASSWORD` | P12 导出密码 |
-| `APPLE_NOTARIZATION_KEY_P8` | App Store Connect API 的 P8 私钥，使用 Base64 编码 |
-| `APPLE_NOTARIZATION_KEY_ID` | 公证 API Key ID |
-| `APPLE_NOTARIZATION_ISSUER_ID` | 公证 API Issuer ID |
-
-Windows 复用项目现有 Azure Artifact Signing 签名方案。另需配置以下仓库 Secrets：`AZURE_TENANT_ID`、`AZURE_CLIENT_ID`、`AZURE_CLIENT_SECRET`；在 Actions Variables 配置 `AZURE_TRUSTED_SIGNING_ENDPOINT`、`AZURE_TRUSTED_SIGNING_ACCOUNT_NAME`、`AZURE_TRUSTED_SIGNING_CERTIFICATE_PROFILE_NAME`、`AZURE_TRUSTED_SIGNING_PUBLISHER_NAME`。发布者名称必须匹配自己的签名证书；工作流覆盖上游默认发布者，不使用上游身份。Windows 安装升级会保留签名验证。
-
-密钥只存 GitHub Secrets，不提交到仓库。没有签名配置时，工作流会明确失败，不会发布未签名的更新包。
+国内镜像只需仓库中已有的 `GITCODE_TOKEN` Secret，客户端不会获得这个令牌。
 
 ## 发布一个版本
 
 1. 更新 `apps/desktop/package.json` 的稳定版本号；必须高于上一版，且 `v<版本号>` 标签尚不存在。
 2. 提交、推送经过验证的代码。工作流文件需要先进入默认分支，才能从 Actions 页面手动运行。
-3. 运行 **Yunyan desktop release**，选择要发布的分支，填写中英文更新说明。
-4. 工作流构建 Apple Silicon 和 Intel 的 DMG、ZIP，以及 Windows x64 的 NSIS EXE。macOS 完成签名、公证检查；Windows 验证安装器和运行时的 Authenticode 签名并附带 Bash 对应源码。合并 `latest-mac.yml`，连同 Windows `latest.yml` 创建完整草稿 Release。
+3. 运行 **Yunyan desktop release**，选择要发布的分支，填写中英文更新说明。勾选 `build-only` 时只构建、检查并上传构建产物，不创建 Release。
+4. 工作流构建 Apple Silicon 和 Intel 的 ad-hoc 签名 DMG、ZIP，以及未签名的 Windows x64 NSIS EXE。检查 macOS 应用包完整性、Windows 可执行文件及 Bash 运行时，并附带 Bash 对应源码。合并 `latest-mac.yml`，连同 Windows `latest.yml` 创建完整草稿 Release；`build-only` 模式不创建草稿。
 5. 检查草稿中的安装包、更新说明和源代码提交；在测试机器完成安装及旧版升级验收后，将 Release 发布并设为 Latest。草稿不会触发客户端更新。
 
 安装包名称为 **Yunyan Work**，应用标识为 `com.yunyan.work.desktop`，不会覆盖官方 Kimi Code 应用。开发运行与正式安装包可能使用不同的 Electron 配置目录；本流程不自动迁移开发环境数据。
 
 ## 客户端更新行为
 
-正式版统一使用内置 GitCode 国内镜像，无需选择或配置更新源。macOS 读取 `latest-mac.yml`，Windows 读取 `latest.yml`，下载对应安装包后使用现有 Electron 更新流程安装；更新说明读取同一来源、同一版本标签下的 `changelog.zh.md` 和 `changelog.en.md`。不再使用 GitHub 下载源、上游 CDN 或 KAP 的 `update_channel`。稳定版与 Canary 按安装版本隔离，禁止降级；开发版和 Preview 不检查更新。
+正式版统一使用内置 GitCode 国内镜像，无需选择或配置更新源。macOS 读取 `latest-mac.yml`，Windows 读取 `latest.yml`，更新弹窗通过默认浏览器打开匹配架构的 GitCode 安装包。下载后退出应用，手动覆盖安装新版。后台下载、退出时安装和自动重启均关闭；旧版保存的自动下载偏好不会重新启用它们。浏览器下载进度不会被显示为应用内安装进度。更新说明读取同一来源、同一版本标签下的 `changelog.zh.md` 和 `changelog.en.md`。不再使用 GitHub 下载源、上游 CDN 或 KAP 的 `update_channel`。稳定版与 Canary 按安装版本隔离，禁止降级；开发版和 Preview 不检查更新。
 
 本工作流发布 macOS Apple Silicon、macOS Intel 和 Windows x64 稳定版。Linux、Windows ARM64 和 Canary 的安装包尚未接入这条发布流水线。所选通道没有清单或连接失败时会显示检查错误，不会自动换源，也不会误报为最新版。首次安装包发布前，检查更新可能报错。
 

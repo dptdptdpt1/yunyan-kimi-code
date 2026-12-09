@@ -3,6 +3,11 @@ set -euo pipefail
 shopt -s nullglob
 
 dist_dir="${1:?Installer directory is required}"
+mode="${2:-developer-id}"
+if [ "$mode" != developer-id ] && [ "$mode" != ad-hoc ]; then
+  echo 'Expected developer-id or ad-hoc verification mode' >&2
+  exit 1
+fi
 dmgs=("$dist_dir"/*.dmg)
 zips=("$dist_dir"/*.zip)
 if [ "${#dmgs[@]}" -ne 1 ] || [ "${#zips[@]}" -ne 1 ]; then
@@ -26,11 +31,21 @@ verify_app() {
     echo 'Expected exactly one application bundle in the installer' >&2
     return 1
   fi
-  codesign --verify --deep --strict \
-    -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
-    "${apps[0]}"
-  xcrun stapler validate "${apps[0]}"
-  spctl --assess --type execute --verbose=2 "${apps[0]}"
+  if [ "$mode" = ad-hoc ]; then
+    codesign --verify --deep --strict "${apps[0]}"
+    local details
+    details="$(codesign -dv "${apps[0]}" 2>&1)"
+    if [[ "$details" != *"Signature=adhoc"* ]]; then
+      echo 'Expected an ad-hoc signed application' >&2
+      return 1
+    fi
+  else
+    codesign --verify --deep --strict \
+      -R '=anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.13] exists' \
+      "${apps[0]}"
+    xcrun stapler validate "${apps[0]}"
+    spctl --assess --type execute --verbose=2 "${apps[0]}"
+  fi
 }
 
 hdiutil verify "${dmgs[0]}"
@@ -43,4 +58,4 @@ mounted=false
 
 ditto -x -k "${zips[0]}" "$verify_dir/zip"
 verify_app "$verify_dir/zip"
-echo 'DMG and ZIP contain valid Developer ID-signed, notarized applications'
+echo "DMG and ZIP passed $mode verification"

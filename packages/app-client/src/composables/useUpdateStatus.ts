@@ -7,6 +7,7 @@ import { track } from '../contracts';
 export type UpdateState = 'idle' | 'available' | 'downloading' | 'downloaded' | 'error';
 
 export interface UpdateStatus {
+  manualInstall?: boolean;
   state: UpdateState;
   version?: string;
   percent?: number;
@@ -127,9 +128,11 @@ export function createUpdateTracker(bridge: UpdateBridge | undefined): UpdateTra
     dialogOpen,
     canCheck: typeof bridge?.checkForUpdates === 'function',
     autoDownload,
-    canToggleAutoDownload:
-      typeof bridge?.getUpdateAutoDownload === 'function' && typeof bridge?.setUpdateAutoDownload === 'function',
+    get canToggleAutoDownload() {
+      return status.value.manualInstall !== true && typeof bridge?.getUpdateAutoDownload === 'function' && typeof bridge?.setUpdateAutoDownload === 'function';
+    },
     setAutoDownload: (enabled, source) => {
+      if (status.value.manualInstall === true) return;
       autoDownload.value = enabled;
       if (typeof bridge?.setUpdateAutoDownload !== 'function') return;
       void bridge

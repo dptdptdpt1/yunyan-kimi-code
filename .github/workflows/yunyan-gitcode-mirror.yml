@@ -47,6 +47,9 @@ jobs:
           apps/desktop/tests/main/release/updater.test.ts
           apps/desktop/tests/main/release/canary-updater.test.ts
           apps/desktop/tests/main/release/preview-release.test.ts
+          apps/desktop/tests/main/ipc/preload.test.ts
+          apps/desktop/tests/renderer/forced-upgrade.test.ts
+          packages/app-client/test/useUpdateStatus.test.ts
 
   mirror:
     needs: validate

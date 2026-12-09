@@ -111,6 +111,8 @@ export default {
   updateDone: 'Restart',
   updateFailed: 'Download failed',
   updateRetry: 'Retry',
+  updateManualDownload: 'Download new version',
+  updateManualHint: 'Download the installer from the GitCode mirror. Once downloaded, quit the app and install the new version manually. The app will not install updates or restart automatically.',
   updateDownloadNow: 'Download & Update',
   updateSkip: 'Skip This Version',
   updateRestartNow: 'Restart Now',

@@ -132,8 +132,8 @@ export const rendererTrackEventSchema = z.discriminatedUnion('event', [
     event: z.literal('forced_upgrade_state_changed'),
     properties: z.object({
       ...forcedUpgradeProperties,
-      from_state: z.enum(['idle', 'prompt', 'checking', 'downloading', 'downloaded', 'installing', 'error', 'skipped']),
-      to_state: z.enum(['checking', 'downloading', 'downloaded', 'installing', 'error']),
+      from_state: z.enum(['idle', 'prompt', 'manual', 'checking', 'downloading', 'downloaded', 'installing', 'error', 'skipped']),
+      to_state: z.enum(['manual', 'checking', 'downloading', 'downloaded', 'installing', 'error']),
       error_stage: z.enum(['check', 'download', 'install']).optional().catch(undefined),
       error_class: optionalCappedStringSchema,
       attempt: z.number().int().nonnegative(),

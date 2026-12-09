@@ -108,12 +108,14 @@ function onRestartNow(): void {
     </section>
     <p v-if="status.state === 'error' && status.message" class="upd-message">{{ status.message }}</p>
 
+    <p v-if="status.manualInstall" class="upd-message">{{ t('sidebar.updateManualHint') }}</p>
+
     <template #foot>
       <div class="upd-foot">
         <div class="upd-foot-actions">
           <template v-if="status.state === 'available'">
             <Button variant="ghost" @click="onSkip">{{ t('sidebar.updateSkip') }}</Button>
-            <Button @click="onDownload">{{ t('sidebar.updateDownloadNow') }}</Button>
+            <Button @click="onDownload">{{ t(status.manualInstall ? 'sidebar.updateManualDownload' : 'sidebar.updateDownloadNow') }}</Button>
           </template>
           <template v-else-if="status.state === 'downloading'">
             <Button variant="secondary" @click="open = false">{{ t('sidebar.updateBackground') }}</Button>

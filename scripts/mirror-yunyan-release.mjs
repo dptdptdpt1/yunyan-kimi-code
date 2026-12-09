@@ -165,7 +165,7 @@ export async function publishMirror(plan, { token, commit, request = fetch }) {
   if (!channel) {
     await api('POST', '/releases', {
       tag_name: MIRROR_CHANNEL, target_commitish: commit, name: 'Yunyan Work update channel',
-      body: 'Update metadata for signed macOS and Windows stable releases.', release_status: 'pre',
+      body: 'Update metadata for macOS and Windows stable releases.', release_status: 'pre',
     });
   }
   for (const manifest of plan.manifests) {

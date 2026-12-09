@@ -3,7 +3,7 @@ import { lt, valid } from 'semver';
 import type { UpdateCheckResult, UpdateStatus } from '@moonshot-ai/app-client/composables';
 import { track } from './track';
 
-export type ForcedUpgradePhase = 'idle' | 'prompt' | 'checking' | 'downloading' | 'downloaded' | 'installing' | 'error' | 'skipped';
+export type ForcedUpgradePhase = 'idle' | 'manual' | 'prompt' | 'checking' | 'downloading' | 'downloaded' | 'installing' | 'error' | 'skipped';
 export type ForcedUpgradeErrorStage = 'check' | 'download' | 'install';
 
 interface ForcedUpgradeDeps {
@@ -87,7 +87,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
     phase.value = next;
     if (next !== 'error') lastErrorClass = undefined;
     else lastErrorClass = nextErrorClass;
-    if (next === 'checking' || next === 'downloading' || next === 'downloaded' || next === 'installing' || next === 'error') {
+    if (next === 'manual' || next === 'checking' || next === 'downloading' || next === 'downloaded' || next === 'installing' || next === 'error') {
       track('forced_upgrade_state_changed', {
         ...properties(),
         from_state: previous,
@@ -124,7 +124,10 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
     }));
     if (result.outcome === 'available' && result.version !== undefined && !isForcedUpgradeRequired(result.version, minimumVersion.value)) {
       targetVersion.value = result.version;
-      if (deps.status.value.state === 'downloaded') {
+      if (deps.status.value.manualInstall === true) {
+        transition('manual');
+        deps.download();
+      } else if (deps.status.value.state === 'downloaded') {
         transition('downloaded');
       } else {
         transition('downloading');
@@ -187,12 +190,16 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
   }
 
   function skip(): void {
-    if (remainingSeconds.value > 0 || (phase.value !== 'prompt' && phase.value !== 'error')) return;
-    trackAction('skip', phase.value === 'prompt' ? 'initial' : 'error');
+    if (remainingSeconds.value > 0 || (phase.value !== 'prompt' && phase.value !== 'error' && phase.value !== 'manual')) return;
+    trackAction('skip', phase.value === 'error' ? 'error' : 'initial');
     transition('skipped');
   }
 
   async function upgrade(): Promise<void> {
+    if (phase.value === 'manual') {
+      deps.download();
+      return;
+    }
     if (phase.value !== 'prompt') return;
     attempt.value = 1;
     trackAction('upgrade', 'initial');
@@ -222,7 +229,7 @@ export function createForcedUpgradeController(deps: ForcedUpgradeDeps) {
       await install();
       return;
     }
-    transition('downloading');
+    transition(deps.status.value.manualInstall === true ? 'manual' : 'downloading');
     deps.download();
   }
 

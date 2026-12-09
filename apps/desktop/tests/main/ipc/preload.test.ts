@@ -507,7 +507,8 @@ describe('kimiDesktop preload bridge', () => {
     await exposed.isFullscreen();
     expect(invoke).toHaveBeenCalledWith('kimi:is-fullscreen');
 
-    await exposed.getUpdateStatus();
+    invoke.mockResolvedValueOnce({ state: 'available', version: '1.6.1', manualInstall: true });
+    expect(await exposed.getUpdateStatus()).toEqual({ state: 'available', version: '1.6.1', manualInstall: true });
     expect(invoke).toHaveBeenCalledWith('kimi:update-get-status');
 
     await exposed.checkForUpdates();
