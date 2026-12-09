@@ -92,7 +92,7 @@ jobs:
           node scripts/mirror-yunyan-release.mjs "$RUNNER_TEMP/yunyan-release.json" "$RUNNER_TEMP/yunyan-assets" --validate
           git fetch origin "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
           echo "RELEASE_COMMIT=$(git rev-parse "refs/tags/$RELEASE_TAG^{commit}")" >> "$GITHUB_ENV"
-      - name: Sync source tag and publish verified mirror
+      - name: Sync source tag with transfer progress
         env:
           GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag || github.event.release.tag_name }}
@@ -115,5 +115,9 @@ jobs:
             git -c credential.helper= push --dry-run "$mirror" HEAD:refs/heads/main
             exit 0
           fi
-          git -c credential.helper= push "$mirror" "$RELEASE_COMMIT:refs/heads/main" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
-          node scripts/mirror-yunyan-release.mjs "$RUNNER_TEMP/yunyan-release.json" "$RUNNER_TEMP/yunyan-assets"
+          git -c credential.helper= -c http.lowSpeedLimit=1024 -c http.lowSpeedTime=300 push --progress "$mirror" "$RELEASE_COMMIT:refs/heads/main" "refs/tags/$RELEASE_TAG:refs/tags/$RELEASE_TAG"
+      - name: Publish and verify domestic release assets
+        if: inputs.verify-only != true
+        env:
+          GITCODE_TOKEN: ${{ secrets.GITCODE_TOKEN }}
+        run: node scripts/mirror-yunyan-release.mjs "$RUNNER_TEMP/yunyan-release.json" "$RUNNER_TEMP/yunyan-assets"
