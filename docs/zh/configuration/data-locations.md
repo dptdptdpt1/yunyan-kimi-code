@@ -72,7 +72,7 @@ $KIMI_CODE_HOME  （默认 ~/.kimi-code）
 - **`plugins/installed.json`**：记录已安装的 plugin、每个 plugin 的启用状态，以及通过 `/plugins` 或 `/plugins mcp disable|enable` 修改的 MCP server 能力状态。本地路径和 zip URL 安装的文件会复制到 `plugins/managed/<id>/`。详见 [Plugins](../customization/plugins.md)。
 - **`credentials/`**：OAuth 凭据目录，权限 `0o700`（目录）/ `0o600`（文件），仅当前用户可读写。托管供应商凭据存为 `credentials/<name>.json`，MCP server 凭据存在 `credentials/mcp/` 子目录下。凭据写入使用原子流程（tmp → fsync → rename）防止写损。
 - **`worktrees/`**：Kimi 托管的 [Git worktree](../guides/worktrees.md)，按 `worktrees/<repoKey>/<name>/` 存放。建议通过 `/worktree` 或退出提示删除，避免残留 Git worktree 记录。
-- **Work 看板数据**：桌面端和 Web 端的 `work-assets.json` 保存组件、看板挂载、任务绑定和交互状态；`work-widgets/<id>/index.html` 保存组件源文件。对话和看板展示同一个组件，关闭来源会话不会删除组件。`work-automations.json` 保存持久任务及近期运行记录，`work-run-artifacts/<runId>/result.json` 保存绑定组件任务的结果。任务需要本地服务运行；失败或取消会保留组件上次成功的数据。
+- **Work 看板数据**：桌面端和 Web 端的 `work-assets.json` 保存组件、看板挂载、任务绑定和交互状态；`work-widgets/<id>/index.html` 保存组件源文件。对话和看板展示同一个组件，关闭来源会话不会删除组件。`work-automations.json` 保存持久任务及近期运行记录，`work-run-artifacts/<runId>/result.json` 保存绑定组件任务的结果。任务需要本地服务运行；失败或取消会保留组件上次成功的数据。每次运行沿用来源会话当前的权限模式；来源选择「完全自动」时，刷新不需要打开「查看执行」逐次批准。该入口只用于查看运行过程。关闭来源对话不会阻止运行；删除来源会话后，任务会报错，需要重新创建。
 
 在看板中拖动组件顶部可移动位置，拖动右下角可缩放，松手后保存；按 Esc 取消当前拖动。聚焦这两个手柄后也可用方向键微调。底部「整理看板」将生成的组件按添加顺序重新紧凑排列，保留网格组件的尺寸和交互状态。位置和尺寸按看板分别保存，刷新或重启后恢复；对话中的组件仍按内容展示。看板名称、小组件名称和会话标题分别管理：未命名看板在放入第一个组件时采用组件名称，手动命名过的看板保持原名，组件操作中的「重命名」同步所有展示位置，会话沿用自动命名。
 

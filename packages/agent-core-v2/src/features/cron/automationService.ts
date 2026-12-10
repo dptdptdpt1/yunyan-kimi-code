@@ -18,6 +18,7 @@ import { IAgentLifecycleService, MAIN_AGENT_ID } from '#/session/agentLifecycle/
 import { ensureMainAgent } from '#/session/agentLifecycle/mainAgent';
 import { ISessionMetadata } from '#/session/sessionMetadata/sessionMetadata';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { IAgentPermissionModeService } from '#/agent/permissionMode/permissionMode';
 import { automationTaskSchema, nextAutomationRun, validateAutomation, type AutomationTask, type AutomationDefinition, type AutomationSource } from './automationTask';
 
 const documentSchema = z.object({ tasks: z.array(automationTaskSchema) });
@@ -212,6 +213,12 @@ export class AutomationService implements IAutomationService {
       if (outputRoot) await mkdir(outputRoot, { recursive: true });
       const outputPath = outputRoot ? join(outputRoot, 'result.json') : undefined;
       const manager = this.instantiation.invokeFunction(accessor => accessor.get(ISessionManager));
+      const source = manager.get(task.source_session_id) ?? await manager.resume(task.source_session_id);
+      if (!source) throw new Error('任务来源会话不存在，无法确认执行权限；请重新创建任务');
+      await ensureMainAgent(source);
+      const sourceAgent = source.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
+      if (!sourceAgent) throw new Error('任务来源会话未能初始化，无法确认执行权限');
+      const permissionMode = sourceAgent.accessor.get(IAgentPermissionModeService).mode;
       const session = await manager.create({ workspaceId: task.workspace_id, workDir: task.cwd, mainAgentBinding: { profile: task.profile, model: task.model, thinking: task.thinking } });
       await session.accessor.get(ISessionMetadata).update({ title: task.title });
       run.session_id = session.id;
@@ -219,6 +226,7 @@ export class AutomationService implements IAutomationService {
       await ensureMainAgent(session);
       const handle = session.accessor.get(IAgentLifecycleService).handleOf(MAIN_AGENT_ID);
       if (!handle) throw new Error('任务执行会话未能初始化');
+      handle.accessor.get(IAgentPermissionModeService).setMode(permissionMode);
       const loop = handle.accessor.get(IAgentLoopService);
       control.loop = loop;
       if (control.cancelled || this.disposed) { run.status = 'cancelled'; return; }

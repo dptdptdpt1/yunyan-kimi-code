@@ -5574,6 +5574,45 @@ kapTest('creates a paused persistent conversation task through the tool, restore
   expect((await kap.session(run.session_id!)).id).toBe(run.session_id);
 });
 
+kapTest('widget refresh inherits current source permissions after restart and keeps manual approvals', { timeout: 30_000 }, async ({ kap, model }) => {
+  const source = await kap.createSession();
+  const path = kap.server.core.accessor.get(IFileSystemStorageService).pathFor('', 'permission-refresh.html')!;
+  model.script(reply(call('Automation', { operation: 'create', task: { title: 'Refresh permissions', description: 'Refresh existing widget', prompt: 'Update the widget file.', kind: 'widget', widget_path: path, board_name: 'Test board', enabled: false, schedule: { kind: 'manual' } } })), say('Task created.'));
+  await kap.prompt(source.id, 'Create the requested widget task.', { permissionMode: 'yolo' });
+  await kap.waitIdle(source.id);
+  const task = (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
+  const latestRun = async () => (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!.runs[0]!;
+  await kap.rest.post(`/api/v1/sessions/${source.id}/profile`, { agent_config: { permission_mode: 'auto' } });
+  await kap.restart();
+  const refreshAutomatically = async (mode: 'auto' | 'yolo') => {
+    model.script(reply(call('Write', { path, content: `<html>${mode}</html>` })), say('Refreshed.'));
+    await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' });
+    await vi.waitFor(async () => expect((await latestRun()).status).toBe('completed'), { timeout: 10_000 });
+    expect(await readFile(path, 'utf8')).toBe(`<html>${mode}</html>`);
+    const run = await latestRun();
+    expect(run.session_id).not.toBe(source.id);
+    expect((await kap.session(run.session_id!)).pending_interaction).toBe('none');
+  };
+  await refreshAutomatically('auto');
+  await kap.rest.post(`/api/v1/sessions/${source.id}/profile`, { agent_config: { permission_mode: 'manual' } });
+  model.script(reply(call('Write', { path, content: '<html>manual</html>' })));
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' });
+  await vi.waitFor(async () => {
+    const run = await latestRun();
+    expect(run.session_id).toBeDefined();
+    expect((await kap.session(run.session_id!)).pending_interaction).toBe('approval');
+  });
+  expect(await readFile(path, 'utf8')).toBe('<html>auto</html>');
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'cancel' });
+  await vi.waitFor(async () => expect((await latestRun()).status).toBe('cancelled'));
+  await kap.rest.post(`/api/v1/sessions/${source.id}/profile`, { agent_config: { permission_mode: 'yolo' } });
+  await refreshAutomatically('yolo');
+  await kap.rest.post(`/api/v1/sessions/${source.id}:delete`, {});
+  await kap.rest.post(`/api/v1/automations/${task.id}`, { action: 'run' });
+  await vi.waitFor(async () => expect(await latestRun()).toMatchObject({ status: 'failed', error: expect.stringContaining('无法确认执行权限') }));
+  expect(await readFile(path, 'utf8')).toBe('<html>yolo</html>');
+});
+
 kapTest('binds a widget task to its file and cancels a real running execution without reporting success', { timeout: 30_000 }, async ({ kap, model }) => {
   const source = await kap.createSession();
   const path = join(source.cwd, 'widget.html');
@@ -5643,7 +5682,7 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   await invoke({ operation: 'place_widget', canvas_id: 'board-b', widget_id: widget.id });
   await invoke({ operation: 'show_widget', widget_id: widget.id });
   const shown = (await kap.turns(source.id)).flatMap(turn => turn.items).filter(item => item.type === 'tool_call').at(-1)!;
-  expect(JSON.parse(String(shown.output))).toMatchObject({ canvas_view: { canvas_id: 'board-b', title: 'Board B', widget_id: widget.id } });
+  expect(JSON.parse(String(shown['output']))).toMatchObject({ canvas_view: { canvas_id: 'board-b', title: 'Board B', widget_id: widget.id } });
   expect((await list()).sessions).toContainEqual(expect.objectContaining({ session_id: source.id, canvas_id: 'board-b' }));
   expect(JSON.stringify(await kap.turns(source.id))).toContain('widget_view');
   expect(JSON.stringify(await kap.turns(source.id))).toContain(widget.id);
@@ -5693,13 +5732,13 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   expect(restored.sessions).toContainEqual({ session_id: source.id, canvas_id: 'board-b' });
   const taskNow = async () => (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
   const runWithArtifact = async (hold: string, artifact: unknown, input?: Record<string, unknown>) => {
-    model.script(held(hold, say(['Computing', 'Complete']), 1));
+    model.script(held(hold, reply(call('Read', { path: htmlPath })), 1));
     await action({ operation: 'submit', widget_id: widget.id, ...(input ? { input } : {}) });
     await model.hold(hold).reached();
     const run = (await taskNow()).runs[0]!;
     expect((await list()).widgets[0]!.status).toBe('running');
     const path = kap.server.core.accessor.get(IFileSystemStorageService).pathFor('', `work-run-artifacts/${run.id}/result.json`)!;
-    await writeFile(path, JSON.stringify(artifact));
+    model.script(reply(call('Write', { path, content: JSON.stringify(artifact) })), say('Complete'));
     model.hold(hold).release();
     await vi.waitFor(async () => expect((await taskNow()).runs[0]!.status).toBe('completed'), { timeout: 10_000 });
     return (await taskNow()).runs[0]!;
@@ -5756,13 +5795,13 @@ kapTest('persists explicit multi-file delivery and validates workspace paths bef
   };
   const delivered = await invoke({ files: [{ path: report, title: 'Report' }, { path: data }], primary_path: report });
   expect(delivered).toMatchObject({ outcome: 'completed' });
-  const output = JSON.parse(String(delivered.output));
+  const output = JSON.parse(String(delivered['output']));
   expect(output.artifact_view).toMatchObject({ version: 1, primary_path: report, files: [{ path: report, title: 'Report', type: 'txt', size: 16 }, { path: data, type: 'csv' }] });
   await kap.restart();
-  const recovered = (await kap.turns(session.id)).flatMap(turn => turn.items).find(item => item.type === 'tool_call' && item.name === 'present_artifact');
-  expect(recovered?.output).toBe(delivered.output);
+  const recovered = (await kap.turns(session.id)).flatMap(turn => turn.items).find(item => item.type === 'tool_call' && item['name'] === 'present_artifact');
+  expect(recovered?.['output']).toBe(delivered['output']);
   await writeFile(report, 'Updated quarterly result');
-  const updated = JSON.parse(String((await invoke({ files: [{ path: report }] })).output));
+  const updated = JSON.parse(String((await invoke({ files: [{ path: report }] }))['output']));
   expect(updated.artifact_view.files[0].revision).not.toBe(output.artifact_view.files[0].revision);
   const missing = await invoke({ files: [{ path: 'missing.xlsx' }] });
   expect(missing).toMatchObject({ outcome: 'failed' });
@@ -5773,5 +5812,5 @@ kapTest('persists explicit multi-file delivery and validates workspace paths bef
   await symlink(dirname(session.cwd), linked, 'dir');
   const symlinked = await invoke({ files: [{ path: join(linked, 'outside.txt') }] });
   expect(symlinked).toMatchObject({ outcome: 'failed' });
-  expect(String(symlinked.output ?? symlinked.error)).toContain('outside the workspace');
+  expect(String(symlinked['output'] ?? symlinked['error'])).toContain('outside the workspace');
 });
