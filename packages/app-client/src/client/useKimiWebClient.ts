@@ -105,6 +105,7 @@ import { createSessionSelection } from './sessionSelection';
 import { sessionReadScope, workspaceReadScope } from './observationScope';
 import { createSessionActions } from './sessionActions';
 import { usePromptPipeline } from './usePromptPipeline';
+import { createArtifactPresentationObserver } from './artifactPresentation';
 import { createChatMcpAutoOpen } from '../composables/chatMcpAuthorization';
 import { useApprovalActions } from '../composables/useApprovalActions';
 import { useConfirmDialog } from '../composables/useConfirmDialog';
@@ -1522,6 +1523,7 @@ function createOnConnectionChangeHandler(): KimiEventHandlers['onConnectionChang
 
 function createOnConversationHandler(): NonNullable<KimiEventHandlers['onConversation']> {
   const autoOpen = createChatMcpAutoOpen();
+  const present = createArtifactPresentationObserver();
   return (sessionId, agentId, frame) => {
     if (agentId !== MAIN_AGENT_ID) {
       auxiliaryConversations.handleFrame(sessionId, agentId, frame);
@@ -1530,12 +1532,14 @@ function createOnConversationHandler(): NonNullable<KimiEventHandlers['onConvers
     mainConversations.handleFrame(sessionId, agentId, frame);
     if (frame.type === 'turns') {
       autoOpen(frame, undefined, false);
+      present(sessionId, frame, undefined, false);
       return;
     }
-    if (frame.type !== 'item.updated' || frame.set.fields === undefined) return;
+    if (frame.type !== 'item.updated' && frame.type !== 'item.ended') return;
     const entry = mainConversationOf(sessionId);
     if (!entry?.loaded) return;
     const turn = entry.view.turns.findLast(candidate => candidate.turn_id === frame.turn_id);
+    present(sessionId, frame, turn, sessionId === rawState.activeSessionId);
     autoOpen(frame, turn, isUserWatching(sessionId) && rawState.sessions.some(row => row.id === sessionId) && chatHostId(sessionId) === undefined);
   };
 }

@@ -128,6 +128,9 @@ export function renderAgentProfilePrompt(
   const rendered = profile.renderSystemPrompt(context);
   const organization = renderOrganizationInstructions(context.organizationInstructions);
   let text = rendered.text;
+  if (profile.tools?.includes('present_artifact')) {
+    text += '\n\nWhen present_artifact is available, you must call it after generating or updating final user-facing files (Excel, Word, PDF, presentations, images and other documents). Deliver all final files, select the main file with primary_path, and use Markdown file links in your final reply. Do not deliver temporary scripts or intermediate files. Use WorkAssets validate_widget and place_widget/show_widget for board widgets.';
+  }
   if (organization.length > 0 && !text.includes(organization)) {
     text = `${organization}\n\n${text}`;
   }

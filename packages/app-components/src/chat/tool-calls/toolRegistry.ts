@@ -1,3 +1,5 @@
+import ArtifactTool from './ArtifactTool.vue';
+import { artifactPresentation } from '@moonshot-ai/app-core/client';
 import WorkWidgetTool from './WorkWidgetTool.vue';
 import { workWidgetResult } from './workWidgetResult';
 import type { Component } from 'vue';
@@ -30,6 +32,7 @@ import SelectToolsTool from './SelectToolsTool.vue';
 type ToolRenderer = Component;
 
 export function resolveToolRenderer(tool: ToolCall, options?: { notifyUserEnabled?: boolean }): ToolRenderer {
+  if (artifactPresentation(tool)?.kind === 'files') return ArtifactTool as ToolRenderer;
   if (workWidgetResult(tool)) return WorkWidgetTool as ToolRenderer;
   if (tool.mcpAuth) return McpAuthorizationTool as ToolRenderer;
   if (isBrowserTool(tool)) return BrowserTool;

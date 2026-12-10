@@ -233,6 +233,29 @@ async function boot(opts: { deferPages?: boolean; sessionIds?: string[]; promptP
 }
 
 describe('conversation events in the client', () => {
+  it('presents completed artifact events once while preserving replayed file cards', async () => {
+    const h = await boot();
+    vi.stubGlobal('document', { visibilityState: 'hidden', hasFocus: () => false });
+    const { onArtifactPresentation } = await import('../src/client/artifactPresentation');
+    const delivered = vi.fn();
+    const unsubscribe = onArtifactPresentation(delivered);
+    try {
+      h.startTurn('s1', 0, 'u0', 'Create a report');
+      const output = JSON.stringify({ artifact_view: { version: 1, primary_path: '/workspace/report.xlsx', files: [{ path: '/workspace/report.xlsx', title: 'Report', type: 'xlsx', size: 200, updated_at: AT, revision: '1:200' }] } });
+      const item = { type: 'tool_call', item_id: 'delivery', name: 'present_artifact', status: 'running', created_at: AT, started_at: AT } as const;
+      h.frame('s1', { type: 'item.started', turn_id: 't0', item });
+      expect(delivered).not.toHaveBeenCalled();
+      const ended = { ...item, status: 'ended', outcome: 'completed', output } as const;
+      h.frame('s1', { type: 'item.updated', turn_id: 't0', item_id: item.item_id, set: ended });
+      h.frame('s1', { type: 'item.ended', turn_id: 't0', item: ended });
+      expect(delivered).toHaveBeenCalledTimes(1);
+      expect(delivered.mock.calls[0]![0]).toMatchObject({ sessionId: 's1', turnId: 't0', presentation: { kind: 'files', primaryPath: '/workspace/report.xlsx' } });
+      h.frame('s1', { type: 'turns', has_more: false, turns: [endedTurn(0, { items: [opener('u0', 'Create a report'), ended] })] });
+      expect(delivered).toHaveBeenCalledTimes(1);
+      expect(h.client.turns.value.flatMap(turn => turn.tools ?? [])).toContainEqual(expect.objectContaining({ name: 'present_artifact', status: 'ok', resultText: output }));
+    } finally { unsubscribe(); }
+  });
+
   it('opens a live MCP wait only for the foreground client that sent the prompt, never for a snapshot or a greeting alone', async () => {
     const h = await boot();
     const openExternal = vi.fn(async () => {});

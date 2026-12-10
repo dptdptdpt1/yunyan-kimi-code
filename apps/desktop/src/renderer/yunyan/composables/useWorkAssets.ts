@@ -9,9 +9,22 @@ let generation = 0;
 let mutations = 0;
 let queue: Promise<unknown> = Promise.resolve();
 let controller: AbortController | undefined;
+let refreshTask: Promise<void> | undefined;
 
-async function refresh(): Promise<void> {
-  if (mutations || controller) return;
+async function refresh(fresh = false): Promise<void> {
+  if (refreshTask) {
+    if (!fresh) return refreshTask;
+    await refreshTask;
+  }
+  if (mutations) return;
+  if (refreshTask) return refreshTask;
+  const task = loadAssets();
+  refreshTask = task;
+  try { await task; } finally { if (refreshTask === task) refreshTask = undefined; }
+}
+
+async function loadAssets(): Promise<void> {
+  if (controller) return;
   const current = ++generation;
   controller = new AbortController();
   try {

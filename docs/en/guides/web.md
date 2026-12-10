@@ -82,6 +82,8 @@ How the two sides compare:
 
 Select a file in the file panel to preview it. In Chat, click **Preview** on a cloud artifact to open it on the right. Closing the preview or switching conversations clears it.
 
+In Work, final files delivered by the agent automatically open in the right panel. Use the tabs to switch between multiple delivered files. File cards remain in the conversation and artifact list; reopening history does not automatically open the preview. Closing the panel suppresses automatic opening for the rest of that turn, and the next turn can open it again. Delivering an updated Excel file reloads its content while preserving the selected worksheet when available. Validated and mounted board widgets also open automatically, with controls to switch between the board and file previews.
+
 Word `.docx` previews include text, embedded images, and basic tables. Excel `.xlsx` previews support visible worksheet selection, merged cells, basic fonts and background colors, with 100 rows per page and up to the first 100 columns. Files are parsed locally without sending them to a third-party conversion service. Office files are limited to 10 MiB.
 
 This is a basic preview: complex layouts, charts, and number formats may differ from the original. Formulas show only results saved in the file; missing results are labeled and are not recalculated. Encrypted or damaged documents, legacy `.doc` and `.xls` files, and PowerPoint do not support embedded preview. Download the original to open it in the appropriate application.

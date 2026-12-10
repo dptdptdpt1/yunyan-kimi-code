@@ -76,6 +76,12 @@ describe('collectSessionArtifacts', () => {
     expect(items[3]).toMatchObject({ category: 'office', directory: 'models', isOffice: true, canPinDashboard: false, binary: true });
   });
 
+  it('lists persisted deliveries even when Bash produced no file change records', () => {
+    const output = JSON.stringify({ artifact_view: { version: 1, files: [{ path: '/workspace/report.xlsx', title: 'Quarterly report', type: 'xlsx', size: 100, updated_at: null, revision: '1:100' }], primary_path: '/workspace/report.xlsx' } });
+    const delivered: ChatTurn = { id: 'delivery', role: 'assistant', no: 1, text: '', tools: [{ id: 'tool', name: 'present_artifact', arg: '{}', status: 'ok', resultText: output }] };
+    expect(collectSessionArtifacts([delivered], '/workspace')).toMatchObject([{ path: '/workspace/report.xlsx', name: 'Quarterly report', turnId: 'delivery', category: 'office' }]);
+  });
+
   it('skips absent mappings, unmapped turns and inherited record properties', () => {
     expect(collectSessionArtifacts(turns)).toEqual([]);
     expect(collectSessionArtifacts(turns, '/workspace', {})).toEqual([]);

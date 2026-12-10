@@ -35,6 +35,13 @@ export class WorkAssetTool implements IWorkAssetTool {
           const assets = await this.assets.list();
           result = { ...assets, widgets: assets.widgets.map(({ html: _html, storage: _storage, ...widget }) => widget), current_canvas_id: assets.sessions.find(item => item.session_id === this.session.sessionId)?.canvas_id };
         } else result = await this.assets.act(args, { session_id: this.session.sessionId, cwd: this.session.cwd });
+        if (args.operation === 'place_widget') await this.assets.act({ operation: 'attach_session', session_id: this.session.sessionId, canvas_id: args.canvas_id });
+        if (args.operation === 'place_widget' || args.operation === 'show_widget' || args.operation === 'validate_widget') {
+          const assets = await this.assets.list();
+          const preferred = args.operation === 'place_widget' ? args.canvas_id : assets.sessions.find(item => item.session_id === this.session.sessionId)?.canvas_id;
+          const canvas = assets.canvases.find(item => item.id === preferred && item.placements.some(placement => placement.widget_id === args.widget_id));
+          if (canvas) result = { ...(result as object), canvas_view: { canvas_id: canvas.id, title: canvas.title, widget_id: args.widget_id } };
+        }
         return { output: JSON.stringify(result), isError: false };
       } catch (error) { return { output: error instanceof Error ? error.message : String(error), isError: true }; }
     } };

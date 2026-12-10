@@ -40,6 +40,7 @@ function mount(name: string, data: Uint8Array, blob = false) {
 }
 
 it('renders a real DOCX with text, a table and an embedded image in an isolated frame', async () => {
+  await import('docx-preview');
   mount('report.docx', readFileSync(`${import.meta.dirname}/fixtures/office-preview.docx`));
   await vi.waitFor(() => expect(host.querySelector('iframe')).not.toBeNull());
   const frame = host.querySelector('iframe')!;
@@ -97,4 +98,22 @@ it('reports damaged documents and keeps cloud files out of local native open act
   await nextTick();
   expect(host.textContent).toContain("Can't preview this file");
   expect(nativeOpen).not.toHaveBeenCalled();
+});
+
+it('keeps the selected worksheet by name when a delivered workbook is updated', async () => {
+  const workbook = new ExcelJS.Workbook();
+  workbook.addWorksheet('Summary').getCell('A1').value = 'Summary';
+  workbook.addWorksheet('Details').getCell('A1').value = 'Old detail';
+  const file = mount('report.xlsx', new Uint8Array(await workbook.xlsx.writeBuffer()));
+  await vi.waitFor(() => expect(host.querySelector('select')).not.toBeNull());
+  const select = host.querySelector('select')!;
+  select.value = '1';
+  select.dispatchEvent(new Event('change'));
+  await nextTick();
+  expect(host.textContent).toContain('Old detail');
+  workbook.getWorksheet('Details')!.getCell('A1').value = 'Updated detail';
+  const updated = new Uint8Array(await workbook.xlsx.writeBuffer());
+  file.value = { ...file.value, content: Buffer.from(updated).toString('base64'), size: updated.length };
+  await vi.waitFor(() => expect(host.textContent).toContain('Updated detail'));
+  expect(host.querySelector('select')?.value).toBe('1');
 });

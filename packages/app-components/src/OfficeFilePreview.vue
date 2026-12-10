@@ -16,6 +16,8 @@ const page = ref(0);
 const rowsPerPage = 100;
 const columnLimit = 100;
 let generation = 0;
+let loadedPath = '';
+let selectedSheetName: string | undefined;
 
 const sheets = computed(() => workbook.value?.worksheets.filter((sheet) => sheet.state === 'visible') ?? []);
 const sheet = computed(() => sheets.value[sheetIndex.value]);
@@ -83,9 +85,11 @@ function cellStyle(cell: Cell): CSSProperties {
   };
 }
 
-watch(sheetIndex, () => { page.value = 0; });
+watch(sheetIndex, () => { page.value = 0; if (sheet.value) selectedSheetName = sheet.value.name; });
 watch(() => [props.file, props.blob] as const, async () => {
   const current = ++generation;
+  const previousSheet = loadedPath === props.file.path ? selectedSheetName : undefined;
+  loadedPath = props.file.path;
   loading.value = true;
   error.value = '';
   documentHtml.value = '';
@@ -116,6 +120,8 @@ watch(() => [props.file, props.blob] as const, async () => {
       await loaded.xlsx.load(data);
       if (current !== generation) return;
       workbook.value = loaded;
+      sheetIndex.value = Math.max(0, sheets.value.findIndex(sheet => sheet.name === previousSheet));
+      selectedSheetName = sheets.value[sheetIndex.value]?.name;
     }
   } catch (reason) {
     if (current === generation) error.value = t('filePreview.office.failed', { reason: reason instanceof Error ? reason.message : String(reason) });

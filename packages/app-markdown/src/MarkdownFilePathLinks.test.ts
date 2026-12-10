@@ -362,3 +362,11 @@ describe('Markdown file path links with resolveFilePath', () => {
     });
   });
 });
+
+it.each(['docx', 'xlsx', 'pptx'])('opens an inline-code %s delivery path containing spaces', async extension => {
+  const path = `/workspace/Quarterly report.${extension}`;
+  const openFile = vi.fn();
+  await render(`File: \`${path}\``, { openFile });
+  click(linkWithText(path));
+  expect(openFile).toHaveBeenCalledWith(expect.objectContaining({ path }));
+});

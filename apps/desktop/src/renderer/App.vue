@@ -26,6 +26,7 @@ import Sidebar from './components/Sidebar.vue';
 import { useWorkMode, useWorkUiAppearance } from './yunyan/composables/useWorkMode';
 import { YUNYAN_BRAND } from './yunyan/config/brand';
 import { useKhaChat } from './yunyan/composables/useKhaChat';
+import { useArtifactPresentation } from './yunyan/composables/useArtifactPresentation';
 import { useKhaArtifactPreview } from './yunyan/composables/useKhaArtifactPreview';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
 import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
@@ -42,7 +43,7 @@ import ResearchDashboardView from './yunyan/components/ResearchDashboardView.vue
 import TaskCenterView from './yunyan/components/TaskCenterView.vue';
 import { useAutomations } from './yunyan/composables/useAutomations';
 import CloudTaskCenterView from './yunyan/components/CloudTaskCenterView.vue';
-import { collectWorkspaceArtifacts, type ArtifactItem } from './yunyan/lib/artifactIndex';
+import { collectSessionArtifacts, collectWorkspaceArtifacts, type ArtifactItem } from './yunyan/lib/artifactIndex';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
 import { ResizeHandle, FilePreview } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
@@ -202,7 +203,7 @@ const conversationBoard = computed(() => {
 const conversationBoardOpen = ref(false);
 const showConversationBoard = computed(() => navTab.value === 'work' && conversationBoardOpen.value && Boolean(conversationBoard.value) && !engineeringMode.value);
 watch(() => conversationBoard.value?.id, boardId => {
-  conversationBoardOpen.value = Boolean(boardId);
+  conversationBoardOpen.value = false;
   if (boardId) dashboards.setActiveBoard(boardId);
 }, { immediate: true });
 watch(navTab, tab => {
@@ -250,7 +251,7 @@ watch([navTab, appMode, khaChat.configRevision], ([tab, mode]) => {
 }, { immediate: true });
 const artifactsDrawerOpen = ref(false);
 const showArtifactsDrawer = computed(() => navTab.value === 'work' && !engineeringMode.value && artifactsDrawerOpen.value && !showConversationBoard.value);
-const artifactsCount = computed(() => collectWorkspaceArtifacts(client.changes.value, client.status.value.cwd).length);
+const artifactsCount = computed(() => new Set([...collectWorkspaceArtifacts(client.changes.value, client.status.value.cwd), ...collectSessionArtifacts(client.turns.value, client.status.value.cwd)].map(item => item.path)).size);
 const activeTasks = client.tasks;
 const cancellingTaskIds = computed(() => new Set(Object.keys(client.pendingTaskCancellations)));
 const updateTracker = useUpdateStatus();
@@ -1210,7 +1211,53 @@ const localHtmlOpener = createLocalHtmlOpener({
 });
 
 function openFileTarget(request: FilePreviewRequest): void {
+  conversationBoardOpen.value = false;
+  artifactsDrawerOpen.value = false;
   openFileOrLocalHtml(request, localHtmlOpener, client.status.value.cwd, (target) => panel.openFilePreview(target));
+}
+
+useArtifactPresentation({
+  sessionId: client.activeSessionId,
+  enabled: computed(() => navTab.value === 'work' && !engineeringMode.value),
+  visible: computed(() => conversationBoardOpen.value || panel.panelVisible.value),
+  openFiles: (files, primaryPath) => {
+    conversationBoardOpen.value = false;
+    artifactsDrawerOpen.value = false;
+    closeDockWorkPanel();
+    if (panel.panelExpanded.value) panel.toggleExpanded();
+    for (const file of files) {
+      if (!panel.panelTabs.value.some(tab => tab.type === 'file' && (tab.payload as FileTabPayload).path === file.path)) {
+        panel.addTabInBackground('file', { path: file.path } satisfies FileTabPayload);
+      }
+    }
+    const primary = panel.panelTabs.value.find(tab => tab.type === 'file' && (tab.payload as FileTabPayload).path === primaryPath);
+    if (primary) panel.activateTab(primary.id);
+  },
+  openCanvas: async (canvasId, stillCurrent) => {
+    await workAssets.refresh(true);
+    if (!stillCurrent()) return;
+    if (workAssets.error.value) throw new Error(workAssets.error.value);
+    if (!workAssets.assets.value.canvases.some(canvas => canvas.id === canvasId)) throw new Error('看板加载失败，请从对话卡片重新打开');
+    dashboards.setActiveBoard(canvasId);
+    artifactsDrawerOpen.value = false;
+    panel.hidePanel();
+    conversationBoardOpen.value = true;
+  },
+  refreshFiles: files => {
+    if (files.some(file => file.path === filePreview.previewAbsolutePath.value || file.path === filePreview.previewTarget.value?.path)) filePreview.refreshFilePreview();
+  },
+  reportError: error => client.notify({ severity: 'warning', title: error instanceof Error ? error.message : String(error) }),
+});
+
+function closeConversationBoard(): void {
+  conversationBoardOpen.value = false;
+  panel.hidePanel();
+}
+
+function showConversationFiles(): void {
+  conversationBoardOpen.value = false;
+  artifactsDrawerOpen.value = false;
+  panel.showPanel();
 }
 
 function openTermTab(): Promise<void> | void {
@@ -1311,7 +1358,7 @@ const newChatTooltip = computed(() => shortcutTooltip(t('sidebar.newChat'), 'new
 provide(panelApiKey, {
   openFile: (req) => {
     closeDockWorkPanel();
-    panel.openFilePreview(req);
+    openFileTarget(req);
   },
   openAgent: (id) => {
     closeDockWorkPanel();
@@ -2799,7 +2846,7 @@ function openPr(url: string): void {
       :right-panel-open="showArtifactsDrawer || showConversationBoard || panel.panelVisible.value"
       :dashboard-title="conversationBoard?.name"
       :dashboard-open="showConversationBoard"
-      @toggle-dashboard="conversationBoardOpen = !conversationBoardOpen"
+      @toggle-dashboard="conversationBoardOpen ? closeConversationBoard() : conversationBoardOpen = true"
       @workspace-trust-rejected="pendingDashboardPrompt = undefined"
       :artifacts-open="showArtifactsDrawer"
       :artifacts-count="artifactsCount"
@@ -2949,7 +2996,7 @@ function openPr(url: string): void {
       @close="artifactsDrawerOpen = false"
     />
     <aside v-if="showConversationBoard" class="yunyan-conversation-board" aria-label="对话关联看板">
-      <header><strong>{{ conversationBoard?.name }}</strong><Button variant="ghost" size="sm" @click="setNavTab('dashboard')">展开看板</Button><Button variant="ghost" size="sm" aria-label="关闭对话看板" @click="conversationBoardOpen = false">关闭</Button></header>
+      <header><strong>{{ conversationBoard?.name }}</strong><Button v-if="panel.panelTabs.value.some(tab => tab.type === 'file')" variant="ghost" size="sm" @click="showConversationFiles">文件预览</Button><Button variant="ghost" size="sm" @click="setNavTab('dashboard')">展开看板</Button><Button variant="ghost" size="sm" aria-label="关闭对话看板" @click="closeConversationBoard">关闭</Button></header>
       <ResearchDashboardView embedded :load-file-html="dashboardTasks.loadFileHtml" :creating="dashboardTasks.creating.value" @open-source-file="handleOpenDashboardSource" @create-with-prompt="handleCreateDashboardTask" @open-task="handleOpenDashboardTask" @check-task="dashboardTasks.check" @task-prompt="handleDashboardPrompt" />
     </aside>
 
@@ -2980,7 +3027,11 @@ function openPr(url: string): void {
       :on-quote-action="handleQuoteAction"
       @mouseup="onPreviewQuoteMouseup"
       @pointerdown="onPreviewQuotePointerdown"
-    />
+    >
+      <template v-if="conversationBoard && !engineeringMode" #navigation>
+        <div class="yunyan-preview-navigation"><Button variant="ghost" size="sm" @click="conversationBoardOpen = true; dashboards.setActiveBoard(conversationBoard.id)">返回看板 · {{ conversationBoard.name }}</Button></div>
+      </template>
+    </PanelTabs>
 
     <IconButton
       v-if="!isMobile && navTab === 'work' && !showArtifactsDrawer && !showConversationBoard && (engineeringMode || activeSessionId || panel.panelVisible.value || browserOutOfView)"
@@ -3326,6 +3377,7 @@ function openPr(url: string): void {
 .app.chat-preview-open:not(.mobile) > .yunyan-main { grid-column: 3; }
 .yunyan-chat-preview { grid-column: 4; grid-row: 1 / -1; min-height: 0; min-width: 0; border-left: var(--p-hairline) solid var(--color-line); }
 .app.mobile > .yunyan-chat-preview { position: absolute; inset: 0; z-index: var(--z-sticky); background: var(--color-bg); }
+.yunyan-preview-navigation { padding: 4px 12px; border-bottom: 1px solid var(--color-line); }
 .app > .yunyan-artifacts { grid-column: 4; grid-row: 1 / -1; width: min(340px, 40vw); border-left: var(--p-hairline) solid var(--color-line); }
 .yunyan-conversation-board { grid-column: 4; grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; border-left: var(--p-hairline) solid var(--color-line); }
 .app.conversation-board-open:not(.mobile) { grid-template-columns: auto 0 minmax(320px, 0.8fr) minmax(0, 2fr); }

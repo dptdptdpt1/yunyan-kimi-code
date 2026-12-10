@@ -1,3 +1,4 @@
+import { artifactPresentation } from '@moonshot-ai/app-core/client';
 import { workWidgetResult } from './chat/tool-calls/workWidgetResult';
 import type { ChatTurn, TaskNotification, TurnBlock } from '@moonshot-ai/app-core/client/types';
 import type { ConversationRequestDebug } from '@moonshot-ai/app-core/conversation';
@@ -194,6 +195,7 @@ export function assistantRenderBlocks(turn: ChatTurn, options?: { notifyUserEnab
       rendersToolCard(block) &&
       !block.tool.mcpAuth &&
       !workWidgetResult(block.tool) &&
+      artifactPresentation(block.tool)?.kind !== 'files' &&
       !rendersProgressRow(block, options?.notifyUserEnabled) &&
       normalizeToolName(block.tool.name) !== 'task'
     ) {
@@ -252,7 +254,7 @@ function computeAssistantFold(turn: ChatTurn, notifyUserEnabled: boolean): Assis
       }
     }
   }
-  const widgetAt = rendered.findIndex(block => block.kind === 'tool' && workWidgetResult(block.tool));
+  const widgetAt = rendered.findIndex(block => block.kind === 'tool' && (workWidgetResult(block.tool) || artifactPresentation(block.tool)?.kind === 'files'));
   if (widgetAt >= 0) splitAt = splitAt < 0 ? widgetAt : Math.min(splitAt, widgetAt);
   if (splitAt === -1) {
     for (let i = 0; i < rendered.length; i++) {

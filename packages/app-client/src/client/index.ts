@@ -16,3 +16,5 @@ export { sessionObservationOptions } from './observationScope';
 export { toast, onToast, dismissToastByKey, nextToastKey, createKimiToast, type ToastEvent } from './toast';
 export * from './adminBatchToast';
 export * from './useKimiWebClient';
+
+export * from './artifactPresentation';

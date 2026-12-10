@@ -345,3 +345,14 @@ it('keeps an explicit WorkAssets widget view at its message position outside act
   const only = turn({ role: 'assistant', blocks: [{ kind: 'tool', tool: widget }] });
   expect(splitAssistantFold(only).visible).toHaveLength(1);
 });
+
+it('keeps delivered files visible outside folded tool activity after history reload', () => {
+  const resultText = JSON.stringify({ artifact_view: { version: 1, primary_path: '/work/report.pdf', files: [{ path: '/work/report.pdf', title: 'Report', type: 'pdf', size: 100, updated_at: null, revision: '1:100' }] } });
+  const value = turn({ role: 'assistant', blocks: [
+    { kind: 'tool', tool: { id: 'write', name: 'Bash', arg: '{}', status: 'ok', resultText: 'done' } },
+    { kind: 'tool', tool: { id: 'deliver', name: 'present_artifact', arg: '{}', status: 'ok', resultText } },
+    { kind: 'text', text: 'Done', final: true },
+  ] });
+  expect(assistantRenderBlocks(value).some(block => block.kind === 'tool' && block.tool.id === 'deliver')).toBe(true);
+  expect(splitAssistantFold(value).visible[0]).toMatchObject({ kind: 'tool', tool: { id: 'deliver' } });
+});

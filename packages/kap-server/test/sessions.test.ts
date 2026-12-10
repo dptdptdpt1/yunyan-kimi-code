@@ -5638,9 +5638,13 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   const htmlPath = join(widget.workspace_root, 'index.html');
   await writeFile(htmlPath, '<html><head><title>Counter</title></head><body><button>Increment</button></body></html>');
   await invoke({ operation: 'validate_widget', widget_id: widget.id });
+  expect(JSON.stringify(await kap.turns(source.id))).not.toContain('canvas_view');
   await invoke({ operation: 'place_widget', canvas_id: 'board-a', widget_id: widget.id });
   await invoke({ operation: 'place_widget', canvas_id: 'board-b', widget_id: widget.id });
   await invoke({ operation: 'show_widget', widget_id: widget.id });
+  const shown = (await kap.turns(source.id)).flatMap(turn => turn.items).filter(item => item.type === 'tool_call').at(-1)!;
+  expect(JSON.parse(String(shown.output))).toMatchObject({ canvas_view: { canvas_id: 'board-b', title: 'Board B', widget_id: widget.id } });
+  expect((await list()).sessions).toContainEqual(expect.objectContaining({ session_id: source.id, canvas_id: 'board-b' }));
   expect(JSON.stringify(await kap.turns(source.id))).toContain('widget_view');
   expect(JSON.stringify(await kap.turns(source.id))).toContain(widget.id);
   const placements = (await list()).canvases.map(canvas => canvas.placements[0]!);
@@ -5686,7 +5690,7 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   await action({ operation: 'tidy_canvas', canvas_id: 'board-b' });
   expect((await list()).canvases[1]!.placements[0]!.layout).toEqual({ mode: 'grid', x: 0, y: 0, w: 5, h: 8 });
 
-  expect(restored.sessions).toContainEqual({ session_id: source.id, canvas_id: 'board-a' });
+  expect(restored.sessions).toContainEqual({ session_id: source.id, canvas_id: 'board-b' });
   const taskNow = async () => (await kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations')).tasks[0]!;
   const runWithArtifact = async (hold: string, artifact: unknown, input?: Record<string, unknown>) => {
     model.script(held(hold, say(['Computing', 'Complete']), 1));
@@ -5735,4 +5739,39 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   expect((await list()).canvases[0]!.placements).toEqual([]);
   expect((await list()).canvases[1]!.placements[0]!.widget_id).toBe(widget.id);
   await expect(action({ operation: 'read_widget', widget_id: 'missing' })).rejects.toThrow();
+});
+
+kapTest('persists explicit multi-file delivery and validates workspace paths before presenting', { timeout: 60_000 }, async ({ kap, model }) => {
+  const session = await kap.createSession();
+  const report = join(session.cwd, 'Quarterly report.txt');
+  const data = join(session.cwd, 'data.csv');
+  await writeFile(report, 'Quarterly result');
+  await writeFile(data, 'name,value\nRevenue,100');
+  const invoke = async (args: Record<string, unknown>) => {
+    model.script(reply(call('present_artifact', args)), say('Files are ready.'));
+    await kap.prompt(session.id, 'Deliver the completed files.', { permissionMode: 'yolo' });
+    await kap.waitIdle(session.id);
+    const turns = await kap.turns(session.id);
+    return turns.flatMap(turn => turn.items).filter(item => item.type === 'tool_call').at(-1)!;
+  };
+  const delivered = await invoke({ files: [{ path: report, title: 'Report' }, { path: data }], primary_path: report });
+  expect(delivered).toMatchObject({ outcome: 'completed' });
+  const output = JSON.parse(String(delivered.output));
+  expect(output.artifact_view).toMatchObject({ version: 1, primary_path: report, files: [{ path: report, title: 'Report', type: 'txt', size: 16 }, { path: data, type: 'csv' }] });
+  await kap.restart();
+  const recovered = (await kap.turns(session.id)).flatMap(turn => turn.items).find(item => item.type === 'tool_call' && item.name === 'present_artifact');
+  expect(recovered?.output).toBe(delivered.output);
+  await writeFile(report, 'Updated quarterly result');
+  const updated = JSON.parse(String((await invoke({ files: [{ path: report }] })).output));
+  expect(updated.artifact_view.files[0].revision).not.toBe(output.artifact_view.files[0].revision);
+  const missing = await invoke({ files: [{ path: 'missing.xlsx' }] });
+  expect(missing).toMatchObject({ outcome: 'failed' });
+  const escaped = await invoke({ files: [{ path: '../outside.txt' }] });
+  expect(escaped).toMatchObject({ outcome: 'failed' });
+  await writeFile(join(dirname(session.cwd), 'outside.txt'), 'outside');
+  const linked = join(session.cwd, 'outside-link');
+  await symlink(dirname(session.cwd), linked, 'dir');
+  const symlinked = await invoke({ files: [{ path: join(linked, 'outside.txt') }] });
+  expect(symlinked).toMatchObject({ outcome: 'failed' });
+  expect(String(symlinked.output ?? symlinked.error)).toContain('outside the workspace');
 });

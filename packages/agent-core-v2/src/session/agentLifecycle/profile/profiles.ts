@@ -22,6 +22,7 @@ const AGENT_TOOLS = [
   'WaitFor',
   'Automation',
   'WorkAssets',
+  'present_artifact',
   'CronCreate',
   'CronList',
   'CronDelete',

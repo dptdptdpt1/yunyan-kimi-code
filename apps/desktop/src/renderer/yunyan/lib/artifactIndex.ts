@@ -1,3 +1,4 @@
+import { artifactPresentation } from '@moonshot-ai/app-core/client';
 import type { ChatTurn, TurnFileChange } from '@moonshot-ai/app-core/client/types';
 import { basename, pathDirname, pathRelativeTo, resolveLocalPath } from '@moonshot-ai/app-core/lib';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
@@ -49,10 +50,9 @@ export function collectSessionArtifacts(
   cwd?: string,
   changesByTurnId?: ArtifactChangesByTurnId,
 ): ArtifactItem[] {
-  if (changesByTurnId === undefined) return [];
   const artifacts = new Map<string, ArtifactItem>();
   for (const [turnIndex, turn] of turns.entries()) {
-    const changes = typeof changesByTurnId.get === 'function'
+    const changes = changesByTurnId === undefined ? undefined : typeof changesByTurnId.get === 'function'
       ? changesByTurnId.get(turn.id)
       : Object.hasOwn(changesByTurnId, turn.id)
         ? (changesByTurnId as Readonly<Record<string, readonly TurnFileChange[]>>)[turn.id]
@@ -60,6 +60,15 @@ export function collectSessionArtifacts(
     for (const change of changes ?? []) {
       const item = artifactFromChange(change, turn.id, turnIndex, cwd);
       artifacts.set(normalizePathKey(item.path), item);
+    }
+    for (const tool of turn.tools ?? []) {
+      const presentation = artifactPresentation(tool);
+      if (presentation?.kind !== 'files') continue;
+      for (const file of presentation.files) {
+        const item = artifactFromChange({ path: file.path, added: 0, removed: 0 }, turn.id, turnIndex, cwd);
+        item.name = file.title;
+        artifacts.set(normalizePathKey(item.path), item);
+      }
     }
   }
   return [...artifacts.values()].toSorted((a, b) => b.turnIndex - a.turnIndex || a.name.localeCompare(b.name) || a.path.localeCompare(b.path));

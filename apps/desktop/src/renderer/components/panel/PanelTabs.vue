@@ -482,6 +482,7 @@ watch(
       @update:dragging="panel.panelDragging.value = $event"
     />
     <div ref="shellEl" class="pt-shell" :style="{ '--pfc-host-h': `${pfcHostH}px` }">
+      <slot name="navigation" />
       <PanelTabBar
         :tabs="presentedTabs"
         :active-tab-id="panel.activeTabId.value"

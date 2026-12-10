@@ -39,9 +39,11 @@ const hasTurnChanges = computed(() => {
   const values = typeof changes.values === 'function' ? [...changes.values()] : Object.values(changes);
   return values.some((entries) => entries.length > 0);
 });
-const items = computed(() => hasTurnChanges.value
-  ? collectSessionArtifacts(props.turns, props.cwd, props.changesByTurnId)
-  : collectWorkspaceArtifacts(props.workspaceChanges ?? [], props.cwd));
+const items = computed(() => {
+  const files = new Map(collectWorkspaceArtifacts(hasTurnChanges.value ? [] : props.workspaceChanges ?? [], props.cwd).map(item => [item.path, item]));
+  for (const item of collectSessionArtifacts(props.turns, props.cwd, props.changesByTurnId)) files.set(item.path, item);
+  return [...files.values()];
+});
 const filters = computed(() => [
   { category: 'all' as const, count: items.value.length },
   ...categories.map((value) => ({
