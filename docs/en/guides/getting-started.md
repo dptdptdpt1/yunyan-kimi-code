@@ -166,6 +166,12 @@ npm install -g @moonshot-ai/kimi-code@latest
 npm uninstall -g @moonshot-ai/kimi-code
 ```
 
+## YunyanWork desktop updates
+
+Stable macOS and Windows builds include GitCode and GitHub update sources without configuration. Update checks compare both sources and select the newer stable release, preferring GitCode when versions match. If one source is unavailable, the other available source is used.
+
+Downloads still require your confirmation. If a download fails because of a network error or checksum mismatch, the app switches once only when the other source provides a package with the same version, architecture, size, and SHA512 checksum. It never falls back to an older version. Cancellation, disk permission errors, and signature verification failures do not trigger a switch. After downloading, confirm a restart to install. Canary keeps its separate GitCode test channel and does not use stable dual-source selection.
+
 ## Next steps
 
 - [Interaction and input](./interaction.md) — input box operations, approval flow, Plan mode, and Ask When Needed mode explained

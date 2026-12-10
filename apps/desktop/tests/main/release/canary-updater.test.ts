@@ -26,6 +26,10 @@ vi.mock('../../../src/main/release/mac-ad-hoc-updater', async () => {
   const { autoUpdater } = await import('electron-updater');
   return { MacAdHocUpdater: vi.fn(function () { return autoUpdater; }) };
 });
+vi.mock('../../../src/main/release/mirror-nsis-updater', async () => {
+  const { autoUpdater } = await import('electron-updater');
+  return { MirrorNsisUpdater: vi.fn(function () { return autoUpdater; }) };
+});
 vi.mock('electron-updater', async () => {
   const { EventEmitter } = await import('node:events');
   return { autoUpdater: Object.assign(new EventEmitter(), {
@@ -43,6 +47,8 @@ vi.mock('electron-updater', async () => {
 
 import { autoUpdater } from 'electron-updater';
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor';
+import { MultiSourceProvider } from '../../../src/main/release/multi-source-provider';
+import { MirrorNsisUpdater } from '../../../src/main/release/mirror-nsis-updater';
 import { GitCodeProvider } from '../../../src/main/release/gitcode-provider';
 import { MacAdHocUpdater } from '../../../src/main/release/mac-ad-hoc-updater';
 import { initAutoUpdater, getUpdateStatus, requestUpdateCheck, requestUpdateDownload, requestUpdateInstall } from '../../../src/main/release/updater';
@@ -83,7 +89,7 @@ describe('built-in GitCode release source', () => {
     updater.emit('update-available', { version: '1.0.6-canary.109.1.gbbbbbbbb' });
     await expect(checking).resolves.toMatchObject({ outcome: 'available' });
     await vi.advanceTimersByTimeAsync(0);
-    expect(mocks.fetch).toHaveBeenCalledWith(expect.stringContaining('/releases/download/v1.0.6-canary.109.1.gbbbbbbbb/changelog.zh.md'));
+    expect(mocks.fetch).toHaveBeenCalledWith(expect.stringContaining('/releases/download/v1.0.6-canary.109.1.gbbbbbbbb/changelog.zh.md'), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     requestUpdateDownload();
     expect(mocks.download).toHaveBeenCalledOnce();
     updater.emit('update-downloaded', { version: '1.0.6-canary.109.1.gbbbbbbbb' });
@@ -150,13 +156,13 @@ describe('channel isolation', () => {
 });
 
 
-describe('built-in GitCode platform updates', () => {
-  it.each(['darwin', 'win32'])('checks, downloads, and installs through GitCode on %s', async (platform) => {
+describe('built-in dual-source platform updates', () => {
+  it.each(['darwin', 'win32'])('checks, downloads, and installs through the dual-source updater on %s', async (platform) => {
     vi.useFakeTimers();
     Object.defineProperty(process, 'platform', { value: platform, configurable: true });
     mocks.app.getVersion.mockReturnValue('1.6.0');
     initAutoUpdater(mocks.restart);
-    expect(mocks.feed).toHaveBeenCalledWith({ provider: 'custom', updateProvider: GitCodeProvider, url: 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/', channel: 'latest' });
+    expect(mocks.feed).toHaveBeenCalledWith({ provider: 'custom', updateProvider: MultiSourceProvider, url: 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/desktop-updates/', channel: 'latest' });
     expect(updater.allowPrerelease).toBe(false);
     expect(updater.allowDowngrade).toBe(false);
     const checking = requestUpdateCheck();
@@ -164,8 +170,8 @@ describe('built-in GitCode platform updates', () => {
     updater.emit('update-available', { version: '1.6.1' });
     await expect(checking).resolves.toEqual({ outcome: 'available', version: '1.6.1' });
     const base = 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.6.1/';
-    expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.zh.md`);
-    expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.en.md`);
+    expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.zh.md`, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(mocks.fetch).toHaveBeenCalledWith(`${base}changelog.en.md`, expect.objectContaining({ signal: expect.any(AbortSignal) }));
     requestUpdateDownload();
     expect(mocks.download).toHaveBeenCalledOnce();
     updater.emit('download-progress', { percent: 42 });
@@ -176,21 +182,22 @@ describe('built-in GitCode platform updates', () => {
     expect(updater.autoInstallOnAppQuit).toBe(false);
     expect(mocks.install).not.toHaveBeenCalled();
     expect(MacAdHocUpdater).toHaveBeenCalledTimes(platform === 'darwin' ? 1 : 0);
+    expect(MirrorNsisUpdater).toHaveBeenCalledTimes(platform === 'win32' ? 1 : 0);
     await requestUpdateInstall();
     expect(mocks.install).toHaveBeenCalledOnce();
     expect(mocks.feed).toHaveBeenCalledOnce();
   });
 
-  it('reports a missing mirror channel as an error without switching to GitHub', async () => {
+  it('reports a final provider failure after all sources fail', async () => {
     vi.useFakeTimers();
     mocks.app.getVersion.mockReturnValue('1.6.0');
     initAutoUpdater(mocks.restart);
     const checking = requestUpdateCheck();
     await vi.advanceTimersByTimeAsync(0);
-    updater.emit('error', Object.assign(new Error('HTTP 404: latest-mac.yml'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' }));
-    await expect(checking).resolves.toEqual({ outcome: 'error', message: 'HTTP 404: latest-mac.yml' });
+    updater.emit('error', Object.assign(new Error('All update sources failed: GitCode HTTP 404; GitHub HTTP 503'), { code: 'ERR_UPDATER_CHANNEL_FILE_NOT_FOUND' }));
+    await expect(checking).resolves.toEqual({ outcome: 'error', message: 'All update sources failed: GitCode HTTP 404; GitHub HTTP 503' });
     expect(mocks.feed).toHaveBeenCalledOnce();
-    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ provider: 'custom', updateProvider: GitCodeProvider }));
+    expect(mocks.feed).toHaveBeenCalledWith(expect.objectContaining({ provider: 'custom', updateProvider: MultiSourceProvider }));
   });
 });
 

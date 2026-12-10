@@ -166,6 +166,12 @@ npm install -g @moonshot-ai/kimi-code@latest
 npm uninstall -g @moonshot-ai/kimi-code
 ```
 
+## YunyanWork 桌面端更新
+
+macOS 和 Windows 正式版内置 GitCode 与 GitHub 更新源，无需配置。检查更新时会比较两个来源的版本，选择较新的正式版；版本相同时优先 GitCode。某个来源无法访问时，使用另一个可用来源。
+
+下载仍需你确认。下载遇到网络错误或文件校验失败时，仅在另一来源提供相同版本、架构、文件大小和 SHA512 校验值的安装包时自动切换一次；不会退回旧版本。取消、磁盘权限或签名校验失败不会切源。下载完成后确认重启安装。Canary 继续使用独立的 GitCode 测试通道，不参与正式版双源选择。
+
 ## 下一步
 
 - [交互与输入](./interaction.md) — 输入框操作、审批流程、Plan 模式和 "Ask When Needed" 模式详解

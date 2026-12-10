@@ -41,6 +41,10 @@ vi.mock('../../../src/main/release/mac-ad-hoc-updater', async () => {
   const { autoUpdater } = await import('electron-updater');
   return { MacAdHocUpdater: vi.fn(function () { return autoUpdater; }) };
 });
+vi.mock('../../../src/main/release/mirror-nsis-updater', async () => {
+  const { autoUpdater } = await import('electron-updater');
+  return { MirrorNsisUpdater: vi.fn(function () { return autoUpdater; }) };
+});
 vi.mock('electron-updater', () => ({ autoUpdater: mocks.updater }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: vi.fn(), trySendDesktopEvent: vi.fn() }));

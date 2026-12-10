@@ -3,6 +3,8 @@ import { AppUpdater } from 'electron-updater';
 import type { DownloadUpdateOptions, DownloadExecutorResult } from 'electron-updater/out/AppUpdater';
 import { ElectronHttpExecutor } from 'electron-updater/out/electronHttpExecutor';
 import { dirname, join } from 'node:path';
+import { isReleaseAsset } from './multi-source-provider';
+import { withMirrorDownload } from './mirror-download';
 import { launchMacUpdate, prepareMacUpdate, takeMacUpdateFailure, type MacUpdatePlan } from './mac-update-install';
 
 export class MacAdHocUpdater extends AppUpdater {
@@ -22,13 +24,16 @@ export class MacAdHocUpdater extends AppUpdater {
   }
 
   protected async doDownloadUpdate(options: DownloadUpdateOptions): Promise<DownloadExecutorResult> {
+    return withMirrorDownload(options, (attempt) => this.downloadRelease(attempt), (message) => this.logger?.warn(message));
+  }
+
+  private async downloadRelease(options: DownloadUpdateOptions): Promise<DownloadExecutorResult> {
     const { provider, info } = options.updateInfoAndProvider;
     const expected = `YunyanWork-${info.version}-mac-${process.arch}.zip`;
     const files = provider.resolveFiles(info);
     const file = files.find((entry) => entry.url.pathname.endsWith(`/${expected}`));
-    if (file === undefined || file.url.protocol !== 'https:' || file.url.hostname !== 'gitcode.com' ||
-      file.url.pathname !== `/m0_66925868/yunyan-kimi-code/releases/download/v${info.version}/${expected}`) {
-      throw new Error('No matching GitCode update archive for this Mac');
+    if (file === undefined || !isReleaseAsset(file.url, info.version, expected)) {
+      throw new Error('No matching trusted update archive for this Mac');
     }
     return this.executeDownload({
       fileExtension: 'zip',

@@ -3,6 +3,8 @@ import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
 import { MacAdHocUpdater } from './mac-ad-hoc-updater';
 import { GitCodeProvider } from './gitcode-provider';
+import { MultiSourceProvider, RELEASE_SOURCES } from './multi-source-provider';
+import { MirrorNsisUpdater } from './mirror-nsis-updater';
 
 import { IPC } from '../ipc/ipc-channels';
 import { log } from '../diagnostics/log';
@@ -535,22 +537,22 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   };
 }
 
-const GITCODE_RELEASE_BASE = 'https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/';
-
-function releaseNotesBase(version: string): string {
-  return `${GITCODE_RELEASE_BASE}v${encodeURIComponent(version)}/`;
-}
-
 export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> {
   const notes: ReleaseNotes = {};
   await Promise.all(
     (['zh', 'en'] as const).map(async (lang) => {
-      try {
-        const response = await net.fetch(`${releaseNotesBase(version)}changelog.${lang}.md`);
-        if (response.ok) {
+      for (const source of RELEASE_SOURCES) {
+        try {
+          const response = await net.fetch(`${source.base}v${encodeURIComponent(version)}/changelog.${lang}.md`, {
+            signal: AbortSignal.timeout(10_000),
+          });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
           notes[lang] = await response.text();
+          return;
+        } catch (error) {
+          log.warn(`Cannot load ${lang} release notes from ${source.name}: ${String(error)}`);
         }
-      } catch {}
+      }
     }),
   );
   return notes;
@@ -562,11 +564,12 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
   if (!app.isPackaged || isPreviewVersion(app.getVersion()) || isPrPreviewActive()) {
     return;
   }
-  const updater = process.platform === 'darwin' ? new MacAdHocUpdater() : autoUpdater;
+  const updater = process.platform === 'darwin' ? new MacAdHocUpdater() : process.platform === 'win32' ? new MirrorNsisUpdater() : autoUpdater;
   const channel = updateChannelFromVersion(app.getVersion());
   updater.allowPrerelease = channel === 'canary';
   updater.allowDowngrade = false;
-  updater.setFeedURL({ provider: 'custom', updateProvider: GitCodeProvider, url: `${GITCODE_RELEASE_BASE}desktop-updates/`, channel });
+  const dualSource = channel === 'latest' && (process.platform === 'darwin' || process.platform === 'win32');
+  updater.setFeedURL({ provider: 'custom', updateProvider: dualSource ? MultiSourceProvider : GitCodeProvider, url: RELEASE_SOURCES[0].channel, channel });
   const isSupported = updater.isUpdateSupported.bind(updater);
   updater.isUpdateSupported = (info) =>
     updateChannelFromVersion(info.version) === channel && isSupported(info);

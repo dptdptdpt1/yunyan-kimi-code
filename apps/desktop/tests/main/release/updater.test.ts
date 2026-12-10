@@ -15,6 +15,10 @@ vi.mock('../../../src/main/release/mac-ad-hoc-updater', async () => {
   const { autoUpdater } = await import('electron-updater');
   return { MacAdHocUpdater: vi.fn(function () { return autoUpdater; }) };
 });
+vi.mock('../../../src/main/release/mirror-nsis-updater', async () => {
+  const { autoUpdater } = await import('electron-updater');
+  return { MirrorNsisUpdater: vi.fn(function () { return autoUpdater; }) };
+});
 vi.mock('electron-updater', () => ({ autoUpdater: {} }));
 vi.mock('../../../src/main/window/window-registry', () => ({ sendToRenderer: vi.fn(), markQuitting: vi.fn() }));
 vi.mock('../../../src/main/diagnostics/track', () => ({ trackDesktopEvent: trackMock, trySendDesktopEvent: vi.fn() }));
@@ -749,9 +753,21 @@ describe('fetchReleaseNotes (production fetch)', () => {
     );
 
     const notes = await fetchReleaseNotes('1.2.3');
-    expect(netFetchMock).toHaveBeenCalledWith('https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.2.3/changelog.zh.md');
-    expect(netFetchMock).toHaveBeenCalledWith('https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.2.3/changelog.en.md');
+    expect(netFetchMock).toHaveBeenCalledWith('https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.2.3/changelog.zh.md', expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(netFetchMock).toHaveBeenCalledWith('https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.2.3/changelog.en.md', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(notes).toEqual({ zh: '- 中文' });
+  });
+
+  it('loads matching-version release notes from GitHub when GitCode is unavailable', async () => {
+    netFetchMock.mockImplementation(async (url: string) => {
+      if (url.startsWith('https://gitcode.com/')) throw new Error('offline');
+      return { ok: true, text: async () => 'release notes' };
+    });
+    await expect(fetchReleaseNotes('1.6.5')).resolves.toEqual({ zh: 'release notes', en: 'release notes' });
+    expect(netFetchMock).toHaveBeenCalledWith(
+      'https://github.com/dptdptdpt1/yunyan-kimi-code/releases/download/v1.6.5/changelog.zh.md',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    );
   });
 
   it('never rejects on network errors', async () => {
