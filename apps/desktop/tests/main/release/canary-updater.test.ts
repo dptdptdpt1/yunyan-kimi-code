@@ -188,8 +188,9 @@ describe('built-in dual-source platform updates', () => {
     expect(mocks.feed).toHaveBeenCalledOnce();
   });
 
-  it('reports a final provider failure after all sources fail', async () => {
+  it.each(['darwin', 'win32'])('reports a final provider failure after all sources fail on %s', async (platform) => {
     vi.useFakeTimers();
+    Object.defineProperty(process, 'platform', { value: platform, configurable: true });
     mocks.app.getVersion.mockReturnValue('1.6.0');
     initAutoUpdater(mocks.restart);
     const checking = requestUpdateCheck();
