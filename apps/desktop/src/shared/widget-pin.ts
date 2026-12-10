@@ -18,6 +18,6 @@ export interface PinnedWidgetBridge {
 export function isWidgetPinRequest(value: unknown): value is WidgetPinRequest {
   if (!value || typeof value !== 'object') return false;
   const item = value as Record<string, unknown>;
-  return typeof item.widgetId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(item.widgetId)
-    && (item.canvasId === undefined || (typeof item.canvasId === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(item.canvasId)));
+  return typeof item['widgetId'] === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(item['widgetId'])
+    && (item['canvasId'] === undefined || (typeof item['canvasId'] === 'string' && /^[a-zA-Z0-9_-]{1,200}$/.test(item['canvasId'])));
 }

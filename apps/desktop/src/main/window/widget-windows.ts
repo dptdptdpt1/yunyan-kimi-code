@@ -29,8 +29,8 @@ export function visibleWidgetBounds(bounds: Bounds | undefined, area: Bounds): B
 function isSavedPin(value: unknown): value is SavedPin {
   if (!isWidgetPinRequest(value)) return false;
   const item = value as unknown as Record<string, unknown>;
-  const bounds = item.bounds as Bounds | undefined;
-  return typeof item.server === 'string' && typeof item.alwaysOnTop === 'boolean' && typeof item.open === 'boolean'
+  const bounds = item['bounds'] as Bounds | undefined;
+  return typeof item['server'] === 'string' && typeof item['alwaysOnTop'] === 'boolean' && typeof item['open'] === 'boolean'
     && !!bounds && [bounds.x, bounds.y, bounds.width, bounds.height].every(value => typeof value === 'number' && Number.isSafeInteger(value))
     && bounds.width >= 1 && bounds.height >= 1;
 }
@@ -87,7 +87,7 @@ async function validateWidget(request: WidgetPinRequest, target: ReturnType<type
 }
 
 function rendererUrl(target: ReturnType<typeof connection>): string {
-  const dev = process.env.KIMI_RENDERER_DEV_URL;
+  const dev = process.env['KIMI_RENDERER_DEV_URL'];
   const url = new URL('widget-pin/index.html', !app.isPackaged && dev ? dev : 'app://renderer/');
   url.searchParams.set('kimi_origin', target.baseUrl);
   if (target.embedded) url.searchParams.set('kimi_embedded', '1');

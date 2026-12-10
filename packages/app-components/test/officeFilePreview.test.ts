@@ -168,7 +168,10 @@ it('keeps the selected worksheet by name when a delivered workbook is updated', 
 it('routes PPTX files with generic PowerPoint MIME to an isolated preview and keeps old PPT explicit', async () => {
   const file = mount('report.pptx', readFileSync(`${import.meta.dirname}/fixtures/presentation-preview.pptx`));
   file.value = { ...file.value, mime: 'application/vnd.ms-powerpoint' };
-  await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('strict-dynamic'));
+  await nextTick();
+  await vi.dynamicImportSettled();
+  await nextTick();
+  expect(host.querySelector('iframe')?.srcdoc).toContain('strict-dynamic');
   expect(host.querySelector('iframe')!.getAttribute('sandbox')).toBe('allow-scripts');
   expect(host.querySelector('iframe')!.getAttribute('sandbox')).not.toContain('allow-same-origin');
   file.value = { ...file.value, path: 'legacy.ppt' };
@@ -186,7 +189,10 @@ it('rejects truncated PPTX before starting a renderer', async () => {
 
 it('ignores renderer messages from other windows and an older file generation', async () => {
   const file = mount('first.pptx', readFileSync(`${import.meta.dirname}/fixtures/presentation-preview.pptx`));
-  await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('strict-dynamic'));
+  await nextTick();
+  await vi.dynamicImportSettled();
+  await nextTick();
+  expect(host.querySelector('iframe')?.srcdoc).toContain('strict-dynamic');
   const frame = host.querySelector('iframe')!;
   const source = frame.contentWindow!;
   const channel = new DOMParser().parseFromString(frame.srcdoc, 'text/html').querySelector('script')!.textContent!.match(/,"([\da-f-]{36})"\)$/)![1];

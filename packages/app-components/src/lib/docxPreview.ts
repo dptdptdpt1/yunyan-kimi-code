@@ -21,8 +21,8 @@ function normalizeNumberingStyle(css: string): string {
       const code = Number.parseInt(hex, 16);
       return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : escape;
     });
-    if (![...decoded].some(char => glyphs[char]) || [...decoded].some(char => !glyphs[char] && !/\s/u.test(char))) return rule;
-    const normalized = [...decoded].map(char => glyphs[char] ?? char).join('');
+    if (!Array.from(decoded).some(char => glyphs[char]) || Array.from(decoded).some(char => !glyphs[char] && !/\s/u.test(char))) return rule;
+    const normalized = Array.from(decoded).map(char => glyphs[char] ?? char).join('');
     const escaped = normalized.replace(/\t/g, '\\9 ').replace(/\r/g, '\\d ').replace(/\n/g, '\\a ').replace(/\f/g, '\\c ');
     return `${selector}{${declarations.replace(/(content\s*:\s*)(["']).*?\2\s*;/is, `$1"${escaped}";`).replace(/(font-family\s*:)\s*[^;]+/i, `$1 ${symbolFont}`)}}`;
   });
@@ -39,7 +39,7 @@ export function createDocxPreviewHtml(container: HTMLElement): string {
     while (walker.nextNode()) nodes.push(walker.currentNode as Text);
     for (const node of nodes) {
       const closestFont = node.parentElement?.closest<HTMLElement>('[style*="font-family"]');
-      if (closestFont !== element || ![...node.data].some(char => glyphs[char])) continue;
+      if (closestFont !== element || !Array.from(node.data).some(char => glyphs[char])) continue;
       const fragment = doc.createDocumentFragment();
       for (const char of node.data) {
         if (!glyphs[char]) fragment.append(char);

@@ -1,8 +1,8 @@
 import type { PinnedWidgetBridge, WidgetPinBridge, WidgetPinRequest } from '../../../shared/widget-pin';
 
 export function widgetPinBridge(): WidgetPinBridge | undefined {
-  return (window as Window & { kimiDesktop?: Partial<WidgetPinBridge> }).kimiDesktop?.pinWidget
-    ? (window as Window & { kimiDesktop: WidgetPinBridge }).kimiDesktop : undefined;
+  const bridge = (window as Window & { kimiDesktop?: WidgetPinBridge }).kimiDesktop;
+  return bridge?.pinWidget ? bridge : undefined;
 }
 
 export function widgetStateBridge(): Pick<WidgetPinBridge, 'notifyWorkAssetsChanged' | 'onWorkAssetsChanged'> | undefined {

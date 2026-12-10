@@ -14,7 +14,7 @@ export default async function runPresentation(moduleUrl, channel) {
   document.addEventListener('submit', preventNavigation, true);
   try {
     const engine = await import(moduleUrl);
-    window.addEventListener('message', async event => {
+    const handleMessage = async event => {
       if (event.source !== parent || event.data?.channel !== channel || busy) return;
       busy = true;
       try {
@@ -43,7 +43,8 @@ export default async function runPresentation(moduleUrl, channel) {
         busy = false;
         notify({ type: 'idle' });
       }
-    });
+    };
+    window.addEventListener('message', event => { void handleMessage(event); });
     notify({ type: 'ready' });
   } catch (error) {
     notify({ type: 'error', error: error instanceof Error ? error.message : String(error) });
