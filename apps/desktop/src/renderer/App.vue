@@ -26,6 +26,7 @@ import Sidebar from './components/Sidebar.vue';
 import { useWorkMode, useWorkUiAppearance } from './yunyan/composables/useWorkMode';
 import { YUNYAN_BRAND } from './yunyan/config/brand';
 import { useKhaChat } from './yunyan/composables/useKhaChat';
+import { useKhaArtifactPreview } from './yunyan/composables/useKhaArtifactPreview';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
 import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
 import PluginsHubView from './yunyan/components/PluginsHubView.vue';
@@ -43,7 +44,7 @@ import { useAutomations } from './yunyan/composables/useAutomations';
 import CloudTaskCenterView from './yunyan/components/CloudTaskCenterView.vue';
 import { collectWorkspaceArtifacts, type ArtifactItem } from './yunyan/lib/artifactIndex';
 import type { TaskItem } from '@moonshot-ai/app-core/client/types';
-import { ResizeHandle } from '@moonshot-ai/app-components';
+import { ResizeHandle, FilePreview } from '@moonshot-ai/app-components';
 import ConversationPane from './components/chat/ConversationPane.vue';
 import PanelTabs from './components/panel/PanelTabs.vue';
 import { focusAfterTabClose, focusClosedPanelToggle } from './components/panel/tabCloseFocus';
@@ -184,6 +185,8 @@ watch([appMode, client.initialized], ([mode, initialized]) => {
   if (mode === 'work' && initialized) void localPlugins.refresh();
 }, { immediate: true });
 const khaChat = useKhaChat();
+const khaPreview = useKhaArtifactPreview(khaChat.releaseArtifactUrl);
+watch([khaChat.sessionId, khaChat.configRevision], khaPreview.close, { flush: 'sync' });
 provide(WorkWidgetRendererKey, WorkWidgetView);
 const workAssets = useWorkAssets(client.initialized);
 const dashboards = useDashboards();
@@ -1534,10 +1537,6 @@ async function handleDashboardPrompt(sessionId: string, prompt: string, send: bo
   }
 }
 
-function handlePreviewKhaArtifact({ objectUrl }: { objectUrl: string }): void {
-  window.open(objectUrl, '_blank', 'noopener,noreferrer');
-}
-
 async function handleOpenDashboardSource(path: string, sessionId?: string): Promise<void> {
   if (sessionId) await client.selectSession(sessionId);
   setNavTab('work');
@@ -2744,6 +2743,7 @@ function openPr(url: string): void {
         'panel-expanded': navTab === 'work' && !showArtifactsDrawer && !showConversationBoard && panel.panelExpanded.value,
         'right-panel-open': navTab === 'work' && (showArtifactsDrawer || showConversationBoard || panel.panelVisible.value),
         'conversation-board-open': showConversationBoard,
+        'chat-preview-open': navTab === 'chat' && khaPreview.visible.value,
         'panel-context-switching': panelContextSwitching,
       }"
       :inert="showOnboarding"
@@ -2853,9 +2853,25 @@ function openPr(url: string): void {
         :enabled-plugin-labels="enabledPluginLabels"
         :enabled-plugin-icons="enabledPluginIcons"
         @open-settings="showSettings = true"
-        @preview-artifact="handlePreviewKhaArtifact"
+        @preview-artifact="khaPreview.open"
       />
     </KeepAlive>
+    <aside v-if="navTab === 'chat' && khaPreview.visible.value" class="yunyan-chat-preview" aria-label="文件预览">
+      <FilePreview
+        :file="khaPreview.file.value"
+        :loading="khaPreview.loading.value"
+        :error="khaPreview.error.value"
+        :binary-blob="khaPreview.artifact.value?.blob"
+        :media-url="khaPreview.mediaUrl.value"
+        :download-url="khaPreview.artifact.value?.objectUrl"
+        :download-name="khaPreview.artifact.value?.name"
+        :display-path="khaPreview.artifact.value?.name"
+        :external-actions="false"
+        remote
+        closable
+        @close="khaPreview.close"
+      />
+    </aside>
     <WorkPluginsView
       v-if="navTab === 'plugins' && appMode === 'work'"
       class="yunyan-main"
@@ -3311,6 +3327,10 @@ function openPr(url: string): void {
 
 <style scoped>
 .yunyan-main { grid-column: 3 / -1; grid-row: 1 / -1; box-sizing: border-box; }
+.app.chat-preview-open:not(.mobile) { grid-template-columns: auto 0 minmax(320px, 1fr) minmax(360px, 1.2fr); }
+.app.chat-preview-open:not(.mobile) > .yunyan-main { grid-column: 3; }
+.yunyan-chat-preview { grid-column: 4; grid-row: 1 / -1; min-height: 0; min-width: 0; border-left: var(--p-hairline) solid var(--color-line); }
+.app.mobile > .yunyan-chat-preview { position: absolute; inset: 0; z-index: var(--z-sticky); background: var(--color-bg); }
 .app > .yunyan-artifacts { grid-column: 4; grid-row: 1 / -1; width: min(340px, 40vw); border-left: var(--p-hairline) solid var(--color-line); }
 .yunyan-conversation-board { grid-column: 4; grid-row: 1 / -1; display: flex; flex-direction: column; min-height: 0; border-left: var(--p-hairline) solid var(--color-line); }
 .app.conversation-board-open:not(.mobile) { grid-template-columns: auto 0 minmax(320px, 0.8fr) minmax(0, 2fr); }

@@ -26,6 +26,18 @@ export default {
   binaryNoPreview: '无法预览此文件（{mime} · {size}），可用其他应用打开',
   unknownType: '未知类型',
   copyCode: '复制代码',
+  office: {
+    "basicPreview": "基础预览：复杂排版、图表和数字格式可能与原文件不同；公式只显示已保存的结果。可下载查看原文件。",
+    "worksheet": "工作表",
+    "page": "第 {current} / {total} 页",
+    "previous": "上一页",
+    "next": "下一页",
+    "columnLimit": "仅显示前 {count} 列，查看全部列请下载原文件。",
+    "emptySheet": "工作表为空，或文件没有可见工作表。",
+    "uncachedFormula": "[公式结果未保存]",
+    "invalidBinary": "文档缺少二进制文件数据。",
+    "failed": "无法预览文档：{reason}。加密或损坏的文件无法预览。"
+},
   errors: {
     emptyPath: '文件路径为空',
     unsupportedPath: '不支持预览 URL 或远程路径',

@@ -12,6 +12,7 @@ import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
+import OfficeFilePreview from './OfficeFilePreview.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
 import OpenInMenu from './chat/OpenInMenu.vue';
 import FileTreePositionMenu from './FileTreePositionMenu.vue';
@@ -30,6 +31,7 @@ function resolveImageSrc(src: string): string {
 }
 async function resolveMarkdownImage(src: string): Promise<string> {
   const resolved = resolveImageSrc(src);
+  if (props.remote) return /^(https?:|data:|blob:)/i.test(src) ? src : '';
   if (parentResolveImage) return parentResolveImage(resolved);
   return resolved;
 }
@@ -55,6 +57,9 @@ const props = defineProps<{
   line?: number;
   downloadUrl?: string | null;
   mediaUrl?: string | null;
+  binaryBlob?: Blob;
+  remote?: boolean;
+  downloadName?: string;
   displayPath?: string;
   closable?: boolean;
   externalActions?: boolean;
@@ -81,7 +86,7 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 
 const rootRef = ref<HTMLElement | null>(null);
 
-type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'binary';
+type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'office' | 'binary';
 
 const contentKind = computed<ContentKind>(() => {
   const f = props.file;
@@ -90,6 +95,7 @@ const contentKind = computed<ContentKind>(() => {
   const lang = f.languageId ?? '';
   const lowerPath = f.path.toLowerCase();
 
+  if (/\.(docx|xlsx)$/i.test(lowerPath) || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'office';
   if (mime === 'text/markdown' || lang === 'markdown' || lang === 'md' || lowerPath.endsWith('.mdx')) return 'markdown';
   if (mime === 'application/json' || lang === 'json') return 'json';
   if (mime === 'text/html' || lang === 'html' || lowerPath.endsWith('.html') || lowerPath.endsWith('.htm')) return 'html';
@@ -288,7 +294,7 @@ const hostActions = computed(() => Boolean(props.externalActions) && localFiles.
 const openWithDefaultApp = inject(OpenWithDefaultAppKey, undefined);
 const warningsStore = useWarningsStore();
 const canOpenInDefaultApp = computed(
-  () => openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
+  () => !props.remote && openWithDefaultApp !== undefined && isOfficeDocumentPath(openTargetPath.value),
 );
 
 async function openInDefaultApp(): Promise<void> {
@@ -396,7 +402,7 @@ function menuDownload(): void {
 
 <template>
   <div ref="rootRef" class="file-preview panel-file-head" :class="{ 'fp-refreshing': refreshing }">
-    <PanelHeader v-if="file || loading || error" :title="fileTitle" :title-tooltip="openTargetPath" :closable="false">
+    <PanelHeader v-if="file || loading || error" :title="fileTitle" :title-tooltip="openTargetPath" :closable="Boolean(remote && closable)" @close="emit('close')">
         <IconButton
           v-if="treeAvailable"
           class="fp-tree-toggle tree-toggle-head"
@@ -431,7 +437,7 @@ function menuDownload(): void {
             ]"
             @update:model-value="setHtmlMode"
           />
-          <HtmlOpenActions v-if="contentKind === 'html'" :path="openTargetPath" />
+          <HtmlOpenActions v-if="!remote && contentKind === 'html'" :path="openTargetPath" />
           <SegmentedControl
             v-if="contentKind === 'markdown'"
             :model-value="markdownMode"
@@ -462,7 +468,7 @@ function menuDownload(): void {
           >
             <Icon :name="codeWrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
           </IconButton>
-          <OpenInMenu v-if="openInService && localFiles" :file-path="openTargetPath" />
+          <OpenInMenu v-if="!remote && openInService && localFiles" :file-path="openTargetPath" />
           <template v-else>
             <IconButton size="sm" :class="{ copied: copiedPath }" :label="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" :tooltip="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" @click="copyPath">
               <Icon v-if="!copiedPath" name="link" size="md" />
@@ -507,7 +513,7 @@ function menuDownload(): void {
           <FileTreePositionMenu v-if="treeAvailable" class="fp-tree-settings" />
         </div>
       </PanelHeader>
-      <a ref="downloadRef" :href="downloadUrl ?? undefined" target="_blank" rel="noreferrer" download hidden />
+      <a ref="downloadRef" :href="downloadUrl ?? undefined" target="_blank" rel="noreferrer" :download="downloadName ?? true" hidden />
       <div v-if="assumed && file" class="fp-assumed" :title="openTargetPath">{{ t('filePreview.assumedResolution', { path: openTargetPath }) }}</div>
       <div v-if="file?.truncated" class="fp-truncated">
         {{ t('filePreview.truncatedNotice', { shown: formatSize(FILE_PREVIEW_MAX_BYTES), total: formatSize(file.size) }) }}
@@ -582,6 +588,8 @@ function menuDownload(): void {
             <HighlightedCode :code="lines" :path="highlightPath" :line-numbers="lineNumberList" :framed="false" :line-class="lineClass" :wrap="codeWrap" />
           </div>
         </div>
+
+        <OfficeFilePreview v-else-if="contentKind === 'office'" :file="file" :blob="binaryBlob" />
 
         <!-- Body: PDF -->
         <div v-else-if="contentKind === 'pdf'" class="fp-body fp-pdf-wrap" data-panel-content>

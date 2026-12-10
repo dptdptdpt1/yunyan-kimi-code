@@ -927,7 +927,7 @@ describe('KHA chat state', () => {
     expect(chat.artifacts.value).toEqual([artifact]);
     expect(chat.loadingHistory.value).toBe(false);
     expect(cancel).toHaveBeenCalledOnce();
-    await expect(chat.downloadArtifact(artifact)).resolves.toEqual({ name: artifact.name, contentType: 'text/markdown', objectUrl: 'blob:example' });
+    await expect(chat.downloadArtifact(artifact)).resolves.toEqual({ name: artifact.name, contentType: 'text/markdown', objectUrl: 'blob:example', blob: expect.any(Blob) });
     expect(createUrl).toHaveBeenCalledOnce();
     resetKhaChatForTest();
     expect(revokeUrl).toHaveBeenCalledWith('blob:example');
@@ -999,14 +999,16 @@ describe('KHA chat state', () => {
     expect(chat.sending.value).toBe(false);
   });
 
-  it('does not create a preview URL when a download finishes after disposal', async () => {
+  it.each(['disposal', 'session change', 'config change'])('does not create a preview URL when a download finishes after %s', async (change) => {
     const download = deferred<Response>();
     vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockReturnValue(download.promise));
     const createUrl = vi.spyOn(URL, 'createObjectURL');
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     const preview = chat.downloadArtifact(artifact);
-    resetKhaChatForTest();
+    if (change === 'disposal') resetKhaChatForTest();
+    else if (change === 'session change') chat.sessionId.value = 'another-session';
+    else chat.saveConfig({ baseUrl: 'https://other.example.test', apiKey: 'OTHER_API_KEY' });
     download.resolve(new Response('report'));
     await expect(preview).resolves.toBeUndefined();
     expect(createUrl).not.toHaveBeenCalled();

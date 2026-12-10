@@ -19,13 +19,13 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   openSettings: [];
-  previewArtifact: [payload: { name: string; contentType: string; objectUrl: string }];
+  previewArtifact: [payload: { name: string; contentType: string; objectUrl: string; blob: Blob }];
 }>();
 
 const {
   configRevision, apiKey, selectedAgentId,
   messages, draft, artifacts, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
-  refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact,
+  refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
   retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
 } = useKhaChat();
 const { setNavTab, engineeringMode } = useWorkMode();
@@ -110,13 +110,17 @@ function onKeydown(event: KeyboardEvent) {
 
 
 
+let previewGeneration = 0;
+
 async function openArtifact(artifact: KhaArtifact, preview: boolean) {
   if (busyArtifacts.value.has(artifact.id)) return;
   busyArtifacts.value.add(artifact.id);
+  const currentPreview = preview ? ++previewGeneration : previewGeneration;
   try {
     const payload = await downloadArtifact(artifact);
     if (!payload) return;
-    if (preview) emit('previewArtifact', payload);
+    if (preview && currentPreview !== previewGeneration) releaseArtifactUrl(payload.objectUrl);
+    else if (preview) emit('previewArtifact', payload);
     else {
       const link = document.createElement('a');
       link.href = payload.objectUrl;

@@ -698,16 +698,22 @@ function createKhaChat() {
     }
   }
 
+  function releaseArtifactUrl(objectUrl: string) {
+    if (objectUrls.delete(objectUrl)) URL.revokeObjectURL(objectUrl);
+  }
+
   async function downloadArtifact(artifact: KhaArtifact) {
+    const contextSession = sessionId.value;
+    const contextRevision = configRevision.value;
     try {
       const client = createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value });
       const result = await client.downloadArtifactContent(artifact.id);
-      if (disposed) return undefined;
+      if (disposed || contextSession !== sessionId.value || contextRevision !== configRevision.value) return undefined;
       const objectUrl = URL.createObjectURL(result.blob);
       objectUrls.add(objectUrl);
-      return { name: result.filename ?? artifact.name, contentType: result.contentType, objectUrl };
+      return { name: result.filename ?? artifact.name, contentType: result.contentType, objectUrl, blob: result.blob };
     } catch (reason) {
-      error.value = `无法下载产物：${errorText(reason)}`;
+      if (!disposed && contextSession === sessionId.value && contextRevision === configRevision.value) error.value = `无法下载产物：${errorText(reason)}`;
       return undefined;
     }
   }
@@ -726,6 +732,6 @@ function createKhaChat() {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
-    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact,
+    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
   };
 }

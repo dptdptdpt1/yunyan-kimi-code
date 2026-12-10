@@ -78,6 +78,14 @@ How the two sides compare:
 
 </div>
 
+## File preview
+
+Select a file in the file panel to preview it. In Chat, click **Preview** on a cloud artifact to open it on the right. Closing the preview or switching conversations clears it.
+
+Word `.docx` previews include text, embedded images, and basic tables. Excel `.xlsx` previews support visible worksheet selection, merged cells, basic fonts and background colors, with 100 rows per page and up to the first 100 columns. Files are parsed locally without sending them to a third-party conversion service. Office files are limited to 10 MiB.
+
+This is a basic preview: complex layouts, charts, and number formats may differ from the original. Formulas show only results saved in the file; missing results are labeled and are not recalculated. Encrypted or damaged documents, legacy `.doc` and `.xls` files, and PowerPoint do not support embedded preview. Download the original to open it in the appropriate application.
+
 ## Security notes
 
 - **Set a parallel credential**: when binding a LAN address, also set the `KIMI_CODE_PASSWORD` environment variable; the server then rate-limits authentication failures automatically.

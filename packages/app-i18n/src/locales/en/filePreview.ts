@@ -26,6 +26,18 @@ export default {
   binaryNoPreview: "Can't preview this file ({mime} · {size}). Open with another app",
   unknownType: 'unknown type',
   copyCode: 'Copy code',
+  office: {
+    "basicPreview": "Basic preview: complex layouts, charts and number formats may differ. Formulas show saved results only. Download to view the original.",
+    "worksheet": "Worksheet",
+    "page": "Page {current} of {total}",
+    "previous": "Previous",
+    "next": "Next",
+    "columnLimit": "Showing the first {count} columns. Download to view all columns.",
+    "emptySheet": "This worksheet is empty or there are no visible worksheets.",
+    "uncachedFormula": "[Formula result not saved]",
+    "invalidBinary": "The document does not contain binary file data.",
+    "failed": "Unable to preview this document: {reason}. Encrypted or damaged files cannot be previewed."
+},
   errors: {
     emptyPath: 'File path is empty',
     unsupportedPath: 'URLs and remote paths cannot be previewed',

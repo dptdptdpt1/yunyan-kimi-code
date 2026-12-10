@@ -1123,8 +1123,8 @@ describe('shared research entry integration', () => {
         ...mode, sessionsStore, catalog: { ...catalog, connected: ref(true) }, khaChat: useKhaChat(),
         handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff,
         handleOpenDashboardSource: vi.fn(), showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
-        handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), handlePreviewKhaArtifact: vi.fn(),
-        pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [],
+        handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), khaPreview: { open: vi.fn() },
+        pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [], enabledPluginIcons: [],
       }),
       render: compile(`<Sidebar />${templates!.join('\n')}${chatTemplate}`),
     });
