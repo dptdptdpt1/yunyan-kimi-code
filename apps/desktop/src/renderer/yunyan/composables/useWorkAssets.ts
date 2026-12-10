@@ -1,4 +1,5 @@
 import { onScopeDispose, ref, watch, type Ref } from 'vue';
+import { widgetStateBridge } from './useWidgetPin';
 import { getClientApi } from '@moonshot-ai/app-client/client';
 import type { AppWorkAssets } from '@moonshot-ai/app-core/api';
 
@@ -46,6 +47,7 @@ function act(action: Record<string, unknown>): Promise<unknown> {
     controller = undefined;
     try {
       const result = await getClientApi().actOnWorkAsset(action);
+      widgetStateBridge()?.notifyWorkAssetsChanged();
       return result.result;
     } finally {
       mutations -= 1;
@@ -58,9 +60,10 @@ function act(action: Record<string, unknown>): Promise<unknown> {
 
 export function useWorkAssets(initialized?: Ref<boolean>) {
   if (initialized) {
+    const stopUpdates = widgetStateBridge()?.onWorkAssetsChanged(() => { if (initialized.value) void refresh(true); });
     const stop = watch(initialized, ready => { if (ready) void refresh(); }, { immediate: true });
     const timer = setInterval(() => { if (initialized.value && !mutations) void refresh(); }, 1500);
-    onScopeDispose(() => { stop(); clearInterval(timer); generation += 1; controller?.abort(); controller = undefined; });
+    onScopeDispose(() => { stop(); stopUpdates?.(); clearInterval(timer); generation += 1; controller?.abort(); controller = undefined; });
   }
   return { assets, error, loaded, refresh, act };
 }

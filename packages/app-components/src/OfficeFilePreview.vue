@@ -3,7 +3,8 @@ import { computed, onScopeDispose, ref, shallowRef, watch, type CSSProperties } 
 import { useI18n } from 'vue-i18n';
 import type { Cell, Workbook } from 'exceljs';
 import { FILE_PREVIEW_MAX_BYTES, type FileData } from '@moonshot-ai/app-core/client';
-import { Button, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Icon, Spinner, Tooltip } from '@moonshot-ai/app-ui';
+import { createDocxPreviewHtml } from './lib/docxPreview';
 
 const props = defineProps<{ file: FileData; blob?: Blob }>();
 const { t } = useI18n();
@@ -109,11 +110,10 @@ watch(() => [props.file, props.blob] as const, async () => {
       const container = inertDocument.createElement('div');
       await renderAsync(data, container, undefined, {
         useBase64URL: true, renderAltChunks: false, ignoreFonts: true,
-        ignoreWidth: true, ignoreHeight: true, renderComments: false,
+        ignoreWidth: false, ignoreHeight: false, renderComments: false,
       });
-      for (const element of container.querySelectorAll('a')) element.removeAttribute('href');
       if (current !== generation) return;
-      documentHtml.value = `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><style>body{margin:0;background:#f5f5f5}.docx-wrapper{padding:16px!important}.docx-wrapper>section.docx{box-sizing:border-box;max-width:100%;padding:24px!important}img{max-width:100%;height:auto}table{max-width:100%}</style></head><body>${container.innerHTML}</body></html>`;
+      documentHtml.value = createDocxPreviewHtml(container);
     } else {
       const { default: ExcelJS } = await import('exceljs');
       const loaded = new ExcelJS.Workbook();
@@ -137,9 +137,16 @@ onScopeDispose(() => { generation += 1; });
     <div v-if="loading" class="office-status"><Spinner size="sm" />{{ t('filePreview.loading') }}</div>
     <div v-else-if="error" class="office-status" role="alert">{{ error }}</div>
     <template v-else>
-      <p class="office-notice">{{ t('filePreview.office.basicPreview') }}</p>
-      <iframe v-if="documentHtml" class="office-document" sandbox="" :srcdoc="documentHtml" :title="file.path" />
+      <template v-if="documentHtml">
+        <iframe class="office-document" sandbox="" :srcdoc="documentHtml" :title="file.path" />
+        <Tooltip :text="t('filePreview.office.documentPreview')" placement="left">
+          <span class="office-document-note" tabindex="0" :aria-label="t('filePreview.office.documentPreview')">
+            <Icon name="info" size="sm" />
+          </span>
+        </Tooltip>
+      </template>
       <template v-else-if="workbook">
+        <p class="office-notice">{{ t('filePreview.office.basicPreview') }}</p>
         <div class="office-toolbar">
           <select v-model="sheetIndex" :aria-label="t('filePreview.office.worksheet')">
             <option v-for="(item, index) in sheets" :key="item.id" :value="index">{{ item.name }}</option>
@@ -170,10 +177,12 @@ onScopeDispose(() => { generation += 1; });
 </template>
 
 <style scoped>
-.office-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-sans); }
+.office-preview { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-sans); }
 .office-status { display: flex; gap: 8px; padding: 24px; overflow-wrap: anywhere; }
 .office-notice { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-line); }
 .office-document { flex: 1; min-height: 0; width: 100%; border: 0; background: white; }
+.office-document-note { position: absolute; top: 8px; right: 20px; display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; color: var(--color-text-secondary); background: var(--color-bg); cursor: help; }
+.office-document-note:hover, .office-document-note:focus-visible { color: var(--color-text); }
 .office-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px; }
 .office-toolbar select { max-width: 220px; min-width: 0; padding: 4px; color: inherit; background: var(--color-bg); }
 .office-grid { overflow: auto; flex: 1; min-height: 0; background: white; color: #222; }

@@ -19,6 +19,11 @@ vi.mock('electron', () => ({
 }));
 
 const WHITELIST = [
+  'pinWidget',
+  'restoreWidgetPins',
+  'notifyWorkAssetsChanged',
+  'onWorkAssetsChanged',
+  'onOpenWidgetBoard',
   'ensureWorkTaskDirectory',
   'readDashboardSystemSnapshot',
   'browserOverlaySupported',

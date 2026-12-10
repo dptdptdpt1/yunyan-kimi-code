@@ -27,6 +27,7 @@ export default {
   unknownType: 'unknown type',
   copyCode: 'Copy code',
   office: {
+    "documentPreview": "Document preview · Complex layouts may differ",
     "basicPreview": "Basic preview: complex layouts, charts and number formats may differ. Formulas show saved results only. Download to view the original.",
     "worksheet": "Worksheet",
     "page": "Page {current} of {total}",
@@ -38,6 +39,17 @@ export default {
     "invalidBinary": "The document does not contain binary file data.",
     "failed": "Unable to preview this document: {reason}. Encrypted or damaged files cannot be previewed."
 },
+  presentation: {
+    notice: 'Local slide preview. Complex graphics and fonts may differ; animations, external links and remote media are disabled. Download to view the original.',
+    legacy: 'Legacy .ppt files cannot be previewed. Open the original in PowerPoint or save it as .pptx.',
+    empty: 'The presentation contains no slides.',
+    failed: 'Unable to preview this presentation: {reason}',
+    partial: 'Some slide elements could not be rendered: {reason}',
+    page: 'Slide {current} of {total}',
+    zoomOut: 'Zoom out',
+    zoomIn: 'Zoom in',
+    fit: 'Fit width',
+  },
   errors: {
     emptyPath: 'File path is empty',
     unsupportedPath: 'URLs and remote paths cannot be previewed',

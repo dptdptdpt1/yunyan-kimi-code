@@ -11,6 +11,7 @@ const nativeExternals = ['electron', 'node-pty', 'electron-updater', 'canvas', '
 const entries = {
   main: 'src/main/app/index.ts',
   preload: 'src/main/ipc/preload.ts',
+  widgetPreload: 'src/main/window/widget-preload.ts',
   'browser-receipt-worker': 'src/main/browser/browser-receipt-worker.ts',
   'browser-control-preload': 'src/main/browser/browser-control-preload.ts',
   'browser-overlay-preload': 'src/main/browser/browser-overlay-preload.ts',

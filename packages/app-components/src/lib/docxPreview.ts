@@ -1,0 +1,65 @@
+const symbolGlyphs: Record<string, Readonly<Record<string, string>>> = {
+  symbol: { '\uf0b7': '•' },
+  wingdings: { '\uf0a7': '▪', '\uf076': '❖', '\uf0d8': '➢', '\uf0fc': '✓' },
+};
+
+const symbolFont = 'Arial, "PingFang SC", "Microsoft YaHei", sans-serif';
+
+function glyphsForFont(fontFamily: string): Readonly<Record<string, string>> | undefined {
+  const primary = fontFamily.split(',')[0]?.trim().replace(/^['"]|['"]$/g, '').toLowerCase();
+  return primary ? symbolGlyphs[primary] : undefined;
+}
+
+function normalizeNumberingStyle(css: string): string {
+  return css.replace(/(p\.docx-num-[\w-]+:{1,2}before\s*)\{([^{}]*)\}/g, (rule: string, selector: string, declarations: string) => {
+    const font = declarations.match(/(?:^|;)\s*font-family\s*:\s*([^;]+)/i)?.[1];
+    const glyphs = font ? glyphsForFont(font) : undefined;
+    if (!glyphs) return rule;
+    const content = declarations.match(/(?:^|;)\s*content\s*:\s*(["'])(.*?)\1\s*;/is)?.[2];
+    if (content === undefined) return rule;
+    const decoded = content.replace(/\\([\da-f]{1,6})(?:\r\n|[\t\n\r\f ])?/gi, (escape: string, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : escape;
+    });
+    if (![...decoded].some(char => glyphs[char]) || [...decoded].some(char => !glyphs[char] && !/\s/u.test(char))) return rule;
+    const normalized = [...decoded].map(char => glyphs[char] ?? char).join('');
+    const escaped = normalized.replace(/\t/g, '\\9 ').replace(/\r/g, '\\d ').replace(/\n/g, '\\a ').replace(/\f/g, '\\c ');
+    return `${selector}{${declarations.replace(/(content\s*:\s*)(["']).*?\2\s*;/is, `$1"${escaped}";`).replace(/(font-family\s*:)\s*[^;]+/i, `$1 ${symbolFont}`)}}`;
+  });
+}
+
+export function createDocxPreviewHtml(container: HTMLElement): string {
+  const doc = container.ownerDocument;
+  for (const style of container.querySelectorAll('style')) style.textContent = normalizeNumberingStyle(style.textContent ?? '');
+  for (const element of container.querySelectorAll<HTMLElement>('[style]')) {
+    const glyphs = glyphsForFont(element.style.fontFamily);
+    if (!glyphs) continue;
+    const walker = doc.createTreeWalker(element, NodeFilter.SHOW_TEXT);
+    const nodes: Text[] = [];
+    while (walker.nextNode()) nodes.push(walker.currentNode as Text);
+    for (const node of nodes) {
+      const closestFont = node.parentElement?.closest<HTMLElement>('[style*="font-family"]');
+      if (closestFont !== element || ![...node.data].some(char => glyphs[char])) continue;
+      const fragment = doc.createDocumentFragment();
+      for (const char of node.data) {
+        if (!glyphs[char]) fragment.append(char);
+        else {
+          const span = doc.createElement('span');
+          span.style.fontFamily = symbolFont;
+          span.textContent = glyphs[char];
+          fragment.append(span);
+        }
+      }
+      node.replaceWith(fragment);
+    }
+  }
+  for (const element of container.querySelectorAll('a')) element.removeAttribute('href');
+  return `<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; font-src data:; base-uri 'none'; form-action 'none'"><style data-docx-preview-defaults>
+body{margin:0;background:#f6f7f9;font-family:Arial,"PingFang SC","Microsoft YaHei","Noto Sans CJK SC",sans-serif;line-height:1.65}
+:where(.docx-wrapper>section.docx){width:820px}
+:where(.docx td,.docx th){padding:6px 8px}
+</style></head><body>${container.innerHTML}<style data-docx-preview-canvas>
+.docx-wrapper{background:#f6f7f9;padding:24px 16px;box-sizing:border-box;width:max-content;min-width:100%;gap:24px}
+.docx-wrapper>section.docx{flex-shrink:0;margin-bottom:0;border-radius:8px;outline:1px solid #e5e7eb;box-shadow:0 2px 12px rgb(15 23 42 / 7%)}
+</style></body></html>`;
+}

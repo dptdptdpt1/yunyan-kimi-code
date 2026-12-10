@@ -1,4 +1,11 @@
 export const IPC = {
+  widgetPin: 'kimi:widget-pin',
+  widgetRestore: 'kimi:widget-restore',
+  widgetState: 'kimi:widget-state',
+  widgetCommand: 'kimi:widget-command',
+  widgetOpenBoard: 'kimi:widget-open-board',
+  widgetAssetsChanged: 'kimi:widget-assets-changed',
+  widgetError: 'kimi:widget-error',
   ensureWorkTaskDirectory: 'kimi:ensure-work-task-directory',
   dashboardSystemSnapshot: 'kimi:dashboard-system-snapshot',
   theme: 'kimi:theme',

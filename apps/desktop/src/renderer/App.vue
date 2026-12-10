@@ -26,6 +26,7 @@ import Sidebar from './components/Sidebar.vue';
 import { useWorkMode, useWorkUiAppearance } from './yunyan/composables/useWorkMode';
 import { YUNYAN_BRAND } from './yunyan/config/brand';
 import { useKhaChat } from './yunyan/composables/useKhaChat';
+import { widgetPinBridge } from './yunyan/composables/useWidgetPin';
 import { useArtifactPresentation } from './yunyan/composables/useArtifactPresentation';
 import { useKhaArtifactPreview } from './yunyan/composables/useKhaArtifactPreview';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
@@ -191,6 +192,28 @@ watch([khaChat.sessionId, khaChat.configRevision], khaPreview.close, { flush: 's
 provide(WorkWidgetRendererKey, WorkWidgetView);
 const workAssets = useWorkAssets(client.initialized);
 const dashboards = useDashboards();
+let stopWidgetBoard: (() => void) | undefined;
+onMounted(() => {
+  const bridge = widgetPinBridge();
+  stopWidgetBoard = bridge?.onOpenWidgetBoard(request => {
+    void workAssets.refresh().then(() => {
+      if (workAssets.error.value) throw new Error(workAssets.error.value);
+      const canvas = workAssets.assets.value.canvases.find(item => request.canvasId ? item.id === request.canvasId : item.placements.some(item => item.widget_id === request.widgetId));
+      if (!canvas) throw new Error('这个小组件尚未挂载到看板');
+      setAppMode('work');
+      dashboards.setActiveBoard(canvas.id);
+      setNavTab('dashboard');
+    }).catch(cause => client.notify({ severity: 'warning', title: cause instanceof Error ? cause.message : String(cause) }));
+  });
+});
+onUnmounted(() => stopWidgetBoard?.());
+let restoredWidgetPins = false;
+watch(client.initialized, ready => {
+  if (!ready || restoredWidgetPins) return;
+  restoredWidgetPins = true;
+  void widgetPinBridge()?.restoreWidgetPins().catch(cause => client.notify({ severity: 'warning', title: cause instanceof Error ? cause.message : String(cause) }));
+}, { immediate: true });
+
 watch(() => workAssets.assets.value.canvases, canvases => { dashboards.syncBoards(canvases); });
 const dashboardTasks = useDashboardTasks();
 const conversationBoard = computed(() => {

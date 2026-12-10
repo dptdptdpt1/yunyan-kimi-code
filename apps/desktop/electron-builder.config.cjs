@@ -5,6 +5,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
+const pptxRendererRoot = path.resolve(path.dirname(require.resolve('@aiden0z/pptx-renderer', { paths: [path.dirname(require.resolve('@moonshot-ai/app-components'))] })), '..');
+
 const notarize = process.env.KIMI_DESKTOP_NOTARIZE === 'true';
 
 const azureTrustedSigning = process.env.KIMI_DESKTOP_AZURE_TRUSTED_SIGNING === 'true';
@@ -138,6 +140,7 @@ module.exports = {
   extraResources: [
     { from: 'desktop-dist', to: 'desktop-dist' },
     { from: path.resolve(path.dirname(require.resolve('fabric')), '../LICENSE'), to: 'third-party-notices/fabric-LICENSE.txt' },
+    { from: pptxRendererRoot, to: 'third-party-notices/pptx-renderer', filter: ['LICENSE', 'THIRD_PARTY_NOTICES.md', 'licenses/**', 'scripts/ooxml-geometry/source-manifest.json'] },
     { from: 'native/screenshot-window-list/dist', to: 'screenshot-window-list', filter: ['screenshot-window-list', '*.exe', '*.node'] },
     { from: 'native/clamshell-tool/dist', to: 'clamshell-tool', filter: ['clamshell-tool'] },
     { from: 'build/lproj/', to: '.' },

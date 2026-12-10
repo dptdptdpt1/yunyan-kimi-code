@@ -27,6 +27,7 @@ export default {
   unknownType: '未知类型',
   copyCode: '复制代码',
   office: {
+    "documentPreview": "文档预览 · 复杂排版可能存在差异",
     "basicPreview": "基础预览：复杂排版、图表和数字格式可能与原文件不同；公式只显示已保存的结果。可下载查看原文件。",
     "worksheet": "工作表",
     "page": "第 {current} / {total} 页",
@@ -38,6 +39,17 @@ export default {
     "invalidBinary": "文档缺少二进制文件数据。",
     "failed": "无法预览文档：{reason}。加密或损坏的文件无法预览。"
 },
+  presentation: {
+    notice: '本地幻灯片预览。复杂图形、字体可能存在差异，动画、外部链接和远程媒体已禁用；下载可查看原文件。',
+    legacy: '暂不支持旧版 .ppt 预览，请用 PowerPoint 打开原文件或另存为 .pptx。',
+    empty: '演示文稿中没有幻灯片。',
+    failed: '无法预览演示文稿：{reason}',
+    partial: '部分幻灯片元素无法显示：{reason}',
+    page: '第 {current} / {total} 页',
+    zoomOut: '缩小',
+    zoomIn: '放大',
+    fit: '适应宽度',
+  },
   errors: {
     emptyPath: '文件路径为空',
     unsupportedPath: '不支持预览 URL 或远程路径',

@@ -86,7 +86,13 @@ In Work, final files delivered by the agent automatically open in the right pane
 
 Word `.docx` previews include text, embedded images, and basic tables. Excel `.xlsx` previews support visible worksheet selection, merged cells, basic fonts and background colors, with 100 rows per page and up to the first 100 columns. Files are parsed locally without sending them to a third-party conversion service. Office files are limited to 10 MiB.
 
-This is a basic preview: complex layouts, charts, and number formats may differ from the original. Formulas show only results saved in the file; missing results are labeled and are not recalculated. Encrypted or damaged documents, legacy `.doc` and `.xls` files, and PowerPoint do not support embedded preview. Download the original to open it in the appropriate application.
+Word previews preserve the original page size and margins; scroll horizontally in a narrow panel. The header shows the filename, with the full path available on hover. In the desktop app, local Office files can also be opened in the default application.
+
+PowerPoint `.pptx` files can be previewed directly in the app without installing Office or LibreOffice. You can switch slides, zoom, and fit slides to the window. External images and media are not loaded, and animations, videos, and complex layouts may not be reproduced.
+
+This is a basic preview: complex layouts, charts, and number formats may differ from the original. Formulas show only results saved in the file; missing results are labeled and are not recalculated. Encrypted or damaged documents and legacy `.doc`, `.xls`, and `.ppt` files do not support embedded preview. Download the original to open it in the appropriate application.
+
+In the desktop app, choose **Pin to desktop** from a board widget's menu to run it in a separate window. Drag its top edge to move it and its borders to resize it. Hover over the top to toggle always-on-top, return to the board, or close the window. Position, size, and always-on-top settings are saved; closing the window does not delete the widget. The desktop window and board share the same widget data. Windows still open when the app quits are restored after the next launch connects to the service.
 
 ## Security notes
 

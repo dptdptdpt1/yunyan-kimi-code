@@ -354,11 +354,11 @@ it('does not cancel a slow asset read when another poll arrives', async () => {
   const startCount = api.listWorkAssets.mock.calls.length;
   const pending = useWorkAssets().refresh();
   const signal = api.listWorkAssets.mock.calls.at(-1)![0].signal as AbortSignal;
-  await useWorkAssets().refresh();
+  const overlapping = useWorkAssets().refresh();
   expect(signal.aborted).toBe(false);
   expect(api.listWorkAssets).toHaveBeenCalledTimes(startCount + 1);
   complete({ widgets: [], canvases: [{ id: 'slow', title: 'Slow board', placements: [] }], bindings: [], sessions: [] });
-  await pending;
+  await Promise.all([pending, overlapping]);
   expect(useWorkAssets().assets.value.canvases[0]!.id).toBe('slow');
 });
 
@@ -453,4 +453,57 @@ it('moves and resizes a mounted widget, cancels a drag, and renames without relo
   expect(state.widgets[0]!.input).toEqual({ count: 3 });
   expect(state.canvases[0]!.placements[0]!.view_state).toEqual({ tab: 'details' });
   expect(host.querySelector('iframe')).toBe(frame);
+});
+
+it('pins an existing widget from its conversation and canvas menus', async () => {
+  const pinWidget = vi.fn().mockResolvedValue(undefined);
+  vi.stubGlobal('kimiDesktop', { pinWidget });
+  api.listWorkAssets.mockResolvedValue({
+    widgets: [{ id: 'counter', title: 'Counter', source_session_id: 'source', workspace_root: '/widgets/counter', html: '<html><body>Counter</body></html>', revision: 1, html_revision: 1, status: 'idle', storage: {}, created_at: '2026-12-09T00:00:00Z' }],
+    canvases: [{ id: 'board', title: 'Board', placements: [{ id: 'mount', widget_id: 'counter', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 12, h: 10 }, view_state: {} }] }], bindings: [], sessions: [],
+  });
+  await useWorkAssets().refresh();
+  app = createApp({ components: { WorkWidgetView, WorkCanvasWidgets }, template: '<WorkWidgetView widget-id="counter" /><WorkCanvasWidgets canvas-id="board" />' });
+  app.use(createKimiI18n({ locale: 'zh' })); app.mount(host);
+  const buttons = [...host.querySelectorAll<HTMLButtonElement>('button')].filter(button => button.textContent === '固定至桌面');
+  expect(buttons).toHaveLength(2);
+  buttons[0]!.click(); await nextTick();
+  expect(pinWidget).toHaveBeenLastCalledWith({ widgetId: 'counter', canvasId: undefined });
+  buttons[1]!.click(); await nextTick();
+  expect(pinWidget).toHaveBeenLastCalledWith({ widgetId: 'counter', canvasId: 'board' });
+});
+
+it('refreshes widget data from a different window without replacing the frame and reloads changed HTML', async () => {
+  const { default: PinnedWidget } = await import('../widget-pin/PinnedWidget.vue');
+  let invalidate: (() => void) | undefined;
+  const stop = vi.fn();
+  const notifyWorkAssetsChanged = vi.fn();
+  vi.stubGlobal('kimiWidget', {
+    state: async () => ({ widgetId: 'counter', canvasId: 'board', alwaysOnTop: false }),
+    onError: () => vi.fn(), command: vi.fn(),
+    notifyWorkAssetsChanged,
+    onWorkAssetsChanged: (callback: () => void) => { invalidate = callback; return stop; },
+  });
+  const state: AppWorkAssets = {
+    widgets: [{ id: 'counter', title: 'Counter', source_session_id: 'source', workspace_root: '/widgets/counter', html: '<html><body>Counter</body></html>', revision: 1, html_revision: 1, status: 'idle', input: { count: 0 }, storage: {}, created_at: '2026-12-09T00:00:00Z' }], canvases: [], bindings: [], sessions: [],
+  };
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  api.actOnWorkAsset.mockImplementation(async (action: Record<string, unknown>) => { state.widgets[0]!.input = action.input as Record<string, unknown>; state.widgets[0]!.revision++; return { result: {} }; });
+  app = createApp(PinnedWidget); app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('iframe')).not.toBeNull());
+  const frame = host.querySelector('iframe')!;
+  const post = vi.spyOn(frame.contentWindow!, 'postMessage');
+  state.widgets[0]!.input = { count: 4 }; state.widgets[0]!.revision++;
+  invalidate!();
+  await vi.waitFor(() => expect(post).toHaveBeenCalledWith(expect.objectContaining({ input: { count: 4 } }), '*'));
+  expect(host.querySelector('iframe')).toBe(frame);
+  window.dispatchEvent(new MessageEvent('message', { source: frame.contentWindow, data: { type: 'kimi-preset-request', token: frameToken(frame), id: 1, action: 'save-input', payload: { input: { count: 5 } } } }));
+  await vi.waitFor(() => expect(notifyWorkAssetsChanged).toHaveBeenCalledOnce());
+  expect(state.widgets[0]!.input).toEqual({ count: 5 });
+  state.widgets[0]!.html = '<html><body>Updated widget</body></html>'; state.widgets[0]!.html_revision++;
+  invalidate!();
+  await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('Updated widget'));
+  expect(host.querySelector('iframe')).not.toBe(frame);
+  app.unmount(); app = undefined;
+  expect(stop).toHaveBeenCalledOnce();
 });

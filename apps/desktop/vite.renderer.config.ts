@@ -51,6 +51,7 @@ export default defineConfig({
         browserControl: fileURLToPath(new URL('./src/renderer/browser-control.html', import.meta.url)),
         screenshot: fileURLToPath(new URL('./src/renderer/screenshot/index.html', import.meta.url)),
         captureHost: fileURLToPath(new URL('./src/renderer/capture-host/index.html', import.meta.url)),
+        widgetPin: fileURLToPath(new URL('./src/renderer/widget-pin/index.html', import.meta.url)),
         pin: fileURLToPath(new URL('./src/renderer/pin/index.html', import.meta.url)),
       },
     },

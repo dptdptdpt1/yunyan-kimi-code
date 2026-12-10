@@ -3,16 +3,16 @@ import { computed, inject, nextTick, onUnmounted, provide, ref, watch } from 'vu
 import { useI18n } from 'vue-i18n';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import type { FileData, FilePreviewRequest } from '@moonshot-ai/app-core/client/types';
-import { copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
+import { basename, copyTextToClipboard, pathDirname, resolveRelativePath } from '@moonshot-ai/app-core/lib';
 import { MAX_HIGHLIGHT_CHARS, FILE_PREVIEW_MAX_BYTES } from '@moonshot-ai/app-core/client';
 import { OpenFileLinkKey, ResolveImageKey } from '@moonshot-ai/app-core/contracts';
 import { OpenInServiceKey, OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import { useWarningsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { isOfficeDocumentPath } from '@moonshot-ai/app-core/preview';
 import { Button, Icon, IconButton, Menu, MenuItem, PanelHeader, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
-import { stripLeadingSlash } from './lib/displayPath';
 import HighlightedCode from './HighlightedCode.vue';
 import OfficeFilePreview from './OfficeFilePreview.vue';
+import PresentationFilePreview from './PresentationFilePreview.vue';
 import HtmlOpenActions from './HtmlOpenActions.vue';
 import OpenInMenu from './chat/OpenInMenu.vue';
 import FileTreePositionMenu from './FileTreePositionMenu.vue';
@@ -86,7 +86,7 @@ function handleMarkdownOpenFile(target: { path: string; line?: number }): void {
 
 const rootRef = ref<HTMLElement | null>(null);
 
-type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'office' | 'binary';
+type ContentKind = 'markdown' | 'json' | 'html' | 'pdf' | 'csv' | 'image' | 'text' | 'office' | 'presentation' | 'binary';
 
 const contentKind = computed<ContentKind>(() => {
   const f = props.file;
@@ -95,6 +95,7 @@ const contentKind = computed<ContentKind>(() => {
   const lang = f.languageId ?? '';
   const lowerPath = f.path.toLowerCase();
 
+  if (/\.pptx?$/i.test(lowerPath) || mime === 'application/vnd.openxmlformats-officedocument.presentationml.presentation' || mime === 'application/vnd.ms-powerpoint') return 'presentation';
   if (/\.(docx|xlsx)$/i.test(lowerPath) || mime === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' || mime === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') return 'office';
   if (mime === 'text/markdown' || lang === 'markdown' || lang === 'md' || lowerPath.endsWith('.mdx')) return 'markdown';
   if (mime === 'application/json' || lang === 'json') return 'json';
@@ -284,7 +285,7 @@ function parseCsvLine(line: string): string[] {
 
 const csvRows = computed<string[][]>(() => lines.value.slice(0, 200).map(parseCsvLine));
 
-const fileTitle = computed(() => stripLeadingSlash(props.displayPath || props.file?.path || ''));
+const fileTitle = computed(() => basename(props.displayPath || props.file?.path || ''));
 
 const openTargetPath = computed(() => props.displayPath || props.file?.path || '');
 
@@ -468,6 +469,9 @@ function menuDownload(): void {
           >
             <Icon :name="codeWrap ? 'text-wrap-disabled' : 'text-wrap'" size="md" />
           </IconButton>
+          <IconButton v-if="canOpenInDefaultApp" size="sm" :label="t('conversation.openInDefaultApp')" :tooltip="t('conversation.openInDefaultApp')" @click="openInDefaultApp">
+            <Icon name="external-link" size="md" />
+          </IconButton>
           <OpenInMenu v-if="!remote && openInService && localFiles" :file-path="openTargetPath" />
           <template v-else>
             <IconButton size="sm" :class="{ copied: copiedPath }" :label="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" :tooltip="copiedPath ? t('filePreview.copied') : t('filePreview.copyPath')" @click="copyPath">
@@ -589,6 +593,7 @@ function menuDownload(): void {
           </div>
         </div>
 
+        <PresentationFilePreview v-else-if="contentKind === 'presentation'" :file="file" :blob="binaryBlob" />
         <OfficeFilePreview v-else-if="contentKind === 'office'" :file="file" :blob="binaryBlob" />
 
         <!-- Body: PDF -->

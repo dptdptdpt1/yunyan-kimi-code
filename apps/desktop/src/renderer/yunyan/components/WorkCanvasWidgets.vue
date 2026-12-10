@@ -4,6 +4,7 @@ import { useConfirmDialog, usePointerDragSession } from '@moonshot-ai/app-client
 import { useWorkAssets } from '../composables/useWorkAssets';
 import { useAutomations, requestAutomationDraft } from '../composables/useAutomations';
 import WorkWidgetView from './WorkWidgetView.vue';
+import { pinWidget, widgetPinBridge } from '../composables/useWidgetPin';
 import type { AppWorkLayout, AppWorkPlacement } from '@moonshot-ai/app-core/api';
 import { Button, Dialog } from '@moonshot-ai/app-ui';
 import AutomationTaskCard from './AutomationTaskCard.vue';
@@ -13,6 +14,11 @@ const work = useWorkAssets();
 const { tasks, act: actOnAutomation } = useAutomations();
 const { confirm } = useConfirmDialog();
 const error = ref('');
+const canPin = Boolean(widgetPinBridge());
+async function pin(widgetId: string): Promise<void> {
+  try { await pinWidget({ widgetId, canvasId: props.canvasId }); error.value = ''; }
+  catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); }
+}
 const grid = ref<HTMLElement>();
 const selected = ref<string>();
 const renaming = ref<string>();
@@ -132,6 +138,7 @@ function createTask(): void {
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
       <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
         <Button variant="ghost" size="sm" @click="emit('edit', placement.widget_id, `修改现有小组件 widget_id=${placement.widget_id}，请先读取组件，并按我接下来的要求修改。`)">修改</Button>
+        <Button v-if="canPin" variant="ghost" size="sm" @click="pin(placement.widget_id)">固定至桌面</Button>
         <Button variant="ghost" size="sm" @click="rename(placement.widget_id)">重命名</Button>
         <Button variant="ghost" size="sm" @click="selected = placement.widget_id">关联任务</Button>
         <Button variant="ghost" size="sm" @click="remove(placement.id)">移除</Button>
