@@ -8,7 +8,7 @@ import { kimiOpenAIProtocol } from '#/llm/builtin/provider/kimi/protocol';
 import { derefJsonSchema, normalizeKimiToolSchema } from '#/llm/builtin/provider/kimi/schema';
 import { SyntaxRequestFormatError } from '#/llm/protocol/errors';
 
-import { testModule } from '../harness';
+import { TEST_MODEL, testModule } from '../harness';
 
 type Schema = Record<string, unknown>;
 
@@ -191,7 +191,7 @@ describe('normalizeKimiToolSchema mixed enums and union types', () => {
     expect(prop(result, 'numeric')).toEqual({ type: 'number' });
   });
 
-  it('removes parent type beside anyOf at the tool schema root (Notion MCP shape)', () => {
+  it('preserves object type beside anyOf at the tool schema root (Notion MCP shape)', () => {
     const result = normalizeKimiToolSchema({
       type: 'object',
       $schema: 'https://json-schema.org/draft/2020-12/schema',
@@ -209,7 +209,7 @@ describe('normalizeKimiToolSchema mixed enums and union types', () => {
         },
       ],
     });
-    expect(result['type']).toBeUndefined();
+    expect(result['type']).toBe('object');
     const validate = compile2020(result);
     expect(validate({ filename: 'a.txt', content: 'hi' })).toBe(true);
     expect(validate({ filename: 'a.txt', source: 'https://example.com/a' })).toBe(true);
@@ -623,6 +623,53 @@ describe('normalizeKimiToolSchema required and tuple normalization', () => {
 });
 
 describe('Kimi protocol schema isolation', () => {
+  it.each(['oneOf', 'anyOf'])('preserves object tool roots with %s in initial and dynamic tools', (unionKey) => {
+    const parameters = {
+      type: 'object',
+      [unionKey]: [
+        {
+          type: 'object',
+          properties: { operation: { const: 'list' } },
+          required: ['operation'],
+          additionalProperties: false,
+        },
+        {
+          type: 'object',
+          properties: { operation: { const: 'read' }, id: { type: 'string' } },
+          required: ['operation', 'id'],
+          additionalProperties: false,
+        },
+      ],
+    };
+    const snapshot = structuredClone(parameters);
+    const tool = { name: 'assets', description: 'Manage assets', parameters };
+    const request = kimiOpenAIProtocol.encode(testModule<OpenAIOptions>({
+      model: {
+        ...TEST_MODEL,
+        spec: { ...TEST_MODEL.spec, capability: { ...TEST_MODEL.spec.capability, dynamically_loaded_tools: true } },
+      },
+      profile: { tools: [tool] },
+      messages: [{ role: 'system', content: [], tools: [{ ...tool, name: 'dynamic_assets' }] }],
+    }));
+    type WireTool = { function: { parameters: Schema } };
+    const initial = (request.params['tools'] as WireTool[])[0]!.function.parameters;
+    const dynamic = (request.params['messages'] as unknown as Array<{ tools: WireTool[] }>)[0]!.tools[0]!.function.parameters;
+    for (const schema of [initial, dynamic]) {
+      expect(schema['type']).toBe('object');
+      expect(schema[unionKey]).toBeDefined();
+      const validate = compile2020(schema);
+      expect(validate({ operation: 'list' })).toBe(true);
+      expect(validate({ operation: 'read', id: 'example' })).toBe(true);
+      expect(validate({ operation: 'read' })).toBe(false);
+      expect(validate({ operation: 'list', id: 'example' })).toBe(false);
+      expect(validate({ operation: 'unknown' })).toBe(false);
+      expect(validate('list')).toBe(false);
+    }
+    expect(parameters).toEqual(snapshot);
+    const openAiRequest = openAIProtocol.encode(testModule<OpenAIOptions>({ profile: { tools: [tool] } }));
+    expect((openAiRequest.params['tools'] as WireTool[])[0]!.function.parameters).toEqual(snapshot);
+  });
+
   it('normalizes only Kimi wire payloads without mutating shared tool parameters', () => {
     const parameters = {
       type: 'object',

@@ -168,7 +168,9 @@ export function derefJsonSchema(schema: Record<string, unknown>): Record<string,
 
 export function normalizeKimiToolSchema(schema: Record<string, unknown>): Record<string, unknown> {
   const normalized = derefJsonSchema(schema);
+  const rootType = normalized['type'];
   normalizeSchemaNode(normalized, true);
+  if (rootType === 'object') normalized['type'] = 'object';
   return normalized;
 }
 
