@@ -10,9 +10,7 @@ import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaExperts } from '../composables/useKhaExperts';
 import { useWorkMode } from '../composables/useWorkMode';
 
-const props = defineProps<{
-  initialAgentId?: string;
-  initialPrompt?: string;
+defineProps<{
   enabledPluginLabels?: readonly string[];
   enabledPluginIcons?: readonly { name: string; url: string }[];
 }>();
@@ -147,14 +145,6 @@ watch(messages, async () => {
   const list = messageList.value;
   if (list) list.scrollTop = list.scrollHeight;
 }, { deep: true, flush: 'post' });
-
-watch(() => props.initialAgentId, (id) => {
-  if (id) selectAgent(id);
-}, { immediate: true });
-
-watch(() => props.initialPrompt, (prompt) => {
-  if (prompt !== undefined) draft.value = prompt;
-}, { immediate: true });
 
 watch(configRevision, () => {
   if (apiKey.value) void refreshAgents();

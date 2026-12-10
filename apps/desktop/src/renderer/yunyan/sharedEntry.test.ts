@@ -1124,7 +1124,7 @@ describe('shared research entry integration', () => {
         handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff,
         handleOpenDashboardSource: vi.fn(), showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
         handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), khaPreview: { open: vi.fn() },
-        pendingKhaAgentId: undefined, pendingKhaPrompt: undefined, enabledPluginLabels: [], enabledPluginIcons: [],
+        enabledPluginLabels: [], enabledPluginIcons: [],
       }),
       render: compile(`<Sidebar />${templates!.join('\n')}${chatTemplate}`),
     });
@@ -1132,7 +1132,12 @@ describe('shared research entry integration', () => {
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     for (let attempt = 0; attempt < 2; attempt += 1) {
-      useKhaChat().draft.value = '';
+      const chat = useKhaChat();
+      chat.sessionId.value = `previous-${attempt}`;
+      chat.sessionTitle.value = '旧会话标题';
+      chat.messages.value = [{ id: 'previous-message', role: 'user', text: '旧会话内容', thinking: '', toolCalls: [], artifacts: [] }];
+      chat.artifacts.value = [{ id: 'old-artifact', name: '旧报告.md' }];
+      chat.draft.value = '旧草稿';
       [...host.querySelectorAll<HTMLButtonElement>('.yunyan-nav button')]
         .find((button) => button.textContent?.trim() === label)!.click();
       await nextTick();
@@ -1143,7 +1148,13 @@ describe('shared research entry integration', () => {
       await nextTick();
       expect(mode.navTab.value).toBe('chat');
       expect(mode.appMode.value).toBe('chat');
-      expect(useKhaChat().draft.value).toContain(prompt);
+      expect(chat.sessionId.value).toBeNull();
+      expect(chat.sessionTitle.value).toBe('');
+      expect(chat.messages.value).toEqual([]);
+      expect(chat.artifacts.value).toEqual([]);
+      expect(host.querySelector('.chat-home')).not.toBeNull();
+      expect(host.textContent).not.toContain('旧会话内容');
+      expect(chat.draft.value).toContain(prompt);
       expect(host.querySelector<HTMLTextAreaElement>('.composer textarea')!.value).toBe(useKhaChat().draft.value);
       expect(host.querySelectorAll('.yunyan-mode button')[1]!.getAttribute('aria-pressed')).toBe('true');
       expect(host.querySelector('.cloud-sessions')).not.toBeNull();
@@ -1305,14 +1316,14 @@ describe('shared research entry integration', () => {
     expect(appSource).toContain('enabledPluginNames.value.map');
     expect(appSource).toContain('plugin?.display_name?.trim() || pluginShortNames[name]');
     expect(appSource).toMatch(/function handleSwitchToCloudPlugins\(\): void \{\s*setAppMode\('chat'\);\s*setNavTab\('plugins'\);/);
-    expect(appSource).toMatch(/function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): void \{\s*pendingKhaAgentId.value = agentId;\s*pendingKhaPrompt.value = prompt;\s*setNavTab\('chat'\);/);
+    expect(appSource).toMatch(/function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): void \{\s*khaChat.startCatalogConversation\(prompt \?\? khaChat.draft.value, agentId\);\s*setNavTab\('chat'\);/);
     const conversation = appSource.match(/<ConversationPane\b[\s\S]*?\/>/)![0];
     expect(conversation).toContain(':enabled-plugin-labels="localPluginLabels"');
     expect(conversation).toContain(':kha-connected="catalog.connected.value"');
     expect(conversation).toContain('@launch-kha-agent="handleLaunchKhaAgent"');
     const chat = appSource.match(/<YunyanChatView\b[\s\S]*?\/>/)![0];
-    expect(chat).toContain(':initial-agent-id="pendingKhaAgentId"');
-    expect(chat).toContain(':initial-prompt="pendingKhaPrompt"');
+    expect(chat).not.toContain(':initial-agent-id=');
+    expect(chat).not.toContain(':initial-prompt=');
     expect(chat).toContain(':enabled-plugin-labels="enabledPluginLabels"');
     expect(appSource).toContain("!engineeringMode.value && source === 'shortcut' && id === 'searchSessions'");
     expect(appSource).toContain("runShortcutAction('newSession', source)");

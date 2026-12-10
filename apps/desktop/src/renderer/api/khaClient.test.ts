@@ -586,6 +586,24 @@ describe('KHA chat state', () => {
     expect(first.sessions.value).toHaveLength(1);
   });
 
+  it('starts a fresh catalog conversation even when the expert and prompt are unchanged', () => {
+    const fetchImpl = vi.fn<typeof fetch>();
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    const prompt = '分析公司的财务状况';
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      chat.sessionId.value = `previous-${attempt}`;
+      chat.messages.value = [{ id: 'old', role: 'user', text: '之前的问题', thinking: '', toolCalls: [], artifacts: [] }];
+      chat.draft.value = '旧草稿';
+      chat.startCatalogConversation(prompt, 'research');
+      expect(chat.sessionId.value).toBeNull();
+      expect(chat.messages.value).toEqual([]);
+      expect(chat.selectedAgentId.value).toBe('research');
+      expect(chat.draft.value).toBe(prompt);
+    }
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
   it('replays multiple historical turns and continues with the stream cursor', async () => {
     const history = deferred<Response>();
     const usage = { input_tokens: 3747, output_tokens: 60, total_tokens: 3807 };
@@ -680,7 +698,7 @@ describe('KHA chat state', () => {
     expect(chat.messages.value.map((message) => message.text)).toEqual(['当前回答']);
   });
 
-  it.each(['new session', 'config', 'dispose'] as const)('discards pending history after %s', async (action) => {
+  it.each(['new session', 'catalog selection', 'config', 'dispose'] as const)('discards pending history after %s', async (action) => {
     const pending = deferred<Response>();
     const fetchImpl = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
     vi.stubGlobal('fetch', fetchImpl);
@@ -689,6 +707,7 @@ describe('KHA chat state', () => {
     chat.sessions.value = [{ id: session.id, agentId: 'research', title: '历史', status: 'idle', updatedAt: '' }];
     const loading = chat.selectSession(session.id);
     if (action === 'new session') chat.startNewSession();
+    else if (action === 'catalog selection') chat.startCatalogConversation('请使用估值分析技能');
     else if (action === 'config') chat.saveConfig({ baseUrl: 'https://other.example.test', apiKey: 'OTHER_API_KEY' });
     else resetKhaChatForTest();
     expect(fetchImpl.mock.calls[0]?.[1]?.signal?.aborted).toBe(true);

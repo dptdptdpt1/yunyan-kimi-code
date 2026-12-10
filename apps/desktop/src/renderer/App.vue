@@ -229,8 +229,6 @@ const enabledPluginLabels = computed(() => enabledPluginNames.value.map((name) =
 const enabledPluginIcons = computed(() => catalog.productivityPlugins.value
   .filter((plugin) => enabledPluginNames.value.includes(plugin.name) && plugin.icon_url)
   .slice(0, 3).map((plugin) => ({ name: plugin.display_name || plugin.name, url: plugin.icon_url! })));
-const pendingKhaAgentId = ref<string | undefined>(undefined);
-const pendingKhaPrompt = ref<string | undefined>(undefined);
 
 function handleSwitchToCloudPlugins(): void {
   setAppMode('chat');
@@ -238,8 +236,7 @@ function handleSwitchToCloudPlugins(): void {
 }
 
 function handleLaunchKhaAgent(agentId: string, prompt?: string): void {
-  pendingKhaAgentId.value = agentId;
-  pendingKhaPrompt.value = prompt;
+  khaChat.startCatalogConversation(prompt ?? khaChat.draft.value, agentId);
   setNavTab('chat');
 }
 
@@ -2848,8 +2845,6 @@ function openPr(url: string): void {
       <YunyanChatView
         v-if="navTab === 'chat'"
         class="yunyan-main"
-        :initial-agent-id="pendingKhaAgentId"
-        :initial-prompt="pendingKhaPrompt"
         :enabled-plugin-labels="enabledPluginLabels"
         :enabled-plugin-icons="enabledPluginIcons"
         @open-settings="showSettings = true"
@@ -2888,8 +2883,8 @@ function openPr(url: string): void {
       :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
       @use-plugin-prompt="(prompt) => {
+        khaChat.startCatalogConversation(prompt);
         setNavTab('chat');
-        khaChat.draft.value = prompt;
       }"
       @open-settings="showSettings = true"
     />
@@ -2909,8 +2904,8 @@ function openPr(url: string): void {
       :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
       @use-skill-prompt="(prompt) => {
+        khaChat.startCatalogConversation(prompt);
         setNavTab('chat');
-        khaChat.draft.value = prompt;
       }"
       @open-settings="showSettings = true"
     />

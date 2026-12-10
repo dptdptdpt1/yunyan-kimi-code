@@ -186,6 +186,12 @@ function createKhaChat() {
     error.value = '';
   }
 
+  function startCatalogConversation(prompt: string, agentId?: string) {
+    startNewSession();
+    if (agentId) selectedAgentId.value = agentId;
+    draft.value = prompt;
+  }
+
   async function selectSession(id: string, force = false) {
     if (sessionId.value === id && !error.value && !force) return;
     const session = sessions.value.find((item) => item.id === id);
@@ -732,6 +738,6 @@ function createKhaChat() {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
-    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
+    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, startCatalogConversation, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
   };
 }
