@@ -33,7 +33,8 @@ concurrency:
 
 jobs:
   validate:
-    if: github.event_name == 'workflow_dispatch' || (github.event.release.prerelease == false && startsWith(github.event.release.tag_name, 'v'))
+    # Release events skip this job so mirroring starts immediately; the mirror job still runs the mirror script tests.
+    if: github.event_name == 'workflow_dispatch'
     strategy:
       fail-fast: false
       matrix:
@@ -63,7 +64,7 @@ jobs:
 
   mirror:
     needs: validate
-    if: github.event_name == 'workflow_dispatch' || (github.event.release.prerelease == false && startsWith(github.event.release.tag_name, 'v'))
+    if: "!cancelled() && needs.validate.result != 'failure' && (github.event_name == 'workflow_dispatch' || (github.event.release.prerelease == false && startsWith(github.event.release.tag_name, 'v')))"
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
