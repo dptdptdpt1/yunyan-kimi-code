@@ -8,7 +8,8 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { FileData } from '@moonshot-ai/app-core/client';
 import { OpenWithDefaultAppKey } from '@moonshot-ai/app-client/contracts';
 import FilePreview from '../src/FilePreview.vue';
-import { createDocxPreviewHtml } from '../src/lib/docxPreview';
+import { createDocxPreviewHtml, docxPageWidth } from '../src/lib/docxPreview';
+import { formatSpreadsheetNumber } from '../src/lib/spreadsheetFormat';
 
 vi.mock('@moonshot-ai/app-markdown', () => ({ Markdown: { template: '<div />' } }));
 
@@ -53,8 +54,9 @@ it('renders a real DOCX with text, a table and an embedded image in an isolated 
   expect(Number.parseFloat(paper.style.minHeight)).toBeCloseTo(841.9);
   expect(Number.parseFloat(paper.style.paddingLeft)).toBe(72);
   expect(parsed.querySelector('[data-docx-preview-canvas]')?.textContent).not.toContain('padding:24px!important');
-  expect(host.querySelector('.office-document-note')?.getAttribute('aria-label')).toBe('Document preview · Complex layouts may differ');
-  expect(host.querySelector('.office-document-note')?.getAttribute('tabindex')).toBe('0');
+  expect(host.querySelector('.office-toolbar-note')?.getAttribute('aria-label')).toBe('Document preview · Complex layouts may differ');
+  expect(host.querySelector('.office-toolbar-note')?.getAttribute('tabindex')).toBe('0');
+  expect(host.querySelector('.office-toolbar-zoom')?.textContent).toBe('100%');
   expect(host.querySelector('.office-notice')).toBeNull();
   expect(host.textContent).not.toContain('Document preview · Complex layouts may differ');
   expect(host.textContent).not.toContain('Formulas show saved results');
@@ -65,6 +67,18 @@ it('renders a real DOCX with text, a table and an embedded image in an isolated 
   expect(host.querySelector('a[download]')?.getAttribute('download')).toBe('report.docx');
   host.querySelector<HTMLButtonElement>('button[aria-label="Close"]')!.click();
   expect(close).toHaveBeenCalledOnce();
+});
+
+it('measures the widest DOCX page and formats common spreadsheet number formats', () => {
+  const container = document.createElement('div');
+  container.innerHTML = '<section class="docx" style="width:595.3pt"></section><section class="docx" style="width:842pt"></section>';
+  expect(docxPageWidth(container)).toBe(1123);
+  expect(docxPageWidth(document.createElement('div'))).toBe(820);
+  expect(formatSpreadsheetNumber(0.1234, '0.00%')).toBe('12.34%');
+  expect(formatSpreadsheetNumber(-1234.5, '#,##0;(#,##0)')).toBe('-1,235');
+  expect(formatSpreadsheetNumber(3.5, '0.0"x"')).toBe('3.5');
+  expect(formatSpreadsheetNumber(45000, 'yyyy-mm-dd')).toBe('45000');
+  expect(formatSpreadsheetNumber(1.25, undefined)).toBe('1.25');
 });
 
 it('normalizes only known Symbol and Wingdings glyphs without changing other text or private-use fonts', () => {
@@ -118,23 +132,45 @@ it.each([false, true])('renders real XLSX sheets, styles, merged cells, formulas
   mount('report.xlsx', new Uint8Array(data), blob);
   await vi.waitFor(() => expect(host.querySelector('.office-grid'), host.textContent ?? '').not.toBeNull());
   expect(host.textContent).toContain('Revenue');
-  expect(host.querySelector('.office-notice')?.textContent).toContain('Formulas show saved results only');
+  expect(host.querySelector('.office-notice')).toBeNull();
+  expect(host.querySelector('.office-sheet-note')?.getAttribute('aria-label')).toContain('Formulas show saved results only');
   expect(host.textContent).toContain('300');
   expect(host.querySelector('td')?.style.fontWeight).toBe('bold');
   expect(host.querySelector('td[colspan="2"]')?.textContent).toBe('Merged title');
   expect(host.textContent).not.toContain('Next page');
-  const next = Array.from(host.querySelectorAll('button')).find((button) => button.textContent === 'Next')!;
-  next.click();
+  expect(host.textContent).toContain('Page 1 of 2');
+  host.querySelector<HTMLButtonElement>('button[aria-label="Next"]')!.click();
   await nextTick();
   expect(host.textContent).toContain('Next page');
-  const select = host.querySelector('select')!;
-  select.value = '1';
-  select.dispatchEvent(new Event('change'));
+  expect(host.querySelector('select')).toBeNull();
+  const tabs = host.querySelectorAll<HTMLButtonElement>('.office-sheet-tab');
+  expect(Array.from(tabs, (tab) => tab.textContent)).toEqual(['Summary', 'Details']);
+  tabs[1]!.click();
   await nextTick();
+  expect(tabs[1]!.getAttribute('aria-selected')).toBe('true');
   expect(host.textContent).toContain('<script>unsafe()</script>');
   expect(host.textContent).toContain('[Formula result not saved]');
   expect(host.querySelector('script')).toBeNull();
-  expect(host.textContent).toContain('Page 1 of 1');
+  expect(host.querySelector('.office-sheet-pager')).toBeNull();
+});
+
+it('applies spreadsheet number formats, column widths and text spill like Excel', async () => {
+  const workbook = new ExcelJS.Workbook();
+  const sheet = workbook.addWorksheet('Income');
+  sheet.getColumn(1).width = 20;
+  sheet.getRow(1).values = ['Revenue', 1094.6, 0.918, { formula: 'B1*2', result: 2189.2 }, 12];
+  sheet.getCell('B1').numFmt = '#,##0.0';
+  sheet.getCell('C1').numFmt = '0.0%';
+  sheet.getCell('D1').numFmt = '#,##0.00';
+  sheet.getCell('A3').value = 'Source: annual report, long note';
+  mount('income.xlsx', new Uint8Array(await workbook.xlsx.writeBuffer()));
+  await vi.waitFor(() => expect(host.querySelector('.office-grid')).not.toBeNull());
+  const cells = Array.from(host.querySelectorAll('tbody tr:first-child td'));
+  expect(cells.map((cell) => cell.textContent)).toEqual(['Revenue', '1,094.6', '91.8%', '2,189.20', '12']);
+  expect((cells[1] as HTMLElement).style.textAlign).toBe('right');
+  expect(host.querySelector<HTMLElement>('col:nth-child(2)')?.style.width).toBe('145px');
+  expect(host.querySelector('tbody tr:nth-child(3) td')?.classList.contains('office-spill')).toBe(true);
+  expect(host.querySelector('tbody tr:first-child td')?.classList.contains('office-spill')).toBe(false);
 });
 
 it('reports damaged documents and keeps cloud files out of local native open actions', async () => {
@@ -152,17 +188,15 @@ it('keeps the selected worksheet by name when a delivered workbook is updated', 
   workbook.addWorksheet('Summary').getCell('A1').value = 'Summary';
   workbook.addWorksheet('Details').getCell('A1').value = 'Old detail';
   const file = mount('report.xlsx', new Uint8Array(await workbook.xlsx.writeBuffer()));
-  await vi.waitFor(() => expect(host.querySelector('select')).not.toBeNull());
-  const select = host.querySelector('select')!;
-  select.value = '1';
-  select.dispatchEvent(new Event('change'));
+  await vi.waitFor(() => expect(host.querySelectorAll('.office-sheet-tab')).toHaveLength(2));
+  host.querySelectorAll<HTMLButtonElement>('.office-sheet-tab')[1]!.click();
   await nextTick();
   expect(host.textContent).toContain('Old detail');
   workbook.getWorksheet('Details')!.getCell('A1').value = 'Updated detail';
   const updated = new Uint8Array(await workbook.xlsx.writeBuffer());
   file.value = { ...file.value, content: Buffer.from(updated).toString('base64'), size: updated.length };
   await vi.waitFor(() => expect(host.textContent).toContain('Updated detail'));
-  expect(host.querySelector('select')?.value).toBe('1');
+  expect(host.querySelectorAll('.office-sheet-tab')[1]?.getAttribute('aria-selected')).toBe('true');
 });
 
 it('routes PPTX files with generic PowerPoint MIME to an isolated preview and keeps old PPT explicit', async () => {

@@ -333,8 +333,8 @@ onBeforeUnmount(() => {
     </Dialog>
     <Teleport to="body">
       <Menu v-if="boardMenuOpen" ref="boardMenu" class="widget-menu" :style="boardMenuStyle" aria-label="看板操作">
-        <MenuItem :disabled="!boardEditable" @click="editBoardName">编辑看板名称</MenuItem>
-        <MenuItem danger :disabled="!boardEditable" @click="deleteBoard">删除看板</MenuItem>
+        <MenuItem :disabled="!boardEditable" :description="boardEditable ? undefined : '内置看板不支持修改'" @click="editBoardName">编辑看板名称</MenuItem>
+        <MenuItem danger :disabled="!boardEditable" :description="boardEditable ? undefined : '内置看板不支持删除'" @click="deleteBoard">删除看板</MenuItem>
       </Menu>
       <Menu v-if="widgetMenuOpen && menuWidget" ref="widgetMenu" class="widget-menu" :style="widgetMenuStyle" :aria-label="`${menuWidget.title}操作`">
         <div class="widget-menu-heading"><strong>{{ menuWidget.title }}</strong><span v-if="menuWidget.subtitle">{{ menuWidget.subtitle }}</span><span v-if="menuWidget.dataSource">{{ menuWidget.dataSource }}</span><span>最近刷新 {{ new Date(menuWidget.lastRefreshedAt).toLocaleString('zh-CN') }}</span></div>

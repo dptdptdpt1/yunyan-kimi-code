@@ -110,7 +110,7 @@ function durationLabel(task: TaskItem): string {
           <footer><span :title="task.cron">{{ cronScheduleText(t, task.cron) }}</span><span>{{ scheduled.timezone === 'Asia/Shanghai' ? '北京时间' : scheduled.timezone }}</span><span v-if="task.lastFiredAt">上次触发 {{ new Date(task.lastFiredAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-if="task.nextFireAt">下次预计 {{ new Date(task.nextFireAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-else>暂无下次执行时间</span><span v-if="task.stale">已过期，稍后会自动清理</span></footer>
         </li>
       </ul>
-      <div v-else-if="!loading && !error" class="empty-state scheduled-empty"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前版本暂不支持定时任务，请升级云研桌面应用' : '当前会话暂无定时任务' }}</h2><button type="button" class="empty-create" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</button></div>
+      <div v-else-if="!loading && !error" class="empty-state scheduled-empty"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前版本暂不支持定时任务，请升级云研桌面应用' : '当前会话暂无定时任务' }}</h2><button v-if="supported !== false" type="button" class="empty-create" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</button></div>
       <p v-if="scheduled?.tasks.length" class="schedule-note">{{ scheduled.schedulerEnabled ? '当前会话的定时调度已启用' : '当前会话的定时调度未启用' }}。需保持云研运行；时间为预计值，云研忙碌时可能顺延执行。</p>
     </template>
     <template v-else>

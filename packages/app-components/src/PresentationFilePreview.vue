@@ -3,7 +3,8 @@ import { v4 as uuid } from 'uuid';
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { FILE_PREVIEW_MAX_BYTES, type FileData } from '@moonshot-ai/app-core/client';
-import { Button, Spinner } from '@moonshot-ai/app-ui';
+import { Spinner } from '@moonshot-ai/app-ui';
+import OfficePreviewToolbar from './OfficePreviewToolbar.vue';
 import { presentationSandbox } from './lib/presentationSandbox';
 
 const props = defineProps<{ file: FileData; blob?: Blob }>();
@@ -101,28 +102,33 @@ onScopeDispose(() => { generation += 1; bytes = undefined; window.removeEventLis
   <div class="presentation-preview" data-panel-content>
     <p v-if="legacy" class="presentation-status" role="status">{{ t('filePreview.presentation.legacy') }}</p>
     <template v-else>
-      <p class="presentation-notice">{{ t('filePreview.presentation.notice') }}</p>
       <div v-if="loading" class="presentation-status" role="status"><Spinner size="sm" />{{ t('filePreview.loading') }}</div>
-      <p v-if="error" class="presentation-status" role="alert">{{ t('filePreview.presentation.failed', { reason: error }) }}</p>
-      <p v-if="warning" class="presentation-notice" role="status">{{ t('filePreview.presentation.partial', { reason: warning }) }}</p>
-      <div v-if="slideCount" class="presentation-toolbar">
-        <Button size="xs" variant="secondary" :disabled="busy || loading || slideIndex === 0" @click="navigate('previous')">{{ t('filePreview.office.previous') }}</Button>
-        <span aria-live="polite">{{ t('filePreview.presentation.page', { current: slideIndex + 1, total: slideCount }) }}</span>
-        <Button size="xs" variant="secondary" :disabled="busy || loading || slideIndex + 1 >= slideCount" @click="navigate('next')">{{ t('filePreview.office.next') }}</Button>
-        <Button size="xs" variant="secondary" :aria-label="t('filePreview.presentation.zoomOut')" :disabled="busy || loading || zoom <= 50" @click="navigate('zoomOut')">−</Button>
-        <span>{{ zoom }}%</span>
-        <Button size="xs" variant="secondary" :aria-label="t('filePreview.presentation.zoomIn')" :disabled="busy || loading || zoom >= 200" @click="navigate('zoomIn')">+</Button>
-        <Button size="xs" variant="secondary" :disabled="busy || loading" @click="navigate('fit')">{{ t('filePreview.presentation.fit') }}</Button>
+      <p v-if="error" class="presentation-status presentation-error" role="alert">{{ t('filePreview.presentation.failed', { reason: error }) }}</p>
+      <p v-if="warning" class="presentation-warning" role="status">{{ t('filePreview.presentation.partial', { reason: warning }) }}</p>
+      <div class="presentation-stage">
+        <iframe ref="frame" class="presentation-frame" sandbox="allow-scripts" :srcdoc="frameHtml" :title="file.path" />
+        <OfficePreviewToolbar
+          v-if="slideCount"
+          :notice="t('filePreview.presentation.notice')"
+          :zoom="zoom"
+          :disabled="busy || loading"
+          :page="{ current: slideIndex + 1, total: slideCount, label: t('filePreview.presentation.page', { current: slideIndex + 1, total: slideCount }) }"
+          @previous="navigate('previous')"
+          @next="navigate('next')"
+          @zoom-out="navigate('zoomOut')"
+          @zoom-in="navigate('zoomIn')"
+          @fit="navigate('fit')"
+        />
       </div>
-      <iframe ref="frame" class="presentation-frame" sandbox="allow-scripts" :srcdoc="frameHtml" :title="file.path" />
     </template>
   </div>
 </template>
 
 <style scoped>
-.presentation-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; }
-.presentation-status { display: flex; align-items: center; gap: 8px; margin: 0; padding: 16px; overflow-wrap: anywhere; }
-.presentation-notice { margin: 0; padding: 8px 12px; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
-.presentation-toolbar { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px; padding: 8px; border-bottom: 1px solid var(--color-line); }
-.presentation-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #eee; }
+.presentation-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-ui, var(--font-sans)); }
+.presentation-status { display: flex; align-items: center; gap: 8px; margin: 0; padding: 16px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.presentation-error { color: var(--color-danger); }
+.presentation-warning { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
+.presentation-stage { position: relative; display: flex; flex: 1; min-height: 0; }
+.presentation-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #f6f7f9; }
 </style>

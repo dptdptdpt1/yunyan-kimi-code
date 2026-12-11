@@ -31,7 +31,7 @@ function create(): void {
 
 <template>
   <section class="task-center" aria-label="投研任务中心">
-    <header class="heading"><div><h1>{{ widgetPath ? '已关联任务' : '任务中心' }}</h1><p>{{ category === 'conversation' ? '让云研按计划自动执行任务，并把结果定时发到会话里。' : '让云研按计划自动执行任务，并把结果定时更新到看板上。' }}</p></div><Button variant="primary" size="sm" icon="plus" @click="create">新建任务</Button></header>
+    <header class="heading"><div><h1>{{ widgetPath ? '已关联任务' : '任务中心' }}</h1><p>{{ category === 'conversation' ? '让云研按计划自动执行任务，并把结果定时发到会话里。' : '让云研按计划自动执行任务，并把结果定时更新到看板上。' }}</p></div><Button variant="primary" size="sm" icon="plus" :disabled="supported === false" :title="supported === false ? '当前版本暂不支持定时任务' : undefined" @click="create">新建任务</Button></header>
     <nav v-if="!widgetPath" class="categories" aria-label="任务分类"><button type="button" :aria-pressed="category === 'conversation'" @click="category = 'conversation'">对话任务</button><button type="button" :aria-pressed="category === 'widget'" @click="category = 'widget'">小组件任务</button><Button variant="ghost" size="sm" icon="refresh" :disabled="loading" @click="refresh">刷新</Button></nav>
     <p v-if="actionError" role="alert" class="error">{{ actionError }}</p>
     <p v-if="error" role="alert" class="error">任务列表加载失败：{{ error }}</p>

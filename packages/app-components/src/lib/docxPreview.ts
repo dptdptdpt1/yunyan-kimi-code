@@ -59,7 +59,22 @@ body{margin:0;background:#f6f7f9;font-family:Arial,"PingFang SC","Microsoft YaHe
 :where(.docx-wrapper>section.docx){width:820px}
 :where(.docx td,.docx th){padding:6px 8px}
 </style></head><body>${container.innerHTML}<style data-docx-preview-canvas>
-.docx-wrapper{background:#f6f7f9;padding:24px 16px;box-sizing:border-box;width:max-content;min-width:100%;gap:24px}
+.docx-wrapper{background:#f6f7f9;padding:24px 16px 80px;box-sizing:border-box;width:max-content;min-width:100%;gap:24px}
 .docx-wrapper>section.docx{flex-shrink:0;margin-bottom:0;border-radius:8px;outline:1px solid #e5e7eb;box-shadow:0 2px 12px rgb(15 23 42 / 7%)}
 </style></body></html>`;
 }
+
+const cssLengthUnits: Record<string, number> = { px: 1, pt: 4 / 3, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
+
+export const DOCX_DEFAULT_PAGE_WIDTH = 820;
+
+export function docxPageWidth(container: HTMLElement): number {
+  let widest = 0;
+  for (const section of container.querySelectorAll<HTMLElement>('section.docx')) {
+    const match = /^([\d.]+)(px|pt|in|cm|mm)$/.exec(section.style.width.trim());
+    const value = match ? Number.parseFloat(match[1]!) * cssLengthUnits[match[2]!]! : DOCX_DEFAULT_PAGE_WIDTH;
+    widest = Math.max(widest, value);
+  }
+  return Math.ceil(widest || DOCX_DEFAULT_PAGE_WIDTH);
+}
+

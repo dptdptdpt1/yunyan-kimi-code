@@ -33,7 +33,7 @@ const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = us
 const composerInput = ref<InstanceType<typeof Textarea>>();
 const messageList = ref<HTMLElement>();
 const followLatest = ref(true);
-const busyArtifacts = ref(new Set<string>());
+const busyArtifacts = ref(new Map<string, 'preview' | 'download'>());
 const { rankedAgents, featuredAgents } = useKhaExperts();
 const agentOptions = computed(() => {
   const options = rankedAgents.value.map((agent) => ({
@@ -160,7 +160,7 @@ let previewGeneration = 0;
 
 async function openArtifact(artifact: KhaArtifact, preview: boolean) {
   if (busyArtifacts.value.has(artifact.id)) return;
-  busyArtifacts.value.add(artifact.id);
+  busyArtifacts.value.set(artifact.id, preview ? 'preview' : 'download');
   const currentPreview = preview ? ++previewGeneration : previewGeneration;
   try {
     const payload = await downloadArtifact(artifact);
@@ -261,8 +261,8 @@ watch(configRevision, () => {
       <div v-for="artifact in artifacts" :key="artifact.id" class="artifact-item">
         <Icon name="file-text" size="sm" />
         <span class="artifact-name" :title="artifact.name">{{ artifact.name }}</span>
-        <Button variant="ghost" size="xs" icon="eye" :disabled="busyArtifacts.has(artifact.id)" :aria-label="`预览 ${artifact.name}`" @click="openArtifact(artifact, true)">预览</Button>
-        <Button variant="ghost" size="xs" icon="download" :disabled="busyArtifacts.has(artifact.id)" :aria-label="`下载 ${artifact.name}`" @click="openArtifact(artifact, false)">下载</Button>
+        <Button variant="ghost" size="xs" icon="eye" :loading="busyArtifacts.get(artifact.id) === 'preview'" :disabled="busyArtifacts.has(artifact.id)" :aria-label="`预览 ${artifact.name}`" @click="openArtifact(artifact, true)">预览</Button>
+        <Button variant="ghost" size="xs" icon="download" :loading="busyArtifacts.get(artifact.id) === 'download'" :disabled="busyArtifacts.has(artifact.id)" :aria-label="`下载 ${artifact.name}`" @click="openArtifact(artifact, false)">下载</Button>
       </div>
     </aside>
 
