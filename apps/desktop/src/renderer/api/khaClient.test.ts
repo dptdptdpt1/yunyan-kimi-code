@@ -25,6 +25,10 @@ function deferred<T>() {
   return { promise, resolve, reject };
 }
 
+function bodyText(init: RequestInit | undefined): string {
+  return typeof init?.body === 'string' ? init.body : '';
+}
+
 function requestUrl(input: Parameters<typeof fetch>[0]) {
   return typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
 }
@@ -1232,6 +1236,81 @@ describe('KHA rate limits and recovery', () => {
     expect(chat.sessionId.value).toBe(session.id);
     expect(chat.error.value).toBe('');
     expect(fetchImpl.mock.calls.filter(([url, init]) => requestUrl(url).endsWith('/events') && init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('stops the cloud turn with user.interrupt and waits for the matching idle status', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const posted: unknown[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.includes('/events/stream')) return new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      const body = JSON.parse(bodyText(init)) as { events: { type: string }[] };
+      posted.push(body);
+      if (body.events[0]?.type === 'user.interrupt') return Response.json({ control_epoch: 3 }, { status: 202 });
+      source.enqueue(streamEvent('session.status', { status: 'running' }, 'cursor-1'));
+      source.enqueue(streamEvent('agent.message', { delta: '部分结论' }, 'cursor-2'));
+      return Response.json({ event_id: 'sevt-1' }, { status: 202 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('research');
+    await vi.waitFor(() => expect(chat.messages.value[1]?.text).toBe('部分结论'));
+    await chat.stopTurn();
+    expect(posted.at(-1)).toEqual({ events: [{ type: 'user.interrupt' }] });
+    expect(chat.stopping.value).toBe(true);
+    source.enqueue(streamEvent('session.status', { status: 'stopping', control_epoch: 3 }, 'cursor-3'));
+    source.enqueue(streamEvent('session.status', { status: 'idle', control_epoch: 2 }, 'cursor-4'));
+    await Promise.resolve();
+    expect(chat.sending.value).toBe(true);
+    source.enqueue(streamEvent('session.status', { status: 'idle', control_epoch: 3 }, 'cursor-5'));
+    await turn;
+    expect(chat.messages.value[1]).toMatchObject({ text: '部分结论', stopped: true });
+    expect(chat.messages.value[1]?.error).toBeUndefined();
+    expect(chat.error.value).toBe('');
+    expect(chat.sending.value).toBe(false);
+    expect(chat.stopping.value).toBe(false);
+  });
+
+  it('keeps receiving and explains when the cloud stop request fails', async () => {
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return Response.json(session);
+      if (url.includes('/events/stream')) return new Response(new ReadableStream({ start(value) { source = value; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (bodyText(init).includes('user.interrupt')) return Response.json({ error: { message: 'boom' } }, { status: 503 });
+      source.enqueue(streamEvent('session.status', { status: 'running' }, 'cursor-1'));
+      return Response.json({ event_id: 'sevt-1' }, { status: 202 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('research');
+    await vi.waitFor(() => expect(chat.sessionStatus.value).toBe('running'));
+    await chat.stopTurn();
+    expect(chat.error.value).toMatch(/^停止失败：云端服务暂时不可用.*云端任务可能仍在运行/);
+    expect(chat.stopping.value).toBe(false);
+    expect(chat.sending.value).toBe(true);
+    source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, 'cursor-2'));
+    await turn;
+    expect(chat.messages.value[1]?.stopped).toBeUndefined();
+  });
+
+  it('only disconnects locally when nothing has reached the cloud yet', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
+      const url = requestUrl(input);
+      if (url.endsWith('/sessions')) return new Promise<Response>(() => {});
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    void chat.sendMessage('research');
+    await vi.waitFor(() => expect(chat.sending.value).toBe(true));
+    await chat.stopTurn();
+    expect(chat.sending.value).toBe(false);
+    expect(fetchImpl.mock.calls.some(([, init]) => bodyText(init).includes('user.interrupt'))).toBe(false);
   });
 
   it('does not block a completed session when loading its artifact fails', async () => {

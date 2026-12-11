@@ -24,7 +24,7 @@ const emit = defineEmits<{
 const {
   configRevision, apiKey, selectedAgentId,
   messages, draft, artifacts, artifactError, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
-  refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
+  refreshAgents, startNewSession, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
 } = useKhaChat();
 const { setNavTab, engineeringMode } = useWorkMode();
@@ -87,6 +87,7 @@ const elapsedLabel = computed(() => {
 });
 
 function activityLabel(message: KhaChatMessage): string {
+  if (stopping.value) return '正在停止云端任务…';
   const runningTool = message.toolCalls.findLast((tool) => tool.status === 'running');
   if (runningTool) {
     const label = toolLabel(runningTool.name);
@@ -230,6 +231,7 @@ watch(configRevision, () => {
           
           <p v-if="message.artifacts.length" class="artifact-count">已生成 {{ message.artifacts.length }} 个产物</p>
           <WorkingIndicator v-if="isStreaming(message) && !retryWait" class="turn-activity" :label="activityLabel(message)" :label-detail="elapsedLabel" />
+          <p v-if="message.stopped" class="message-stopped" role="status">已停止生成</p>
           <p v-if="message.error && !needsSettings" class="message-error" role="alert">{{ message.error }}</p>
           <Button v-if="message.error && isQuotaMessage(message) && !needsSettings" variant="ghost" size="sm" @click="emit('openSettings')">前往设置更换 Key</Button>
           <details v-if="message.diagnostic && !needsSettings" class="error-details">
@@ -302,7 +304,7 @@ watch(configRevision, () => {
           size="sm"
         />
         </div>
-        <Button v-if="sending" variant="secondary" size="sm" icon="stop" @click="abortStream">停止接收</Button>
+        <Button v-if="sending" variant="secondary" size="sm" icon="stop" :loading="stopping" :disabled="stopping" @click="stopTurn">{{ stopping ? '停止中…' : '停止' }}</Button>
         <button v-else type="submit" class="send-button" aria-label="发送" :disabled="!canSend"><Icon name="arrow-up" size="md" /></button>
       </div>
     </form>
@@ -395,7 +397,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .user:hover .message-actions, .user:focus-within .message-actions { opacity: 1; }
 .copy-error, .message-error { margin: 8px 0; color: var(--color-danger); font-size: 12px; }
 .user .copy-error { max-width: 85%; }
-.artifact-count, .usage-footer { color: var(--color-text-faint); font-size: 12px; }
+.message-stopped, .artifact-count, .usage-footer { color: var(--color-text-faint); font-size: 12px; }
 .chat-disclaimer { flex: none; margin: 8px 20px 6px; text-align: center; color: var(--color-text-faint); font-size: 12px; line-height: 16px; }
 .kha-chat:not(.chat-home) .composer { width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 8px auto 0; border-radius: 24px; }
 @media (hover: none) { .user .message-actions { position: static; opacity: 1; } }

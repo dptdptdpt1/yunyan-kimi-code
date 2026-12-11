@@ -39,8 +39,16 @@ export interface KhaChatMessage {
   toolCalls: { name: string; status: 'running' | 'done' | 'error'; summary?: string }[];
   artifacts: KhaArtifact[];
   error?: string;
+  stopped?: boolean;
   diagnostic?: KhaErrorDetails;
   usage?: KhaUsage;
+}
+
+const SESSION_STATUSES = ['idle', 'running', 'stopping', 'completed', 'error', 'terminated'] as const;
+export type KhaSessionStatus = (typeof SESSION_STATUSES)[number];
+
+function isSessionStatus(value: unknown): value is KhaSessionStatus {
+  return SESSION_STATUSES.some((status) => status === value);
 }
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -96,7 +104,9 @@ function createKhaChat() {
   let sessionsController: AbortController | undefined;
   const sessionTitle = ref('');
   const lastUsage = ref<KhaUsage | null>(null);
-  const sessionStatus = ref<'idle' | 'running' | 'completed' | 'error'>('idle');
+  const sessionStatus = ref<KhaSessionStatus>('idle');
+  const stopping = ref(false);
+  let activeStop: { sessionId: string; requested: boolean; epoch?: number; submitted: () => boolean } | undefined;
   const messages = ref<KhaChatMessage[]>([]);
   const draft = ref('');
   const artifacts = ref<KhaArtifact[]>([]);
@@ -232,7 +242,7 @@ function createKhaChat() {
     if (cached) selectedEnvironmentId.value = cached.environmentId;
     sessionTitle.value = session.title;
     sessionId.value = id;
-    if (session.status === 'running') sessionStatus.value = 'running';
+    if (session.status === 'running' || session.status === 'stopping') sessionStatus.value = session.status;
     setRecovery('refresh', () => selectSession(id, true));
     const turn = generation;
     const controller = new AbortController();
@@ -259,10 +269,10 @@ function createKhaChat() {
           }
           if (event.type === 'session.status') {
             const status = event.data.status;
-            if (!['idle', 'running', 'completed', 'error'].includes(String(status))) {
+            if (!isSessionStatus(status)) {
               throw new Error(`未知的 KHA 会话状态：${String(status)}`);
             }
-            sessionStatus.value = status as typeof sessionStatus.value;
+            sessionStatus.value = status;
           } else if (event.type === 'session.error' && response) {
             const reason = khaEventError(event.data, 'session');
             response.error = errorText(reason);
@@ -293,11 +303,12 @@ function createKhaChat() {
       if (failedArtifacts) artifactError.value = `${failedArtifacts} 个产物加载失败：${artifactFailure}`;
       lastEventId = history.streamCursor;
       setRecovery('');
-      if (sessionStatus.value === 'running' && messages.value.at(-1)?.role !== 'assistant') {
+      const live = sessionStatus.value === 'running' || sessionStatus.value === 'stopping';
+      if (live && messages.value.at(-1)?.role !== 'assistant') {
         messages.value.push({ id: uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] });
       }
       const latest = messages.value.at(-1);
-      if (latest?.role === 'assistant' && (sessionStatus.value === 'running' || latest.error)) {
+      if (latest?.role === 'assistant' && (live || latest.error)) {
         if (latest.diagnostic?.kind === 'session') setRecovery('continue', continueSession);
         else setStreamRecovery(latest, toolIndices);
       }
@@ -553,6 +564,8 @@ function createKhaChat() {
     const artifactLoads = new Map<string, Promise<void>>();
     let submitted = resume?.listenOnly ?? false;
     let terminal = false;
+    stopping.value = false;
+    activeStop = undefined;
     let observedActivity = resume?.listenOnly ?? false;
     let stream: Promise<void> | undefined;
     let streamError: unknown;
@@ -581,6 +594,7 @@ function createKhaChat() {
       }
       controller.signal.throwIfAborted();
       const id = sessionId.value;
+      if (id) activeStop = { sessionId: id, requested: false, submitted: () => submitted };
       if (resume?.listenOnly) setStreamRecovery(response, toolIndices);
       else setRecovery('send', retrySend);
       let markReady: () => void = () => {};
@@ -620,13 +634,20 @@ function createKhaChat() {
         if (submitted && event.type.startsWith('agent.')) observedActivity = true;
         if (event.type === 'session.status') {
           const status = data.status;
-          if (!['idle', 'running', 'completed', 'error'].includes(String(status))) {
+          if (!isSessionStatus(status)) {
             throw new Error(`未知的 KHA 会话状态：${String(status)}`);
           }
-          if (submitted && status === 'running') observedActivity = true;
-          if (submitted && (status === 'running' || status === 'error' || observedActivity)) {
-            sessionStatus.value = status as typeof sessionStatus.value;
-            if (status === 'completed' || status === 'error'
+          if (submitted && (status === 'running' || status === 'stopping')) observedActivity = true;
+          const stopConfirmed = activeStop?.requested === true && (status === 'idle' || status === 'terminated')
+            && (activeStop.epoch === undefined || typeof data.control_epoch !== 'number' || data.control_epoch >= activeStop.epoch);
+          if (stopConfirmed) {
+            sessionStatus.value = status;
+            response.stopped = true;
+            terminal = true;
+            controller.abort();
+          } else if (submitted && (status === 'running' || status === 'error' || observedActivity)) {
+            sessionStatus.value = status;
+            if (status === 'completed' || status === 'error' || status === 'terminated'
               || (status === 'idle' && record(data.stop_reason)?.type === 'end_turn')) {
               terminal = true;
               if (status === 'error') {
@@ -726,9 +747,33 @@ function createKhaChat() {
           }
         }
         sending.value = false;
+        stopping.value = false;
+        activeStop = undefined;
         activeController = undefined;
         activeArtifactController = undefined;
       }
+    }
+  }
+
+  async function stopTurn() {
+    if (!sending.value || stopping.value) return;
+    const stop = activeStop;
+    if (!stop || retryWait.value || !stop.submitted()) {
+      abortStream();
+      return;
+    }
+    stopping.value = true;
+    error.value = '';
+    try {
+      const client = createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value });
+      const result = await client.interruptSession(stop.sessionId);
+      if (activeStop !== stop) return;
+      stop.requested = true;
+      stop.epoch = result.controlEpoch;
+    } catch (reason) {
+      if (activeStop !== stop) return;
+      stopping.value = false;
+      error.value = `停止失败：${errorText(reason)}。云端任务可能仍在运行，可以再试一次。`;
     }
   }
 
@@ -766,6 +811,6 @@ function createKhaChat() {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, confirmLeaveCurrentTurn, launchCatalogConversation,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
-    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, startCatalogConversation, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
+    loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, startCatalogConversation, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   };
 }

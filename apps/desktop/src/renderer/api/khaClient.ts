@@ -479,6 +479,18 @@ export function createKhaClient(config: KhaClientConfig) {
       });
     },
 
+    async interruptSession(sessionId: string): Promise<{ controlEpoch?: number }> {
+      const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
+        method: 'POST',
+        body: JSON.stringify({ events: [{ type: 'user.interrupt' }] }),
+      });
+      const text = await response.text();
+      const body: unknown = text.trim() ? JSON.parse(text) : {};
+      const epoch = isRecord(body) ? body.control_epoch : undefined;
+      if (epoch !== undefined && typeof epoch !== 'number') throw new Error('KHA 停止响应格式无效');
+      return epoch === undefined ? {} : { controlEpoch: epoch };
+    },
+
     async getArtifact(artifactId: string): Promise<KhaArtifact> {
       const response = await request(`/v1/artifacts/${encodeURIComponent(artifactId)}`, { method: 'GET' });
       const artifact = await response.json() as KhaArtifact;
