@@ -24,7 +24,7 @@
 
 Mac 安装进程在应用旁边的同一文件系统准备新版，将旧版保留在私有的 `.yunyan-update-*` 目录中；替换失败时恢复旧版，错误记录在该目录的 `install.log`，下次启动显示安装错误。旧版备份不会自动删除，会占用磁盘空间。ad-hoc 签名只能校验应用包完整性，不能认证发布者；发布来源仍依赖 HTTPS 和 GitCode 仓库控制权，本流程不包含 Apple Developer ID 签名或公证。
 
-更新说明读取同一来源、同一版本标签下的 `changelog.zh.md` 和 `changelog.en.md`。不再使用 GitHub 下载源、上游 CDN 或 KAP 的 `update_channel`。稳定版与 Canary 按安装版本隔离，禁止降级；开发版和 Preview 不检查更新。
+更新说明读取同一来源、同一版本标签下的 `changelog.zh.md` 和 `changelog.en.md`。稳定版发布时，工作流会用 `scripts/build-yunyan-release-history.mjs` 汇总所有已发布正式版的说明，生成 `release-history.json` 并随版本上传（GitCode 同步时为必需附件）；客户端按「当前版本之后到目标版本」逐版合并显示，目标版本没有该文件时只显示单版说明。不再使用 GitHub 下载源、上游 CDN 或 KAP 的 `update_channel`。稳定版与 Canary 按安装版本隔离，禁止降级；开发版和 Preview 不检查更新。
 
 本工作流发布 macOS Apple Silicon、macOS Intel 和 Windows x64 稳定版。Linux、Windows ARM64 和 Canary 的安装包尚未接入这条发布流水线。所选通道没有清单或连接失败时会显示检查错误，不会自动换源，也不会误报为最新版。首次安装包发布前，检查更新可能报错。
 

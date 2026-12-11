@@ -3,8 +3,11 @@ import { isKhaAuthFailureText } from '../../api/khaErrors';
 import { computed, ref, watch } from 'vue';
 import CatalogResourceDetails from './CatalogResourceDetails.vue';
 import { useWorkMode } from '../composables/useWorkMode';
-import { Badge, Button, Icon, IconButton, Input, Spinner, Switch } from '@moonshot-ai/app-ui';
-import { useEnabledPlugins, type HubPluginItem } from '../composables/useEnabledPlugins';
+import { Badge, Button, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
+import type { KhaAgent } from '../../api/khaClient';
+import type { HubPluginItem } from '../composables/catalogItems';
+import { useKhaCatalog } from '../composables/useKhaCatalog';
+import { useKhaChat } from '../composables/useKhaChat';
 
 const { navTab, setNavTab, catalogResource } = useWorkMode();
 
@@ -18,11 +21,32 @@ const props = withDefaults(defineProps<{
 
 const emit = defineEmits<{
   refresh: [];
-  usePluginPrompt: [prompt: string, pluginName: string];
+  usePluginPrompt: [prompt: string, agentId?: string];
   openSettings: [];
 }>();
 
-const { enabledCount, isPluginEnabled, setPluginEnabled } = useEnabledPlugins();
+const catalog = useKhaCatalog();
+const chat = useKhaChat();
+const expertsByPlugin = computed(() => {
+  const owners = new Map<string, KhaAgent[]>();
+  for (const agent of catalog.agents.value) {
+    for (const { plugin_id: pluginId } of agent.plugins ?? []) owners.set(pluginId, [...owners.get(pluginId) ?? [], agent]);
+  }
+  return owners;
+});
+
+function pluginExperts(plugin: HubPluginItem): KhaAgent[] {
+  return expertsByPlugin.value.get(plugin.id) ?? [];
+}
+
+function launchExpert(plugin: HubPluginItem): string | undefined {
+  const experts = pluginExperts(plugin);
+  return experts.some((agent) => agent.id === chat.selectedAgentId.value) ? chat.selectedAgentId.value : experts[0]?.id;
+}
+
+function usePlugin(plugin: HubPluginItem): void {
+  emit('usePluginPrompt', `请使用「${displayName(plugin)}」插件帮我查询并分析：`, launchExpert(plugin));
+}
 const categories = [
   { id: 'finance', label: '金融数据' },
   { id: 'productivity', label: '通用办公' },
@@ -63,8 +87,8 @@ function displayName(plugin: HubPluginItem): string {
     <div class="catalog-scroll"><div class="catalog-content">
     <header class="hub-heading">
       <div class="heading-copy">
-        <div class="title-line"><h1>插件</h1><Badge>已启用 {{ enabledCount }}</Badge></div>
-        <p>{{ connected ? '已连接云端金融数据库与通用办公插件 · 按需启停' : '连接云端金融数据库与通用办公插件 · 按需启停' }}</p>
+        <div class="title-line"><h1>插件</h1><Badge>共 {{ plugins.length }} 个</Badge></div>
+        <p>插件由云端专家按需调用，选择内置该插件的专家即可使用</p>
       </div>
       <div class="heading-actions">
         <Badge :variant="connected ? 'success' : 'neutral'" dot>{{ connected ? '云端已连接' : '云端未连接' }}</Badge>
@@ -104,12 +128,11 @@ function displayName(plugin: HubPluginItem): string {
               <h2>{{ displayName(plugin) }}</h2>
               <div class="plugin-meta"><Badge size="sm" variant="soft">官方</Badge><span v-if="plugin.version" class="version">{{ plugin.version }}</span></div>
             </div>
-            <Switch :model-value="isPluginEnabled(plugin.name)" :label="`启用 ${displayName(plugin)}`" @update:model-value="setPluginEnabled(plugin.name, $event)" />
           </div>
           <p class="description" :title="plugin.description">{{ plugin.description || '暂无插件介绍' }}</p>
           <footer class="card-footer"><Button variant="ghost" size="sm" :aria-label="`查看插件详情：${displayName(plugin)}`" @click="boundVersion = undefined; detailId = plugin.id">查看详情</Button>
-            <span class="enabled-label" :class="{ active: isPluginEnabled(plugin.name) }">{{ isPluginEnabled(plugin.name) ? '已启用' : '未启用' }}</span>
-            <Button variant="ghost" size="sm" trailing-icon="chevron-right" :aria-label="`立即调用 ${displayName(plugin)}`" @click="emit('usePluginPrompt', '请使用「' + displayName(plugin) + '」插件帮我查询并分析：', plugin.name)">立即调用</Button>
+            <span class="expert-label" :title="pluginExperts(plugin).map((agent) => agent.name).join(' / ')">{{ pluginExperts(plugin).length ? `${pluginExperts(plugin).length} 位专家内置` : '暂无专家内置' }}</span>
+            <Button variant="ghost" size="sm" trailing-icon="chevron-right" :aria-label="`立即调用 ${displayName(plugin)}`" @click="usePlugin(plugin)">立即调用</Button>
           </footer>
         </li>
       </ul>
@@ -122,8 +145,8 @@ function displayName(plugin: HubPluginItem): string {
     </div></div>
     <CatalogResourceDetails v-model:open="detailOpen" kind="plugins" :resource="detail" :resource-id="detailId" :bound-version="boundVersion" :loading="loading" :error="error" :category-labels="categories.filter((item) => item.id !== 'all' && detail?.categories?.includes(item.id)).map((item) => item.label)" @refresh="emit('refresh')">
       <template v-if="detail" #actions>
-        <Switch :model-value="isPluginEnabled(detail.name)" :label="`启用 ${displayName(detail)}`" @update:model-value="setPluginEnabled(detail.name, $event)" />
-        <Button @click="emit('usePluginPrompt', '请使用「' + displayName(detail) + '」插件帮我查询并分析：', detail.name)">立即调用</Button>
+        <p class="detail-experts">{{ pluginExperts(detail).length ? `内置专家：${pluginExperts(detail).map((agent) => agent.name).join('、')}` : '暂无专家内置此插件' }}</p>
+        <Button @click="usePlugin(detail)">立即调用</Button>
       </template>
     </CatalogResourceDetails>
   </section>
@@ -159,8 +182,8 @@ h1 { font-size: var(--text-xl); font-weight: 600; letter-spacing: -0.02em; }
 .version { color: var(--color-text-faint); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .description { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; min-height: 3.2em; color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.6; overflow-wrap: anywhere; }
 .card-footer { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-top: auto; }
-.enabled-label { color: var(--color-text-faint); font-size: var(--text-xs); }
-.enabled-label.active { color: var(--color-accent); }
+.expert-label { min-width: 0; overflow: hidden; color: var(--color-text-faint); font-size: var(--text-xs); text-overflow: ellipsis; white-space: nowrap; }
+.detail-experts { flex: 1; min-width: 0; color: var(--color-text-muted); font-size: var(--text-xs); line-height: 1.6; overflow-wrap: anywhere; }
 .hub-state { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); min-height: 260px; padding: var(--space-6); text-align: center; }
 .hub-state h2 { font-size: var(--text-lg); }
 .hub-state p { color: var(--color-text-muted); font-size: var(--text-sm); line-height: 1.6; }

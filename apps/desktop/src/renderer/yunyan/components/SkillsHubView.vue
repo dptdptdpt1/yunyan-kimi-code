@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue';
 import CatalogResourceDetails from './CatalogResourceDetails.vue';
 import { useWorkMode } from '../composables/useWorkMode';
 import { Badge, Button, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
-import type { HubSkillItem } from '../composables/useEnabledPlugins';
+import type { HubSkillItem } from '../composables/catalogItems';
 
 const { navTab, setNavTab, catalogResource } = useWorkMode();
 

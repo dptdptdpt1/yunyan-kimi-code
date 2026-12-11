@@ -12,8 +12,8 @@ import { useKhaExperts } from '../composables/useKhaExperts';
 import { useWorkMode } from '../composables/useWorkMode';
 
 defineProps<{
-  enabledPluginLabels?: readonly string[];
-  enabledPluginIcons?: readonly { name: string; url: string }[];
+  expertPluginLabels?: readonly string[];
+  expertPluginIcons?: readonly { name: string; url: string }[];
 }>();
 
 const emit = defineEmits<{
@@ -309,9 +309,9 @@ watch(configRevision, () => {
     <p v-if="hasConversation" class="chat-disclaimer">内容由AI生成，请仔细甄别</p>
     <template v-if="!hasConversation">
       <div class="plugin-tray">
-        <button type="button" class="plugin-entry" :title="enabledPluginLabels?.join(' / ')" aria-label="查看插件" @click="setNavTab('plugins')">
-          <span v-if="enabledPluginIcons?.length" class="plugin-icons" aria-hidden="true"><img v-for="plugin in enabledPluginIcons" :key="plugin.url" :src="plugin.url" alt="" /></span>
-          <Icon v-else name="plugin" size="sm" /><span>插件</span>
+        <button type="button" class="plugin-entry" :title="expertPluginLabels?.length ? `当前专家内置：${expertPluginLabels.join(' / ')}` : undefined" aria-label="查看插件" @click="setNavTab('plugins')">
+          <span v-if="expertPluginIcons?.length" class="plugin-icons" aria-hidden="true"><img v-for="plugin in expertPluginIcons" :key="plugin.url" :src="plugin.url" alt="" /></span>
+          <Icon v-else name="plugin" size="sm" /><span>{{ expertPluginLabels?.length ? `专家内置 ${expertPluginLabels.length} 个插件` : '插件' }}</span>
         </button>
       </div>
       <nav class="expert-shortcuts" aria-label="金融专家">

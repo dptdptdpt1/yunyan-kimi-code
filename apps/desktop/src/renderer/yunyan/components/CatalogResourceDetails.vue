@@ -4,7 +4,7 @@ import { Markdown } from '@moonshot-ai/app-markdown';
 import { createKhaClient, type KhaPlugin } from '../../api/khaClient';
 import { useKhaChat } from '../composables/useKhaChat';
 import { Button, Dialog, Spinner } from '@moonshot-ai/app-ui';
-import type { HubPluginItem, HubSkillItem } from '../composables/useEnabledPlugins';
+import type { HubPluginItem, HubSkillItem } from '../composables/catalogItems';
 
 const open = defineModel<boolean>('open', { required: true });
 const props = defineProps<{

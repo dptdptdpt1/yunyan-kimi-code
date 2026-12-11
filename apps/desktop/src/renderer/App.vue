@@ -30,7 +30,6 @@ import { widgetPinBridge } from './yunyan/composables/useWidgetPin';
 import { useArtifactPresentation } from './yunyan/composables/useArtifactPresentation';
 import { useKhaArtifactPreview } from './yunyan/composables/useKhaArtifactPreview';
 import { useKhaCatalog } from './yunyan/composables/useKhaCatalog';
-import { useEnabledPlugins } from './yunyan/composables/useEnabledPlugins';
 import PluginsHubView from './yunyan/components/PluginsHubView.vue';
 import { useWorkTaskWorkspace } from './yunyan/composables/useWorkTaskWorkspace';
 import WorkPluginsView from './yunyan/components/WorkPluginsView.vue';
@@ -233,7 +232,6 @@ watch(navTab, tab => {
   if (tab === 'work' && conversationBoard.value && conversationBoardOpen.value) dashboards.setActiveBoard(conversationBoard.value.id);
 });
 const catalog = useKhaCatalog();
-const { enabledPluginNames } = useEnabledPlugins();
 const pluginShortNames: Readonly<Record<string, string>> = {
   'wind-allskill': 'Wind',
   ifind: '同花顺 iFinD',
@@ -246,12 +244,14 @@ const pluginShortNames: Readonly<Record<string, string>> = {
   'kimi-excel': 'Excel 建模',
   'kimi-pdf': 'PDF 工具',
 };
-const enabledPluginLabels = computed(() => enabledPluginNames.value.map((name) => {
-  const plugin = catalog.plugins.value.find((item) => item.name === name);
-  return plugin?.display_name?.trim() || pluginShortNames[name] || plugin?.name || name;
-}));
-const enabledPluginIcons = computed(() => catalog.productivityPlugins.value
-  .filter((plugin) => enabledPluginNames.value.includes(plugin.name) && plugin.icon_url)
+const expertPlugins = computed(() => {
+  const agent = catalog.agents.value.find((item) => item.id === khaChat.selectedAgentId.value);
+  const pluginIds = new Set(agent?.plugins?.map((plugin) => plugin.plugin_id));
+  return catalog.plugins.value.filter((plugin) => pluginIds.has(plugin.id));
+});
+const expertPluginLabels = computed(() => expertPlugins.value.map((plugin) => plugin.display_name?.trim() || pluginShortNames[plugin.name] || plugin.name));
+const expertPluginIcons = computed(() => expertPlugins.value
+  .filter((plugin) => plugin.icon_url)
   .slice(0, 3).map((plugin) => ({ name: plugin.display_name || plugin.name, url: plugin.icon_url! })));
 
 function handleSwitchToCloudPlugins(): void {
@@ -2915,8 +2915,8 @@ function openPr(url: string): void {
       <YunyanChatView
         v-if="navTab === 'chat'"
         class="yunyan-main"
-        :enabled-plugin-labels="enabledPluginLabels"
-        :enabled-plugin-icons="enabledPluginIcons"
+        :expert-plugin-labels="expertPluginLabels"
+        :expert-plugin-icons="expertPluginIcons"
         @open-settings="showSettings = true"
         @preview-artifact="khaPreview.open"
       />
@@ -2952,7 +2952,7 @@ function openPr(url: string): void {
       :connected="catalog.connected.value && !catalog.resourceErrors.value.Plugins"
       :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
-      @use-plugin-prompt="(prompt) => khaChat.launchCatalogConversation(prompt).then((opened) => opened && setNavTab('chat'))"
+      @use-plugin-prompt="(prompt, agentId) => khaChat.launchCatalogConversation(prompt, agentId).then((opened) => opened && setNavTab('chat'))"
       @open-settings="showSettings = true"
     />
     <ExpertsHubView

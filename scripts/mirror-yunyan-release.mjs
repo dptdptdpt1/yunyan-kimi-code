@@ -43,7 +43,7 @@ export async function prepareMirror(release, directory) {
     }
     assets.set(asset.name, { ...actual, name: asset.name, path });
   }
-  for (const required of ['latest-mac.yml', 'latest.yml', 'Windows-Bash-Sources.tar', 'changelog.zh.md', 'changelog.en.md']) {
+  for (const required of ['latest-mac.yml', 'latest.yml', 'Windows-Bash-Sources.tar', 'changelog.zh.md', 'changelog.en.md', 'release-history.json']) {
     if (!assets.has(required)) throw new Error(`Missing release asset: ${required}`);
   }
   const manifests = [];

@@ -34,6 +34,7 @@ async function fixture(t) {
   contents.set('Windows-Bash-Sources.tar', Buffer.from('corresponding sources fixture'));
   contents.set('changelog.zh.md', Buffer.from('更新说明'));
   contents.set('changelog.en.md', Buffer.from('Release notes'));
+  contents.set('release-history.json', Buffer.from('{"versions":[]}'));
   const assets = [];
   for (const [name, data] of contents) {
     await writeFile(join(directory, name), data);
@@ -227,7 +228,7 @@ await test('mirrors the Windows manifest and preserves installer size and SHA-51
 
 await test('rejects an incomplete or corrupt Windows release before publishing', async (t) => {
   const source = await fixture(t);
-  for (const missing of ['latest.yml', 'Windows-Bash-Sources.tar', 'YunyanWork-1.6.0-win-x64.exe']) {
+  for (const missing of ['latest.yml', 'Windows-Bash-Sources.tar', 'YunyanWork-1.6.0-win-x64.exe', 'release-history.json']) {
     const release = { ...source.release, assets: source.release.assets.filter((asset) => asset.name !== missing) };
     await assert.rejects(prepareMirror(release, source.directory), /Missing release asset|unknown installer/);
   }

@@ -1,6 +1,7 @@
 
 import { app, net } from 'electron';
 import { autoUpdater } from 'electron-updater';
+import { gt, lte, prerelease, rcompare, valid } from 'semver';
 import { MacAdHocUpdater } from './mac-ad-hoc-updater';
 import { GitCodeProvider } from './gitcode-provider';
 import { MultiSourceProvider, RELEASE_SOURCES } from './multi-source-provider';
@@ -537,21 +538,79 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
   };
 }
 
-export async function fetchReleaseNotes(version: string): Promise<ReleaseNotes> {
+interface ReleaseHistoryEntry {
+  version: string;
+  zh: string;
+  en: string;
+}
+
+async function fetchReleaseAsset(version: string, filename: string): Promise<string> {
+  const failures: string[] = [];
+  for (const source of RELEASE_SOURCES) {
+    try {
+      const response = await net.fetch(`${source.base}v${encodeURIComponent(version)}/${filename}`, {
+        signal: AbortSignal.timeout(10_000),
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      return await response.text();
+    } catch (error) {
+      failures.push(`${source.name}: ${String(error)}`);
+    }
+  }
+  throw new Error(failures.join('; '));
+}
+
+function parseReleaseHistory(raw: string): ReleaseHistoryEntry[] {
+  const body: unknown = JSON.parse(raw);
+  const versions = typeof body === 'object' && body !== null ? (body as { versions?: unknown }).versions : undefined;
+  if (!Array.isArray(versions)) throw new Error('versions must be an array');
+  return versions.map((entry: unknown) => {
+    const item = typeof entry === 'object' && entry !== null ? entry as Record<string, unknown> : {};
+    const { version, zh, en } = item;
+    if (typeof version !== 'string' || valid(version) === null || prerelease(version) !== null
+      || typeof zh !== 'string' || typeof en !== 'string') {
+      throw new Error('invalid release entry');
+    }
+    return { version, zh, en };
+  });
+}
+
+function joinReleaseNotes(entries: ReleaseHistoryEntry[], lang: 'zh' | 'en'): string {
+  if (entries.length === 1) return entries[0]![lang];
+  return entries.map((entry) => `## v${entry.version}\n\n${entry[lang].trim()}`).join('\n\n');
+}
+
+async function fetchReleaseHistoryNotes(version: string, installedVersion: string): Promise<ReleaseNotes | undefined> {
+  if (prerelease(version) !== null || valid(installedVersion) === null) return undefined;
+  let raw: string;
+  try {
+    raw = await fetchReleaseAsset(version, 'release-history.json');
+  } catch (error) {
+    log.info(`Release history for ${version} is unavailable, showing single release notes: ${String(error)}`);
+    return undefined;
+  }
+  try {
+    const entries = parseReleaseHistory(raw)
+      .filter((entry) => gt(entry.version, installedVersion) && lte(entry.version, version))
+      .toSorted((left, right) => rcompare(left.version, right.version));
+    if (entries[0]?.version !== version) throw new Error(`target ${version} is missing`);
+    return { zh: joinReleaseNotes(entries, 'zh'), en: joinReleaseNotes(entries, 'en') };
+  } catch (error) {
+    log.warn(`Invalid release history for ${version}, showing single release notes: ${String(error)}`);
+    return undefined;
+  }
+}
+
+export async function fetchReleaseNotes(version: string, installedVersion: string): Promise<ReleaseNotes> {
+  const history = await fetchReleaseHistoryNotes(version, installedVersion);
+  if (history) return history;
   const notes: ReleaseNotes = {};
   await Promise.all(
     (['zh', 'en'] as const).map(async (lang) => {
-      for (const source of RELEASE_SOURCES) {
-        try {
-          const response = await net.fetch(`${source.base}v${encodeURIComponent(version)}/changelog.${lang}.md`, {
-            signal: AbortSignal.timeout(10_000),
-          });
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          notes[lang] = await response.text();
-          return;
-        } catch (error) {
-          log.warn(`Cannot load ${lang} release notes from ${source.name}: ${String(error)}`);
-        }
+      try {
+        notes[lang] = await fetchReleaseAsset(version, `changelog.${lang}.md`);
+      } catch (error) {
+        log.warn(`Cannot load ${lang} release notes: ${String(error)}`);
       }
     }),
   );
@@ -581,7 +640,7 @@ export function initAutoUpdater(restart: UpdateRestartDeps): void {
     intervalMsForChannel: (resolvedChannel) =>
       resolvedChannel === 'canary' ? CANARY_CHECK_INTERVAL_MS : CHECK_INTERVAL_MS,
     userInitiated: true,
-    fetchNotes: fetchReleaseNotes,
+    fetchNotes: (version) => fetchReleaseNotes(version, app.getVersion()),
     updateChannel: channel,
   });
 }

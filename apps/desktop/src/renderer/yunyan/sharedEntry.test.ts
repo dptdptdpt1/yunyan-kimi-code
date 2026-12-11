@@ -21,7 +21,6 @@ import CloudTaskCenterView from './components/CloudTaskCenterView.vue';
 import * as khaApi from '../api/khaClient';
 import YunyanChatView from './components/YunyanChatView.vue';
 import YunyanSettingsSection from './components/YunyanSettingsSection.vue';
-import { resetEnabledPluginsForTest } from './composables/useEnabledPlugins';
 import { resetCatalogForTest, useKhaCatalog } from './composables/useKhaCatalog';
 import { panelLauncherItems } from '../lib/panelLauncher';
 import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from './config/brand';
@@ -118,7 +117,6 @@ beforeEach(() => {
   vi.stubEnv('VITE_KHA_BASE_URL', 'https://example.test');
   resetKhaChatForTest();
   resetWorkModeForTest();
-  resetEnabledPluginsForTest();
   resetCatalogForTest();
   enabledPluginLabels.value = [];
   khaConnected.value = false;
@@ -160,7 +158,6 @@ afterEach(() => {
   host.remove();
   resetKhaChatForTest();
   resetWorkModeForTest();
-  resetEnabledPluginsForTest();
   resetCatalogForTest();
   vi.unstubAllGlobals();
   vi.unstubAllEnvs();
@@ -514,7 +511,7 @@ describe('shared research entry integration', () => {
   it('selects each official finance expert and keeps Chat mode when opening plugins', async () => {
     useWorkMode().setAppMode('chat');
     useKhaChat().agents.value = KHA_FEATURED_FINANCE_AGENTS.map((agent) => ({ ...agent }));
-    app = createApp(YunyanChatView, { enabledPluginLabels: ['Wind', 'iFinD', '天眼查'] });
+    app = createApp(YunyanChatView, { expertPluginLabels: ['Wind', 'iFinD', '天眼查'] });
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     const input = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
@@ -530,8 +527,8 @@ describe('shared research entry integration', () => {
       expect(chips[index]!.getAttribute('aria-pressed')).toBe('true');
       expect([...chips].filter((chip) => chip.getAttribute('aria-pressed') === 'true')).toHaveLength(1);
     }
-    expect(host.querySelector('.plugin-entry')?.textContent).toBe('插件');
-    expect(host.querySelector('.plugin-entry')?.getAttribute('title')).toBe('Wind / iFinD / 天眼查');
+    expect(host.querySelector('.plugin-entry')?.textContent).toBe('专家内置 3 个插件');
+    expect(host.querySelector('.plugin-entry')?.getAttribute('title')).toBe('当前专家内置：Wind / iFinD / 天眼查');
     host.querySelector<HTMLButtonElement>('.plugin-entry')!.click();
     expect(useWorkMode().navTab.value).toBe('plugins');
     expect(useWorkMode().appMode.value).toBe('chat');
@@ -1132,6 +1129,36 @@ describe('shared research entry integration', () => {
     }
   });
 
+  it('shows plugins as read-only expert capabilities and launches with an expert that bundles them', async () => {
+    const catalog = useKhaCatalog();
+    const chat = useKhaChat();
+    const plugins = [
+      { id: 'plugin-wind', name: 'wind-allskill', display_name: 'Wind 数据', categories: ['finance'] },
+      { id: 'plugin-free', name: 'free', display_name: '独立插件', categories: ['finance'] },
+    ];
+    catalog.agents.value = [
+      { id: 'research', name: '深度研究', plugins: [{ plugin_id: 'plugin-wind' }] },
+      { id: 'portfolio', name: '组合复盘', plugins: [{ plugin_id: 'plugin-wind' }] },
+    ];
+    chat.selectedAgentId.value = 'other';
+    const usePrompt = vi.fn();
+    app = createApp(PluginsHubView, { plugins, configured: true, connected: true, onUsePluginPrompt: usePrompt });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await nextTick();
+    expect(host.querySelector('[role="switch"]')).toBeNull();
+    expect(host.textContent).not.toContain('已启用');
+    const labels = [...host.querySelectorAll('.expert-label')].map((label) => label.textContent);
+    expect(labels).toEqual(['2 位专家内置', '暂无专家内置']);
+    host.querySelector<HTMLButtonElement>('[aria-label="立即调用 Wind 数据"]')!.click();
+    expect(usePrompt).toHaveBeenLastCalledWith('请使用「Wind 数据」插件帮我查询并分析：', 'research');
+    chat.selectedAgentId.value = 'portfolio';
+    host.querySelector<HTMLButtonElement>('[aria-label="立即调用 Wind 数据"]')!.click();
+    expect(usePrompt).toHaveBeenLastCalledWith('请使用「Wind 数据」插件帮我查询并分析：', 'portfolio');
+    host.querySelector<HTMLButtonElement>('[aria-label="立即调用 独立插件"]')!.click();
+    expect(usePrompt).toHaveBeenLastCalledWith('请使用「独立插件」插件帮我查询并分析：', undefined);
+  });
+
   it.each([
     ['plugins', '插件', '[aria-label="立即调用 Wind 数据"]', 'Wind 数据'],
     ['skills', '技能', '[aria-label="使用此技能：估值分析"]', '请使用「估值分析」技能帮我完成：'],
@@ -1154,7 +1181,7 @@ describe('shared research entry integration', () => {
         handleHandoffToWork: handoff, handleCreateAutomationPrompt: handoff,
         handleOpenDashboardSource: vi.fn(), showSettings: ref(false), activeTasks: [], cancellingTaskIds: new Set(),
         handleCancelTask: vi.fn(), handleInspectTask: vi.fn(), khaPreview: { open: vi.fn() },
-        enabledPluginLabels: [], enabledPluginIcons: [],
+        expertPluginLabels: [], expertPluginIcons: [],
       }),
       render: compile(`<Sidebar />${templates!.join('\n')}${chatTemplate}`),
     });
@@ -1345,9 +1372,9 @@ describe('shared research entry integration', () => {
     expect(appSource).toContain('if (catalog.connected.value) void catalog.loadCatalog()');
     expect(appSource).toContain('watch([navTab, appMode, khaChat.configRevision]');
     expect(appSource).toContain("if (mode === 'chat' || tab === 'skills')");
-    expect(appSource).toContain('enabledPluginNames.value.map');
+    expect(appSource).toContain('const pluginIds = new Set(agent?.plugins?.map((plugin) => plugin.plugin_id));');
     expect(appSource).toContain("if (dashboards.promptDraft.value.trim() === request.prompt) dashboards.promptDraft.value = '';");
-    expect(appSource).toContain('plugin?.display_name?.trim() || pluginShortNames[name]');
+    expect(appSource).toContain('plugin.display_name?.trim() || pluginShortNames[plugin.name] || plugin.name');
     expect(appSource).toMatch(/function handleSwitchToCloudPlugins\(\): void \{\s*setAppMode\('chat'\);\s*setNavTab\('plugins'\);/);
     expect(appSource).toMatch(/async function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): Promise<void> \{\s*if \(await khaChat.launchCatalogConversation\(prompt \?\? khaChat.draft.value, agentId\)\) setNavTab\('chat'\);/);
     const conversation = appSource.match(/<ConversationPane\b[\s\S]*?\/>/)![0];
@@ -1357,7 +1384,7 @@ describe('shared research entry integration', () => {
     const chat = appSource.match(/<YunyanChatView\b[\s\S]*?\/>/)![0];
     expect(chat).not.toContain(':initial-agent-id=');
     expect(chat).not.toContain(':initial-prompt=');
-    expect(chat).toContain(':enabled-plugin-labels="enabledPluginLabels"');
+    expect(chat).toContain(':expert-plugin-labels="expertPluginLabels"');
     expect(appSource).toContain("!engineeringMode.value && source === 'shortcut' && id === 'searchSessions'");
     expect(appSource).toContain("runShortcutAction('newSession', source)");
     expect(appSource).toMatch(/case 'newSession':\s*if \(appMode.value === 'chat'\) \{\s*khaChat.startNewSession\(\);\s*setNavTab\('chat'\);\s*break;/);

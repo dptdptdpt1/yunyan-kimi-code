@@ -752,7 +752,7 @@ describe('fetchReleaseNotes (production fetch)', () => {
         : { ok: false, status: 404, text: async () => 'not found' },
     );
 
-    const notes = await fetchReleaseNotes('1.2.3');
+    const notes = await fetchReleaseNotes('1.2.3', '1.2.2');
     expect(netFetchMock).toHaveBeenCalledWith('https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.2.3/changelog.zh.md', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(netFetchMock).toHaveBeenCalledWith('https://gitcode.com/m0_66925868/yunyan-kimi-code/releases/download/v1.2.3/changelog.en.md', expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(notes).toEqual({ zh: '- 中文' });
@@ -763,16 +763,44 @@ describe('fetchReleaseNotes (production fetch)', () => {
       if (url.startsWith('https://gitcode.com/')) throw new Error('offline');
       return { ok: true, text: async () => 'release notes' };
     });
-    await expect(fetchReleaseNotes('1.6.5')).resolves.toEqual({ zh: 'release notes', en: 'release notes' });
+    await expect(fetchReleaseNotes('1.6.5', '1.6.4')).resolves.toEqual({ zh: 'release notes', en: 'release notes' });
     expect(netFetchMock).toHaveBeenCalledWith(
       'https://github.com/dptdptdpt1/yunyan-kimi-code/releases/download/v1.6.5/changelog.zh.md',
       expect.objectContaining({ signal: expect.any(AbortSignal) }),
     );
   });
 
+  const history = JSON.stringify({ versions: ['1.6.7', '1.6.6', '1.6.5', '1.6.4', '1.6.3'].map((version) => ({ version, zh: `- ${version} 中文\n`, en: `- ${version} English\n` })) });
+
+  it('shows every release between the installed and target versions, newest first', async () => {
+    netFetchMock.mockImplementation(async (url: string) =>
+      url.endsWith('/v1.6.7/release-history.json')
+        ? { ok: true, text: async () => history }
+        : { ok: false, status: 404, text: async () => 'not found' },
+    );
+    await expect(fetchReleaseNotes('1.6.7', '1.6.4')).resolves.toEqual({
+      zh: '## v1.6.7\n\n- 1.6.7 中文\n\n## v1.6.6\n\n- 1.6.6 中文\n\n## v1.6.5\n\n- 1.6.5 中文',
+      en: '## v1.6.7\n\n- 1.6.7 English\n\n## v1.6.6\n\n- 1.6.6 English\n\n## v1.6.5\n\n- 1.6.5 English',
+    });
+    expect(netFetchMock).not.toHaveBeenCalledWith(expect.stringContaining('changelog.'), expect.anything());
+  });
+
+  it('keeps a single-version update unchanged', async () => {
+    netFetchMock.mockResolvedValue({ ok: true, text: async () => history });
+    await expect(fetchReleaseNotes('1.6.7', '1.6.6')).resolves.toEqual({ zh: '- 1.6.7 中文\n', en: '- 1.6.7 English\n' });
+  });
+
+  it.each([
+    ['history is missing the target', JSON.stringify({ versions: [{ version: '1.6.6', zh: '旧', en: 'old' }] })],
+    ['history is malformed', '{"versions":[{"version":"1.6.7"}]}'],
+  ])('falls back to the target changelog when %s', async (_case, body) => {
+    netFetchMock.mockImplementation(async (url: string) => ({ ok: true, text: async () => url.endsWith('release-history.json') ? body : 'target notes' }));
+    await expect(fetchReleaseNotes('1.6.7', '1.6.4')).resolves.toEqual({ zh: 'target notes', en: 'target notes' });
+  });
+
   it('never rejects on network errors', async () => {
     netFetchMock.mockRejectedValue(new Error('network down'));
-    await expect(fetchReleaseNotes('1.2.3')).resolves.toEqual({});
+    await expect(fetchReleaseNotes('1.2.3', '1.2.2')).resolves.toEqual({});
   });
 });
 
