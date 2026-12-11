@@ -124,6 +124,7 @@ beforeEach(() => {
   vi.stubGlobal('WebSocket', undefined);
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  Object.defineProperty(document, 'elementFromPoint', { configurable: true, value: () => null });
   setProductTracker(noopProductTracker);
   initClientApi(createFakeKimiWebApi());
   sessionsStore().setActiveSessionId(undefined);
@@ -156,6 +157,7 @@ afterEach(() => {
   app?.unmount();
   app = undefined;
   host.remove();
+  Reflect.deleteProperty(document, 'elementFromPoint');
   resetKhaChatForTest();
   resetWorkModeForTest();
   resetCatalogForTest();

@@ -1,7 +1,7 @@
 import { ipcMain, type IpcMainInvokeEvent } from 'electron';
 import { join } from 'node:path';
 import { resolveKimiHome } from '@moonshot-ai/kimi-code-sdk';
-import { createGithubSkillInstaller } from '../../system/github-skills';
+import { createGithubSkillInstaller, readSkillDocument } from '../../system/github-skills';
 import { IPC } from '../ipc-channels';
 import { isMainRendererSender } from '../sender';
 
@@ -33,6 +33,10 @@ export function registerSkillsIpc(): void {
       throw new Error('dirs must be a non-empty string array');
     }
     return installer.install(requireString(inspectionId, 'inspectionId'), dirs);
+  });
+  ipcMain.handle(IPC.skillsReadDocument, (event, path: unknown) => {
+    assertMainWindow(event);
+    return readSkillDocument(requireString(path, 'path'));
   });
   ipcMain.handle(IPC.skillsRemove, (event, skillDir: unknown) => {
     assertMainWindow(event);

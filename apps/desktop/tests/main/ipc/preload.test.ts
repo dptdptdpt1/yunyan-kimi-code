@@ -29,6 +29,7 @@ const WHITELIST = [
   'inspectGithubSkills',
   'installGithubSkills',
   'removeSkill',
+  'readSkillDocument',
   'readDashboardSystemSnapshot',
   'browserOverlaySupported',
   'sessionLinksSupported',
