@@ -186,6 +186,14 @@ it('applies spreadsheet number formats, column widths and text spill like Excel'
   expect(host.querySelector('tbody tr:first-child td')?.classList.contains('office-spill')).toBe(false);
 });
 
+it('previews workbooks whose sheets contain charts instead of failing on the chart drawing', async () => {
+  mount('chart.xlsx', readFileSync(`${import.meta.dirname}/fixtures/office-chart.xlsx`));
+  await vi.waitFor(() => expect(host.querySelector('.office-grid'), host.textContent ?? '').not.toBeNull());
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain('营收');
+  expect(host.textContent).toContain('1741.4');
+});
+
 it('reports damaged documents and keeps cloud files out of local native open actions', async () => {
   const file = mount('damaged.xlsx', new TextEncoder().encode('not a zip'));
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Unable to preview'));

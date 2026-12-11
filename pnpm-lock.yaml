@@ -18,6 +18,9 @@ patchedDependencies:
   chokidar@4.0.3:
     hash: d517f8ad079ffd0342abc575ee73b44ddba034d4d6e174060b4b1eac05cd7bff
     path: patches/chokidar@4.0.3.patch
+  exceljs@4.4.0:
+    hash: aba308ffbb2c1cf8215ad0e99581149c214ac0182d3c34916bed1350b6e44a1e
+    path: patches/exceljs@4.4.0.patch
   markstream-vue@2.0.19:
     hash: e379fa73cafd4b419eba05e1f2666d9749b11ca264bb8384635b219c60356a1d
     path: patches/markstream-vue@2.0.19.patch
@@ -952,7 +955,7 @@ importers:
         version: 0.4.1
       exceljs:
         specifier: 4.4.0
-        version: 4.4.0
+        version: 4.4.0(patch_hash=aba308ffbb2c1cf8215ad0e99581149c214ac0182d3c34916bed1350b6e44a1e)
       uuid:
         specifier: 14.0.1
         version: 14.0.1
@@ -18752,7 +18755,7 @@ snapshots:
     dependencies:
       eventsource-parser: 3.0.6
 
-  exceljs@4.4.0:
+  exceljs@4.4.0(patch_hash=aba308ffbb2c1cf8215ad0e99581149c214ac0182d3c34916bed1350b6e44a1e):
     dependencies:
       archiver: 5.3.2
       dayjs: 1.11.21
