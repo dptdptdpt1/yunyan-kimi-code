@@ -16,6 +16,7 @@ const props = defineProps<{
   cancellingIds?: ReadonlySet<string>;
   engineeringMode?: boolean;
   sessionId?: string;
+  embedded?: boolean;
 }>();
 const category = ref<'scheduled' | 'activity'>(props.engineeringMode && props.tasks.length ? 'activity' : 'scheduled');
 const { result: scheduled, supported, loading, error, cancelling, refresh, cancel } = useScheduledTasks(() => props.sessionId, () => true);
@@ -96,8 +97,8 @@ function durationLabel(task: TaskItem): string {
 </script>
 
 <template>
-  <section class="task-center" aria-label="投研任务中心">
-    <header class="heading"><div><h1>任务中心</h1><p>{{ activeCategory === 'activity' ? '跟踪当前会话的任务进度，查看结果与异常' : '让云研按计划自动执行任务，并把结果定时送达' }}</p></div><div class="create-actions"><Button variant="primary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</Button><IconButton class="create-presets" size="sm" label="常用研究任务" :aria-expanded="createMenuOpen" aria-haspopup="menu" @click="openCreateMenu"><Icon name="chevron-down" /></IconButton></div></header>
+  <section class="task-center" :class="{ embedded }" :aria-label="embedded ? '当前会话的临时任务' : '投研任务中心'">
+    <header v-if="!embedded" class="heading"><div><h1>任务中心</h1><p>{{ activeCategory === 'activity' ? '跟踪当前会话的任务进度，查看结果与异常' : '让云研按计划自动执行任务，并把结果定时送达' }}</p></div><div class="create-actions"><Button variant="primary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</Button><IconButton class="create-presets" size="sm" label="常用研究任务" :aria-expanded="createMenuOpen" aria-haspopup="menu" @click="openCreateMenu"><Icon name="chevron-down" /></IconButton></div></header>
     <Teleport to="body"><Menu v-if="createMenuOpen" ref="createMenu" class="task-create-menu" :style="createMenuStyle" aria-label="常用研究任务" @keydown="onCreateMenuKeydown"><MenuItem v-for="task in quickTasks" :key="task.title" @click="closeCreateMenu(); emit('createTaskPrompt', task.prompt)"><template #icon><Icon name="calendar-schedule" /></template>{{ task.title }}</MenuItem><MenuItem v-if="sessionId" separator /><MenuItem v-if="sessionId" :disabled="loading || cancelling.size > 0" @click="closeCreateMenu(); refresh()"><template #icon><Icon name="refresh" /></template>刷新定时任务</MenuItem></Menu></Teleport>
     <nav v-if="engineeringMode && hasTasks" class="categories" aria-label="任务类型"><button type="button" :aria-pressed="activeCategory === 'scheduled'" @click="category = 'scheduled'">定时任务</button><button type="button" :aria-pressed="activeCategory === 'activity'" @click="category = 'activity'">会话任务<span v-if="tasks.length">{{ tasks.length }}</span></button><Button v-if="activeCategory === 'scheduled' && sessionId" variant="ghost" size="sm" icon="refresh" :disabled="loading || cancelling.size > 0" @click="refresh">刷新</Button></nav>
     <template v-if="activeCategory === 'scheduled'">
@@ -110,7 +111,7 @@ function durationLabel(task: TaskItem): string {
           <footer><span :title="task.cron">{{ cronScheduleText(t, task.cron) }}</span><span>{{ scheduled.timezone === 'Asia/Shanghai' ? '北京时间' : scheduled.timezone }}</span><span v-if="task.lastFiredAt">上次触发 {{ new Date(task.lastFiredAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-if="task.nextFireAt">下次预计 {{ new Date(task.nextFireAt).toLocaleString('zh-CN', { timeZone: scheduled.timezone }) }}</span><span v-else>暂无下次执行时间</span><span v-if="task.stale">已过期，稍后会自动清理</span></footer>
         </li>
       </ul>
-      <div v-else-if="!loading && !error" class="empty-state scheduled-empty"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前版本暂不支持定时任务，请升级云研桌面应用' : '当前会话暂无定时任务' }}</h2><button v-if="supported !== false" type="button" class="empty-create" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</button></div>
+      <div v-else-if="!loading && !error" class="empty-state scheduled-empty"><img v-if="!embedded" :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ !sessionId ? '选择会话查看定时任务' : supported === false ? '当前版本暂不支持定时任务，请升级云研桌面应用' : '当前会话暂无定时任务' }}</h2><button v-if="supported !== false && !embedded" type="button" class="empty-create" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</button></div>
       <p v-if="scheduled?.tasks.length" class="schedule-note">{{ scheduled.schedulerEnabled ? '当前会话的定时调度已启用' : '当前会话的定时调度未启用' }}。需保持云研运行；时间为预计值，云研忙碌时可能顺延执行。</p>
     </template>
     <template v-else>
@@ -131,7 +132,7 @@ function durationLabel(task: TaskItem): string {
         </div>
       </li>
     </ul>
-    <div v-else class="empty-state"><Icon name="clock" size="lg" /><h2>{{ tasks.length ? '该状态下暂无任务' : '当前会话暂无任务' }}</h2><p>{{ tasks.length ? '切换筛选条件查看其他任务，或发起新的研究。' : '通过会话告诉云研你想完成什么。' }}</p><Button v-if="tasks.length" variant="secondary" size="sm" @click="filter = 'all'">查看全部任务</Button><Button v-else variant="secondary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</Button></div>
+    <div v-else class="empty-state"><Icon name="clock" size="lg" /><h2>{{ tasks.length ? '该状态下暂无任务' : '当前会话暂无任务' }}</h2><p>{{ tasks.length ? '切换筛选条件查看其他任务，或发起新的研究。' : '通过会话告诉云研你想完成什么。' }}</p><Button v-if="tasks.length" variant="secondary" size="sm" @click="filter = 'all'">查看全部任务</Button><Button v-else-if="!embedded" variant="secondary" size="sm" icon="plus" @click="emit('createTaskPrompt', createTaskPrompt)">新建任务</Button></div>
     </template>
   </section>
 </template>
@@ -155,6 +156,8 @@ h1 { font-size: 20px; font-weight: 500; line-height: 28px; }
 .schedule-note, .loading-state { font-size: 14px; line-height: 20px; color: var(--color-text-muted); }
 @media (max-width: 760px) { .scheduled-list { grid-template-columns: minmax(0, 1fr); } }
 h2 { font-size: var(--text-base); }
+.task-center.embedded { height: auto; gap: 16px; padding: 16px 0 0; overflow: visible; scrollbar-gutter: auto; background: transparent; }
+.task-center.embedded .empty-state { min-height: 0; padding: 16px; }
 .heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
 .heading p { margin-top: 8px; color: var(--color-text-muted); font-size: 14px; line-height: 20px; }
 .heading .create-actions { position: relative; flex: none; }

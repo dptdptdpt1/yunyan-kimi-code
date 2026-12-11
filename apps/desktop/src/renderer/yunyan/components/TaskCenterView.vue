@@ -41,7 +41,7 @@ function create(): void {
     <p v-else-if="loading && supported === undefined" role="status">正在读取任务…</p>
     <div v-else-if="!error && supported !== false" class="empty-state"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ widgetPath ? '此小组件暂无关联任务' : category === 'conversation' ? '暂无会话任务' : '暂无小组件任务' }}</h2><button type="button" @click="create">新建任务</button></div>
     <p v-if="automations.length" class="schedule-note">任务保存在本机，需保持云研运行；关机期间错过的计划会在下次启动后补执行一次。工具需要确认时，请打开执行会话处理。</p>
-    <details v-if="sessionId || (engineeringMode && tasks.length)" class="session-tasks"><summary>当前会话的临时任务{{ engineeringMode ? '与后台活动' : '' }}</summary><SessionTaskView :tasks="tasks" :engineering-mode="engineeringMode" :session-id="sessionId" :cancelling-ids="cancellingIds" @cancel="emit('cancel', $event)" @inspect="emit('inspect', $event)" @create-task-prompt="emit('createTaskPrompt', $event)" /></details>
+    <details v-if="sessionId || (engineeringMode && tasks.length)" class="session-tasks"><summary>当前会话的临时任务{{ engineeringMode ? '与后台活动' : '' }}</summary><SessionTaskView embedded :tasks="tasks" :engineering-mode="engineeringMode" :session-id="sessionId" :cancelling-ids="cancellingIds" @cancel="emit('cancel', $event)" @inspect="emit('inspect', $event)" @create-task-prompt="emit('createTaskPrompt', $event)" /></details>
   </section>
 </template>
 

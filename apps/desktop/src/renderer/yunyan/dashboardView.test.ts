@@ -633,3 +633,19 @@ it('shows a single open action for Office artifacts', () => {
   const labels = [...host.querySelectorAll('.artifact-card__actions button')].map(button => button.textContent?.trim());
   expect(labels).toEqual(['本地应用打开', '在文件夹中显示']);
 });
+
+it('embeds session tasks inside the task center without a second heading or create button', async () => {
+  api.listAutomations.mockResolvedValue({ tasks: [], scheduler_enabled: true });
+  api.listCronTasks.mockResolvedValue({ tasks: [] });
+  app = createApp(TaskCenterView, { tasks: [], sessionId: 'session-1' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('.session-tasks')).not.toBeNull());
+  expect(host.querySelectorAll('h1')).toHaveLength(1);
+  const embedded = host.querySelector('.session-tasks .task-center')!;
+  expect(embedded.classList.contains('embedded')).toBe(true);
+  expect(embedded.getAttribute('aria-label')).toBe('当前会话的临时任务');
+  expect(embedded.querySelector('.heading')).toBeNull();
+  expect(embedded.querySelector('img')).toBeNull();
+  expect([...embedded.querySelectorAll('button')].some((button) => button.textContent?.trim() === '新建任务')).toBe(false);
+});
