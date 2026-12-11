@@ -18,7 +18,7 @@ function storageSet(key: string, value: string): void {
 }
 
 function loadTurnFolding(): boolean {
-  return storageGet(KEY_TURN_FOLDING) === '1';
+  return storageGet(KEY_TURN_FOLDING) !== '0';
 }
 
 const turnFolding = ref<boolean>(loadTurnFolding());

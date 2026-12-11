@@ -16,16 +16,22 @@ afterEach(() => {
 });
 
 describe('useTurnFolding', () => {
-  it('defaults OFF when storage is empty', async () => {
+  it('defaults ON when storage is empty', async () => {
     stubStorage();
     const { useTurnFolding } = await import('../src/composables/useTurnFolding');
-    expect(useTurnFolding().turnFolding.value).toBe(false);
+    expect(useTurnFolding().turnFolding.value).toBe(true);
   });
 
   it("reads a stored '1' as on", async () => {
     stubStorage({ 'kimi-web.turn-folding': '1' });
     const { useTurnFolding } = await import('../src/composables/useTurnFolding');
     expect(useTurnFolding().turnFolding.value).toBe(true);
+  });
+
+  it("keeps a user's stored '0' as off", async () => {
+    stubStorage({ 'kimi-web.turn-folding': '0' });
+    const { useTurnFolding } = await import('../src/composables/useTurnFolding');
+    expect(useTurnFolding().turnFolding.value).toBe(false);
   });
 
   it('persists the setter and survives a remount', async () => {
@@ -48,8 +54,8 @@ describe('useTurnFolding', () => {
       },
     });
     const { useTurnFolding } = await import('../src/composables/useTurnFolding');
-    expect(useTurnFolding().turnFolding.value).toBe(false);
-    expect(() => useTurnFolding().setTurnFolding(true)).not.toThrow();
+    expect(useTurnFolding().turnFolding.value).toBe(true);
+    expect(() => useTurnFolding().setTurnFolding(false)).not.toThrow();
   });
 });
 
