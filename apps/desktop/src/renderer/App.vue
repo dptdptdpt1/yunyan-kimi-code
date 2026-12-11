@@ -1579,6 +1579,12 @@ async function handleCreateDashboardTask(request: DashboardTaskRequest): Promise
       if (panel.panelExpanded.value) panel.toggleExpanded();
       pendingDashboardPrompt.value = result;
       await dispatchDashboardPrompt();
+      await nextTick();
+      if (client.activeSessionId.value === result.sessionId && conversationBoard.value?.id === request.boardId) {
+        dashboards.setActiveBoard(request.boardId);
+        panel.hidePanel();
+        conversationBoardOpen.value = true;
+      }
     }
   } catch (error) {
     client.notify({ severity: 'warning', title: `看板任务创建失败：${error instanceof Error ? error.message : String(error)}` });

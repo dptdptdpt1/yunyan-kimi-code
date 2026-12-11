@@ -176,4 +176,9 @@ nav { position: absolute; right: 0; top: 34px; display: flex; flex-direction: co
 [role=alert] { color: var(--color-danger); }
 form { display: flex; gap: 12px; }
 input { min-width: 0; flex: 1; border: 1px solid var(--color-line); border-radius: 8px; padding: 8px 12px; }
+@container (max-width: 650px) {
+  .asset-grid { display: flex; flex-direction: column; gap: 12px; min-width: 0; height: auto !important; }
+  .asset-mount { position: relative; left: auto !important; top: auto !important; width: auto !important; min-height: 220px; transform: none !important; }
+  .asset-placeholder, .drag-handle, .resize-handle { display: none; }
+}
 </style>

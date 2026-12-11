@@ -1374,6 +1374,7 @@ describe('shared research entry integration', () => {
     expect(appSource).toContain("if (mode === 'chat' || tab === 'skills')");
     expect(appSource).toContain('const pluginIds = new Set(agent?.plugins?.map((plugin) => plugin.plugin_id));');
     expect(appSource).toContain("if (dashboards.promptDraft.value.trim() === request.prompt) dashboards.promptDraft.value = '';");
+    expect(appSource).toMatch(/await dispatchDashboardPrompt\(\);\s*await nextTick\(\);\s*if \(client\.activeSessionId\.value === result\.sessionId && conversationBoard\.value\?\.id === request\.boardId\) \{\s*dashboards\.setActiveBoard\(request\.boardId\);\s*panel\.hidePanel\(\);\s*conversationBoardOpen\.value = true;/);
     expect(appSource).toContain('plugin.display_name?.trim() || pluginShortNames[plugin.name] || plugin.name');
     expect(appSource).toMatch(/function handleSwitchToCloudPlugins\(\): void \{\s*setAppMode\('chat'\);\s*setNavTab\('plugins'\);/);
     expect(appSource).toMatch(/async function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): Promise<void> \{\s*if \(await khaChat.launchCatalogConversation\(prompt \?\? khaChat.draft.value, agentId\)\) setNavTab\('chat'\);/);
