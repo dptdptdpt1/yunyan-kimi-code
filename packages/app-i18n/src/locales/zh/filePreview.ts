@@ -37,13 +37,14 @@ export default {
     "emptySheet": "工作表为空，或文件没有可见工作表。",
     "uncachedFormula": "[公式结果未保存]",
     "invalidBinary": "文档缺少二进制文件数据。",
-    "failed": "无法预览文档：{reason}。加密或损坏的文件无法预览。"
+    "failed": "无法预览此文档",
+    "failedHint": "文件可能已加密或损坏，可下载后用本地应用打开。"
 },
   presentation: {
     notice: '本地幻灯片预览。复杂图形、字体可能存在差异，动画、外部链接和远程媒体已禁用；下载可查看原文件。',
     legacy: '暂不支持旧版 .ppt 预览，请用 PowerPoint 打开原文件或另存为 .pptx。',
     empty: '演示文稿中没有幻灯片。',
-    failed: '无法预览演示文稿：{reason}',
+    failed: '无法预览此演示文稿',
     partial: '部分幻灯片元素无法显示：{reason}',
     page: '第 {current} / {total} 页',
     zoomOut: '缩小',

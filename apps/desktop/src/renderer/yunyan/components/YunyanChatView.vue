@@ -220,10 +220,10 @@ watch(configRevision, () => {
           <ul v-if="message.toolCalls.length" class="tool-list" aria-label="工具执行状态">
             <li v-for="(tool, index) in message.toolCalls" :key="index" class="tool-chip" :class="{ failed: tool.status === 'error', running: tool.status === 'running' }">
               <details v-if="tool.summary" class="tool-details">
-                <summary><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
+                <summary><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'alert-triangle'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
                 <div class="tool-summary">{{ tool.summary }}</div>
               </details>
-              <div v-else class="tool-status-row" role="status"><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
+              <div v-else class="tool-status-row" role="status"><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'alert-triangle'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
             </li>
           </ul>
           <Markdown v-if="message.text" class="assistant-text" :text="message.text" :streaming="isStreaming(message)" :state-key="message.id" />

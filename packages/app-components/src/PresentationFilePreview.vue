@@ -3,7 +3,7 @@ import { v4 as uuid } from 'uuid';
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { FILE_PREVIEW_MAX_BYTES, type FileData } from '@moonshot-ai/app-core/client';
-import { Spinner } from '@moonshot-ai/app-ui';
+import { Icon, Spinner } from '@moonshot-ai/app-ui';
 import OfficePreviewToolbar from './OfficePreviewToolbar.vue';
 import { presentationSandbox } from './lib/presentationSandbox';
 
@@ -100,12 +100,17 @@ onScopeDispose(() => { generation += 1; bytes = undefined; window.removeEventLis
 
 <template>
   <div class="presentation-preview" data-panel-content>
-    <p v-if="legacy" class="presentation-status" role="status">{{ t('filePreview.presentation.legacy') }}</p>
+    <p v-if="legacy" class="presentation-status presentation-status--block" role="status"><Icon name="info" size="lg" /><span>{{ t('filePreview.presentation.legacy') }}</span></p>
     <template v-else>
-      <div v-if="loading" class="presentation-status" role="status"><Spinner size="sm" />{{ t('filePreview.loading') }}</div>
-      <p v-if="error" class="presentation-status presentation-error" role="alert">{{ t('filePreview.presentation.failed', { reason: error }) }}</p>
+      <div v-if="loading" class="presentation-status presentation-status--overlay" role="status"><Spinner size="md" /><span>{{ t('filePreview.loading') }}</span></div>
+      <div v-if="error" class="presentation-status presentation-status--overlay" role="alert">
+        <Icon name="alert-triangle" size="lg" />
+        <strong>{{ t('filePreview.presentation.failed') }}</strong>
+        <span>{{ t('filePreview.office.failedHint') }}</span>
+        <code class="presentation-status-detail">{{ error }}</code>
+      </div>
       <p v-if="warning" class="presentation-warning" role="status">{{ t('filePreview.presentation.partial', { reason: warning }) }}</p>
-      <div class="presentation-stage">
+      <div class="presentation-stage" :class="{ 'is-hidden': loading || error }">
         <iframe ref="frame" class="presentation-frame" sandbox="allow-scripts" :srcdoc="frameHtml" :title="file.path" />
         <OfficePreviewToolbar
           v-if="slideCount"
@@ -126,8 +131,14 @@ onScopeDispose(() => { generation += 1; bytes = undefined; window.removeEventLis
 
 <style scoped>
 .presentation-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-ui, var(--font-sans)); }
-.presentation-status { display: flex; align-items: center; gap: 8px; margin: 0; padding: 16px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
-.presentation-error { color: var(--color-danger); }
+.presentation-status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: 0; padding: 32px; color: var(--color-text-secondary); font-size: 13px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
+.presentation-status > span { max-width: 360px; }
+.presentation-status strong { color: var(--color-text); font-size: 14px; font-weight: 550; }
+.presentation-status-detail { max-width: 420px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--color-hover); color: var(--color-text-secondary); font: 11px/16px var(--font-mono, monospace); text-align: left; overflow-wrap: anywhere; }
+.presentation-status--block { flex: 1; }
+.presentation-status--overlay { position: absolute; inset: 0; z-index: 3; background: var(--color-surface, var(--color-bg)); }
+.presentation-preview { position: relative; }
+.presentation-stage.is-hidden { visibility: hidden; }
 .presentation-warning { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
 .presentation-stage { position: relative; display: flex; flex: 1; min-height: 0; }
 .presentation-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #f6f7f9; }

@@ -181,7 +181,7 @@ watch(() => [props.file, props.blob] as const, async () => {
       selectedSheetName = sheets.value[sheetIndex.value]?.name;
     }
   } catch (reason) {
-    if (current === generation) error.value = t('filePreview.office.failed', { reason: reason instanceof Error ? reason.message : String(reason) });
+    if (current === generation) error.value = reason instanceof Error ? reason.message : String(reason);
   } finally {
     if (current === generation) loading.value = false;
   }
@@ -191,8 +191,13 @@ onScopeDispose(() => { generation += 1; viewportObserver?.disconnect(); });
 
 <template>
   <div class="office-preview" data-panel-content>
-    <div v-if="loading" class="office-status" role="status"><Spinner size="sm" />{{ t('filePreview.loading') }}</div>
-    <div v-else-if="error" class="office-status" role="alert">{{ error }}</div>
+    <div v-if="loading" class="office-status" role="status"><Spinner size="md" /><span>{{ t('filePreview.loading') }}</span></div>
+    <div v-else-if="error" class="office-status office-status--error" role="alert">
+      <Icon name="alert-triangle" size="lg" />
+      <strong>{{ t('filePreview.office.failed') }}</strong>
+      <span>{{ t('filePreview.office.failedHint') }}</span>
+      <code class="office-status-detail">{{ error }}</code>
+    </div>
     <template v-else>
       <div v-if="documentHtml" ref="documentViewport" class="office-document-viewport">
         <iframe class="office-document" sandbox="" :srcdoc="documentHtml" :title="file.path" :style="documentFrameStyle" />
@@ -237,7 +242,11 @@ onScopeDispose(() => { generation += 1; viewportObserver?.disconnect(); });
 
 <style scoped>
 .office-preview { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-ui, var(--font-sans)); }
-.office-status { display: flex; align-items: center; gap: 8px; padding: 24px; color: var(--color-text-secondary); overflow-wrap: anywhere; }
+.office-status { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; color: var(--color-text-secondary); font-size: 13px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
+.office-status > span { max-width: 360px; }
+.office-status--error :deep(svg) { color: var(--color-text-faint, var(--color-text-secondary)); }
+.office-status strong { color: var(--color-text); font-size: 14px; font-weight: 550; }
+.office-status-detail { max-width: 420px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--color-hover); color: var(--color-text-secondary); font: 11px/16px var(--font-mono, monospace); text-align: left; overflow-wrap: anywhere; }
 .office-document-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f6f7f9; }
 .office-document { display: block; width: 100%; height: 100%; border: 0; background: #f6f7f9; }
 .office-grid { flex: 1; min-height: 0; overflow: auto; background: #fff; color: #1f2328; }

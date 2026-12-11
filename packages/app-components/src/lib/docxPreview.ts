@@ -28,9 +28,33 @@ function normalizeNumberingStyle(css: string): string {
   });
 }
 
+function markBands(items: Element[], first: string | false, last: string | false, odd: string, even: string): void {
+  let band = 0;
+  items.forEach((item, index) => {
+    if (first && index === 0) item.classList.add(first);
+    else if (last && index === items.length - 1 && items.length > 1) item.classList.add(last);
+    else item.classList.add(band++ % 2 === 0 ? odd : even);
+  });
+}
+
+function applyTableLook(container: HTMLElement): void {
+  for (const table of container.querySelectorAll<HTMLTableElement>('table')) {
+    const rows = Array.from(table.rows);
+    if (rows.some((row) => row.classList.length > 0)) continue;
+    const look = table.classList;
+    markBands(rows, look.contains('first-row') && 'first-row', look.contains('last-row') && 'last-row', 'odd-row', 'even-row');
+    for (const row of rows) {
+      const cells = Array.from(row.cells);
+      if (cells.some((cell) => cell.classList.length > 0)) continue;
+      markBands(cells, look.contains('first-col') && 'first-col', look.contains('last-col') && 'last-col', 'odd-col', 'even-col');
+    }
+  }
+}
+
 export function createDocxPreviewHtml(container: HTMLElement): string {
   const doc = container.ownerDocument;
-  for (const style of container.querySelectorAll('style')) style.textContent = normalizeNumberingStyle(style.textContent ?? '');
+  applyTableLook(container);
+  for (const style of container.querySelectorAll('style')) style.textContent = normalizeNumberingStyle(style.textContent ?? '').replace(/line-height:\s*1\.00\s*;/g, 'line-height: 1.2;');
   for (const element of container.querySelectorAll<HTMLElement>('[style]')) {
     const glyphs = glyphsForFont(element.style.fontFamily);
     if (!glyphs) continue;

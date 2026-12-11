@@ -81,6 +81,17 @@ it('measures the widest DOCX page and formats common spreadsheet number formats'
   expect(formatSpreadsheetNumber(1.25, undefined)).toBe('1.25');
 });
 
+it('infers table header, banding and first-column classes when a generated DOCX omits per-row markers', () => {
+  const container = document.createElement('div');
+  container.innerHTML = `<table id="generated" class="first-row first-col no-vband docx_grid"><tr><td>H1</td><td>H2</td></tr><tr><td>A</td><td>1</td></tr><tr><td>B</td><td>2</td></tr></table>
+<table id="word"><tr class="first-row"><td class="first-col">H</td></tr><tr><td>A</td></tr></table>`;
+  const parsed = new DOMParser().parseFromString(createDocxPreviewHtml(container), 'text/html');
+  const rows = Array.from(parsed.querySelectorAll<HTMLTableRowElement>('#generated tr'));
+  expect(rows.map((row) => row.className)).toEqual(['first-row', 'odd-row', 'even-row']);
+  expect(Array.from(rows[1]!.cells, (cell) => cell.className)).toEqual(['first-col', 'odd-col']);
+  expect(Array.from(parsed.querySelectorAll('#word tr'), (row) => row.className)).toEqual(['first-row', '']);
+});
+
 it('normalizes only known Symbol and Wingdings glyphs without changing other text or private-use fonts', () => {
   const container = document.createElement('div');
   container.innerHTML = `<span id="symbol" style="font-family: Symbol">\uf0b7<span style="font-family: Arial">\uf0b7</span></span><span id="wingdings" style="font-family: Wingdings">\uf0a7\uf076\uf0d8\uf0fc A\uf012\uf0b7</span><span id="custom" style="font-family: Custom Icons">\uf0a7\uf0fc</span><p id="normal">\uf0b7</p>`;
@@ -101,6 +112,7 @@ p.docx-num-2-0:before { content: "\\f0a7\\a0"; font-family: "Wingdings"; }
 p.docx-num-3-0:before { content: "\uf012"; font-family: Wingdings; }
 p.docx-num-4-0:before { content: "\uf0b7"; font-family: "Custom Icons"; }
 .docx td { padding:0 12px; }
+table.docx_grid p { line-height: 1.00; }
 </style><div class="docx-wrapper"><section class="docx" style="width:600pt;padding:20pt 30pt"><table style="width:300pt"><tr><td style="padding-left:0">Cell</td></tr></table></section></div>`;
   const parsed = new DOMParser().parseFromString(createDocxPreviewHtml(container), 'text/html');
   const numbering = parsed.body.querySelector('style')!.textContent!;
@@ -110,6 +122,7 @@ p.docx-num-4-0:before { content: "\uf0b7"; font-family: "Custom Icons"; }
   expect(numbering).toContain('content: "\uf012"; font-family: Wingdings;');
   expect(numbering).toContain('content: "\uf0b7"; font-family: "Custom Icons";');
   expect(numbering).toContain('.docx td { padding:0 12px; }');
+  expect(numbering).toContain('table.docx_grid p { line-height: 1.2; }');
   expect(parsed.querySelector<HTMLElement>('section')?.style.padding).toBe('20pt 30pt');
   expect(parsed.querySelector<HTMLElement>('table')?.style.width).toBe('300pt');
   expect(parsed.querySelector<HTMLElement>('td')?.style.paddingLeft).toBe('0px');
@@ -176,6 +189,8 @@ it('applies spreadsheet number formats, column widths and text spill like Excel'
 it('reports damaged documents and keeps cloud files out of local native open actions', async () => {
   const file = mount('damaged.xlsx', new TextEncoder().encode('not a zip'));
   await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('Unable to preview'));
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('encrypted or damaged');
+  expect(host.querySelector('.office-status-detail')?.textContent).toMatch(/zip/i);
   expect(host.textContent).not.toContain('Open in default app');
   file.value = { ...file.value, path: 'legacy.doc' };
   await nextTick();

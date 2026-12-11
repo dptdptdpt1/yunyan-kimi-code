@@ -37,13 +37,14 @@ export default {
     "emptySheet": "This worksheet is empty or there are no visible worksheets.",
     "uncachedFormula": "[Formula result not saved]",
     "invalidBinary": "The document does not contain binary file data.",
-    "failed": "Unable to preview this document: {reason}. Encrypted or damaged files cannot be previewed."
+    "failed": "Unable to preview this document",
+    "failedHint": "The file may be encrypted or damaged. Download it to open in a desktop app."
 },
   presentation: {
     notice: 'Local slide preview. Complex graphics and fonts may differ; animations, external links and remote media are disabled. Download to view the original.',
     legacy: 'Legacy .ppt files cannot be previewed. Open the original in PowerPoint or save it as .pptx.',
     empty: 'The presentation contains no slides.',
-    failed: 'Unable to preview this presentation: {reason}',
+    failed: 'Unable to preview this presentation',
     partial: 'Some slide elements could not be rendered: {reason}',
     page: 'Slide {current} of {total}',
     zoomOut: 'Zoom out',

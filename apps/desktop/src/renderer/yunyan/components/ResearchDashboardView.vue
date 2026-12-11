@@ -309,7 +309,7 @@ onBeforeUnmount(() => {
         </header>
         <div class="viewer" :aria-busy="views.get(item.id)?.loading">
           <p v-if="views.get(item.id)?.loading" class="viewer-message" role="status">正在加载小组件…</p>
-          <div v-else-if="views.get(item.id)?.error" class="viewer-message error" role="alert"><Icon name="warning" /><p>{{ views.get(item.id)?.error }}</p><Button variant="secondary" size="sm" @click="refresh(item.id)">重新加载</Button></div>
+          <div v-else-if="views.get(item.id)?.error" class="viewer-message error" role="alert"><Icon name="alert-triangle" /><p>{{ views.get(item.id)?.error }}</p><Button variant="secondary" size="sm" @click="refresh(item.id)">重新加载</Button></div>
           <PresetWidgetFrame v-else-if="views.get(item.id)?.html != null" board="generated" :widget="{ id: item.id, title: item.title, html: views.get(item.id)?.html ?? '' }" :refresh-token="0" auto-height />
         </div>
 
