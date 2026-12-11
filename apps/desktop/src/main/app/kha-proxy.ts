@@ -8,8 +8,11 @@ export async function handleKhaProxyRequest(request: Request, fetchUpstream: (ur
   const origin = request.headers.get('origin');
   const path = url.pathname.slice(PROXY_PREFIX.length);
   const isTriggerPatch = request.method === 'PATCH' && /^\/v1\/triggers\/[^/]+$/.test(path);
+  const isSessionPatch = request.method === 'PATCH' && /^\/v1\/sessions\/[^/]+$/.test(path);
+  const isSessionDelete = request.method === 'DELETE' && /^\/v1\/sessions\/[^/]+$/.test(path);
   if (url.protocol !== 'app:' || url.host !== 'renderer' || request.headers.get('x-kimi-kha-proxy') !== '1'
-    || (origin !== null && origin !== 'app://renderer') || (!['GET', 'POST'].includes(request.method) && !isTriggerPatch)) {
+    || (origin !== null && origin !== 'app://renderer')
+    || (!['GET', 'POST'].includes(request.method) && !isTriggerPatch && !isSessionPatch && !isSessionDelete)) {
     return new Response('Forbidden KHA proxy request', { status: 403 });
   }
   if (!url.pathname.startsWith(`${PROXY_PREFIX}/`) || !/^\/v1\/(agents|plugins|skills|environments|sessions|artifacts|triggers)(\/|$)/.test(path)) {
@@ -24,7 +27,7 @@ export async function handleKhaProxyRequest(request: Request, fetchUpstream: (ur
     const upstream = await fetchUpstream(`${KHA_ORIGIN}${path}${url.search}`, {
       method: request.method,
       headers,
-      body: request.method === 'POST' || isTriggerPatch ? await request.arrayBuffer() : undefined,
+      body: request.method === 'POST' || isTriggerPatch || isSessionPatch ? await request.arrayBuffer() : undefined,
       signal: request.signal,
       credentials: 'omit',
       redirect: 'error',

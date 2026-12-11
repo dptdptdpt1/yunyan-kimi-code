@@ -1238,6 +1238,55 @@ describe('KHA rate limits and recovery', () => {
     expect(fetchImpl.mock.calls.filter(([url, init]) => requestUrl(url).endsWith('/events') && init?.method === 'POST')).toHaveLength(1);
   });
 
+  it('renames and deletes cloud sessions through the documented session endpoints', async () => {
+    const calls: { method: string; path: string; body: string }[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(requestUrl(input));
+      calls.push({ method: init?.method ?? 'GET', path: url.pathname, body: bodyText(init) });
+      if (url.pathname.endsWith('/sessions') && (init?.method ?? 'GET') === 'GET') {
+        return Response.json({ items: [
+          { id: 'session-a', agent_id: 'research', status: 'idle', title: '研究 A', created_at: '2026-12-09T02:35:00Z' },
+          { id: 'session-b', agent_id: 'research', status: 'idle', title: null, created_at: '2026-12-09T02:35:00Z' },
+          { id: 'session-c', agent_id: 'research', status: 'running', title: '运行中', created_at: '2026-12-09T03:00:00Z' },
+        ] });
+      }
+      return new Response(null, { status: init?.method === 'PATCH' ? 200 : 204 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.refreshSessions();
+    expect(chat.sessions.value.find((item) => item.id === 'session-b')?.title).toMatch(/^对话 · /);
+
+    chat.sessionId.value = 'session-a';
+    await chat.renameSession('session-a', '  新标题  ');
+    expect(calls.at(-1)).toEqual({ method: 'PATCH', path: '/v1/sessions/session-a', body: JSON.stringify({ title: '新标题' }) });
+    expect(chat.sessions.value.find((item) => item.id === 'session-a')?.title).toBe('新标题');
+    expect(chat.sessionTitle.value).toBe('新标题');
+    await expect(chat.renameSession('session-a', '   ')).rejects.toThrow('标题不能为空');
+
+    await expect(chat.deleteSession('session-c')).rejects.toThrow('对话正在运行，请先停止后再删除');
+    await chat.deleteSession('session-a');
+    expect(calls.slice(-2).map(({ method, path }) => `${method} ${path}`)).toEqual(['POST /v1/sessions/session-a/archive', 'DELETE /v1/sessions/session-a']);
+    expect(chat.sessions.value.some((item) => item.id === 'session-a')).toBe(false);
+    expect(chat.sessionId.value).toBeNull();
+  });
+
+  it('explains a delete conflict while the cloud is still finishing the session', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(requestUrl(input));
+      if (init?.method === 'DELETE') return Response.json({ error: { type: 'conflict_error', message: 'busy' } }, { status: 409 });
+      if (url.pathname.endsWith('/sessions')) return Response.json({ items: [{ id: 'session-a', agent_id: 'research', status: 'idle', title: '研究 A' }] });
+      return new Response(null, { status: 204 });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.refreshSessions();
+    await expect(chat.deleteSession('session-a')).rejects.toThrow('云端还在收尾这个对话，请稍后再删除');
+    expect(chat.sessions.value.some((item) => item.id === 'session-a')).toBe(true);
+  });
+
   it('stops the cloud turn with user.interrupt and waits for the matching idle status', async () => {
     let source!: ReadableStreamDefaultController<Uint8Array>;
     const posted: unknown[] = [];

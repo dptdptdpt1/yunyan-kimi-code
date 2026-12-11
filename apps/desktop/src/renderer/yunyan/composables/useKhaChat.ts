@@ -51,6 +51,12 @@ function isSessionStatus(value: unknown): value is KhaSessionStatus {
   return SESSION_STATUSES.some((status) => status === value);
 }
 
+function untitledSessionName(createdAt: string | undefined): string {
+  const time = createdAt ? new Date(createdAt) : undefined;
+  if (!time || Number.isNaN(time.getTime())) return '未命名对话';
+  return `对话 · ${time.toLocaleString('zh-CN', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })}`;
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
     ? value as Record<string, unknown> : undefined;
@@ -351,7 +357,7 @@ function createKhaChat() {
         const metadata = record(session);
         return {
           id: session.id, agentId: session.agent_id, status: session.status,
-          title: typeof metadata?.title === 'string' && metadata.title.trim() ? metadata.title : '未命名会话',
+          title: typeof metadata?.title === 'string' && metadata.title.trim() ? metadata.title : untitledSessionName(session.created_at),
           updatedAt: typeof metadata?.updated_at === 'string' ? metadata.updated_at : session.created_at ?? '',
         };
       })].toSorted((left, right) => right.updatedAt.localeCompare(left.updatedAt));
@@ -363,6 +369,37 @@ function createKhaChat() {
         sessionsController = undefined;
       }
     }
+  }
+
+  async function renameSession(id: string, title: string): Promise<void> {
+    const next = title.trim();
+    if (!next) throw new Error('标题不能为空');
+    if (next.length > 200) throw new Error('标题不能超过 200 个字');
+    try {
+      await createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value }).updateSessionTitle(id, next);
+    } catch (reason) {
+      throw new Error(`重命名失败：${errorText(reason)}`, { cause: reason });
+    }
+    sessions.value = sessions.value.map((item) => item.id === id ? { ...item, title: next } : item);
+    if (sessionId.value === id) sessionTitle.value = next;
+  }
+
+  async function deleteSession(id: string): Promise<void> {
+    const session = sessions.value.find((item) => item.id === id);
+    if ((sessionId.value === id && sending.value) || session?.status === 'running' || session?.status === 'stopping') {
+      throw new Error('对话正在运行，请先停止后再删除');
+    }
+    const client = createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value });
+    try {
+      if (session?.status !== 'terminated') await client.archiveSession(id);
+      await client.deleteSession(id);
+    } catch (reason) {
+      const conflict = reason instanceof KhaError && reason.details.status === 409;
+      throw new Error(conflict ? '云端还在收尾这个对话，请稍后再删除' : `删除失败：${errorText(reason)}`, { cause: reason });
+    }
+    sessions.value = sessions.value.filter((item) => item.id !== id);
+    sessionCache.delete(id);
+    if (sessionId.value === id) startNewSession();
   }
 
   watch([selectedAgentId, selectedEnvironmentId], () => {
@@ -809,7 +846,7 @@ function createKhaChat() {
 
   return {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
-    sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, confirmLeaveCurrentTurn, launchCatalogConversation,
+    sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, renameSession, deleteSession, confirmLeaveCurrentTurn, launchCatalogConversation,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
     loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, startCatalogConversation, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   };

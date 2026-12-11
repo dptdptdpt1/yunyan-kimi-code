@@ -479,6 +479,18 @@ export function createKhaClient(config: KhaClientConfig) {
       });
     },
 
+    async updateSessionTitle(sessionId: string, title: string): Promise<void> {
+      await request(`/v1/sessions/${encodeURIComponent(sessionId)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+    },
+
+    async archiveSession(sessionId: string): Promise<void> {
+      await request(`/v1/sessions/${encodeURIComponent(sessionId)}/archive`, { method: 'POST' });
+    },
+
+    async deleteSession(sessionId: string): Promise<void> {
+      await request(`/v1/sessions/${encodeURIComponent(sessionId)}`, { method: 'DELETE' });
+    },
+
     async interruptSession(sessionId: string): Promise<{ controlEpoch?: number }> {
       const response = await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
         method: 'POST',

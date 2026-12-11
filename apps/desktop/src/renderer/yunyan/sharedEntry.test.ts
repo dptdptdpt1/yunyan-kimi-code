@@ -893,6 +893,51 @@ describe('shared research entry integration', () => {
     }
   });
 
+  it('deletes a cloud conversation from its menu only after confirmation and polls only while one is running', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    let status = 'running';
+    const pathOf = (input: Parameters<typeof fetch>[0]) => new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).pathname;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = pathOf(input);
+      if (init?.method === 'POST' || init?.method === 'DELETE') return new Response(null, { status: 204 });
+      return Response.json({ items: path.endsWith('/sessions') ? [
+        { id: 'old-session', title: '旧研究', agent_id: 'research', status: 'idle', updated_at: '2026-12-01T00:00:00Z' },
+        { id: 'live-session', title: '进行中研究', agent_id: 'research', status, updated_at: '2026-12-02T00:00:00Z' },
+      ] : [] });
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    useWorkMode().setAppMode('chat');
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    try {
+      app = createApp(Sidebar);
+      app.use(createKimiI18n({ locale: 'zh' }));
+      app.mount(host);
+      await vi.waitFor(() => expect(host.querySelectorAll('.cloud-session')).toHaveLength(2));
+      const listCalls = () => fetchImpl.mock.calls.filter(([input, init]) => (init?.method ?? 'GET') === 'GET' && pathOf(input).endsWith('/v1/sessions')).length;
+      const before = listCalls();
+      status = 'idle';
+      await vi.advanceTimersByTimeAsync(15_000);
+      await vi.waitFor(() => expect(host.querySelector('[aria-label="运行中"]')).toBeNull());
+      expect(listCalls()).toBe(before + 1);
+      await vi.advanceTimersByTimeAsync(30_000);
+      expect(listCalls()).toBe(before + 1);
+    } finally {
+      vi.useRealTimers();
+    }
+
+    host.querySelector<HTMLButtonElement>('[aria-label="旧研究更多操作"]')!.click();
+    await nextTick();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find((button) => button.textContent?.trim() === '删除')!.click();
+    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('删除对话「旧研究」？'));
+    expect(useConfirmDialog().current.value?.message).toContain('删除后无法恢复');
+    expect(fetchImpl.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => expect(host.querySelectorAll('.cloud-session')).toHaveLength(1));
+    expect(fetchImpl.mock.calls.filter(([, init]) => init?.method === 'POST' || init?.method === 'DELETE').map(([input, init]) => `${init?.method} ${pathOf(input)}`))
+      .toEqual(['POST /v1/sessions/old-session/archive', 'DELETE /v1/sessions/old-session']);
+  });
+
   it('lists and selects only cloud sessions in Chat, and never emits local create on a new conversation', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));

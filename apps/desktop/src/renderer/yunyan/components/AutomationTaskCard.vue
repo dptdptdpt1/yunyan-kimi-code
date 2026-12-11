@@ -67,7 +67,7 @@ async function remove(): Promise<void> {
 
 <template>
   <article class="automation-card" :aria-label="task.title">
-    <header><button type="button" class="task-title" @click="detail = true">{{ task.title }}</button><Switch :model-value="task.enabled" :disabled="pending.has(task.id)" :label="`开启或暂停 ${task.title}`" @update:model-value="act(task, 'update', $event)" /><IconButton :label="`${task.title}更多操作`" :aria-expanded="open" aria-haspopup="menu" @click="toggleAnchored($event, 'right')"><Icon name="more" /></IconButton></header>
+    <header><button type="button" class="task-title" @click="detail = true">{{ task.title }}</button><Switch :model-value="task.enabled" :disabled="pending.has(task.id)" :label="`开启或暂停 ${task.title}`" @update:model-value="act(task, 'update', $event)" /><IconButton :label="`${task.title}更多操作`" :aria-expanded="open" aria-haspopup="menu" @click="toggleAnchored($event, 'right')"><Icon name="dots-horizontal" /></IconButton></header>
     <p class="description">{{ task.description }}</p>
     <div v-if="task.kind === 'widget'" class="widget-preview"><WorkWidgetView v-if="assetWidgetId" :widget-id="assetWidgetId" /><PresetWidgetFrame v-else-if="html && widgetId" board="generated" :widget="{ id: widgetId, title: task.title, html }" :refresh-token="0" /><p v-else class="widget-error">{{ widgetError || '正在加载小组件…' }}</p><Button variant="ghost" :disabled="!widgetId && !assetWidgetId" @click="openWidget">打开组件</Button></div>
     <footer><Icon name="clock" /><span>{{ schedule }}</span><span v-if="running">运行中</span><span v-else-if="!task.enabled">已暂停</span><span v-else-if="task.next_run_at">下次执行：{{ formatTime(task.next_run_at) }}</span></footer>

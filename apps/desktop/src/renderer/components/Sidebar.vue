@@ -4,7 +4,7 @@ import { useWorkMode } from '../yunyan/composables/useWorkMode';
 import { YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from '../yunyan/config/brand';
 import YunyanBrandHeader from '../yunyan/components/YunyanBrandHeader.vue';
 
-import { computed, onMounted, ref, watch } from 'vue';
+import { computed, onMounted, ref, watch, watchEffect } from 'vue';
 import { useI18n } from 'vue-i18n';
 import { serverEndpointLabel } from '../api/config';
 import {
@@ -37,7 +37,8 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, IconButton, Input, Kbd, Menu, MenuItem, Pill, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 
 const { t } = useI18n();
 const { appMode, setAppMode, engineeringMode, navTab, setNavTab } = useWorkMode();
@@ -51,6 +52,72 @@ async function createCloudSession() {
   if (!await khaChat.confirmLeaveCurrentTurn()) return;
   khaChat.startNewSession();
   setNavTab('chat');
+}
+
+const CLOUD_SESSION_POLL_MS = 15_000;
+const cloudSessionsRunning = computed(() => khaChat.sessions.value.some((session) => session.status === 'running' || session.status === 'stopping'));
+watchEffect((onCleanup) => {
+  if (appMode.value !== 'chat' || !cloudSessionsRunning.value || !khaChat.apiKey.value) return;
+  const timer = setInterval(() => { if (!khaChat.loadingSessions.value) void khaChat.refreshSessions(); }, CLOUD_SESSION_POLL_MS);
+  onCleanup(() => clearInterval(timer));
+});
+
+const { confirm: confirmCloudAction } = useConfirmDialog();
+const cloudMenuRef = ref<InstanceType<typeof Menu> | null>(null);
+const { open: cloudMenuOpen, menuStyle: cloudMenuStyle, toggleAnchored: toggleCloudMenu, close: closeCloudMenu } = useAnchoredMenu(cloudMenuRef);
+const cloudMenuSessionId = ref('');
+const cloudActionError = ref('');
+const renamingCloudSession = ref<{ id: string; title: string }>();
+const renameCloudBusy = ref(false);
+const renameCloudError = ref('');
+
+function openCloudSessionMenu(event: MouseEvent, id: string): void {
+  cloudMenuSessionId.value = id;
+  void toggleCloudMenu(event, 'right');
+}
+
+function startCloudRename(): void {
+  const session = khaChat.sessions.value.find((item) => item.id === cloudMenuSessionId.value);
+  closeCloudMenu();
+  if (!session) return;
+  renameCloudError.value = '';
+  renamingCloudSession.value = { id: session.id, title: session.title };
+}
+
+async function submitCloudRename(): Promise<void> {
+  const target = renamingCloudSession.value;
+  if (!target || renameCloudBusy.value) return;
+  renameCloudBusy.value = true;
+  renameCloudError.value = '';
+  try {
+    await khaChat.renameSession(target.id, target.title);
+    renamingCloudSession.value = undefined;
+  } catch (reason) {
+    renameCloudError.value = reason instanceof Error ? reason.message : String(reason);
+  } finally {
+    renameCloudBusy.value = false;
+  }
+}
+
+async function deleteCloudSession(): Promise<void> {
+  const session = khaChat.sessions.value.find((item) => item.id === cloudMenuSessionId.value);
+  closeCloudMenu();
+  if (!session) return;
+  const confirmed = await confirmCloudAction({
+    title: `删除对话「${session.title}」？`,
+    message: '删除后无法恢复，云端的对话记录和文件会一并删除。',
+    confirmLabel: '删除',
+    cancelLabel: '取消',
+    variant: 'danger',
+    initialFocus: 'cancel',
+  });
+  if (!confirmed) return;
+  cloudActionError.value = '';
+  try {
+    await khaChat.deleteSession(session.id);
+  } catch (reason) {
+    cloudActionError.value = reason instanceof Error ? reason.message : String(reason);
+  }
 }
 
 async function selectCloudSession(id: string) {
@@ -525,15 +592,33 @@ function onLogoClick(): void {
         </div>
         <p v-if="khaChat.sessionsError.value" class="cloud-sessions-error" role="alert">{{ khaChat.sessionsError.value }}</p>
         <input v-if="cloudSearchOpen" ref="cloudSearchInput" v-model="cloudSearchQuery" class="cloud-search" type="search" placeholder="搜索对话" aria-label="搜索云端对话" @keydown.esc="cloudSearchOpen = false; cloudSearchQuery = ''">
-        <button
-          v-for="session in visibleCloudSessions"
-          :key="session.id"
-          type="button"
-          class="cloud-session"
-          :aria-current="khaChat.sessionId.value === session.id ? 'page' : undefined"
-          :title="session.title"
-          @click="selectCloudSession(session.id)"
-        ><span class="cloud-session-title">{{ session.title }}</span><Spinner v-if="session.status === 'running' || (khaChat.sending.value && khaChat.sessionId.value === session.id)" size="sm" label="运行中" /></button>
+        <p v-if="cloudActionError" class="cloud-sessions-error" role="alert">{{ cloudActionError }}</p>
+        <div v-for="session in visibleCloudSessions" :key="session.id" class="cloud-session-row" :class="{ 'menu-open': cloudMenuOpen && cloudMenuSessionId === session.id }">
+          <button
+            type="button"
+            class="cloud-session"
+            :aria-current="khaChat.sessionId.value === session.id ? 'page' : undefined"
+            :title="session.title"
+            @click="selectCloudSession(session.id)"
+          ><span class="cloud-session-title">{{ session.title }}</span><Spinner v-if="session.status === 'running' || session.status === 'stopping' || (khaChat.sending.value && khaChat.sessionId.value === session.id)" size="sm" label="运行中" /></button>
+          <IconButton class="cloud-session-more" size="xs" :label="`${session.title}更多操作`" aria-haspopup="menu" @click.stop="openCloudSessionMenu($event, session.id)"><Icon name="dots-horizontal" size="sm" /></IconButton>
+        </div>
+        <Teleport to="body">
+          <Menu v-if="cloudMenuOpen" ref="cloudMenuRef" class="cloud-session-menu" :style="cloudMenuStyle" aria-label="对话操作">
+            <MenuItem @click="startCloudRename">重命名</MenuItem>
+            <MenuItem danger @click="deleteCloudSession">删除</MenuItem>
+          </Menu>
+        </Teleport>
+        <Dialog v-if="renamingCloudSession" :open="true" title="重命名对话" size="sm" initial-focus="input" :close-on-overlay="!renameCloudBusy" :close-on-esc="!renameCloudBusy" @close="renamingCloudSession = undefined">
+          <form id="cloud-rename-form" class="cloud-rename-form" @submit.prevent="submitCloudRename">
+            <Input v-model="renamingCloudSession.title" :disabled="renameCloudBusy" maxlength="200" aria-label="对话标题" />
+            <p v-if="renameCloudError" class="cloud-sessions-error" role="alert">{{ renameCloudError }}</p>
+          </form>
+          <template #foot>
+            <Button variant="secondary" :disabled="renameCloudBusy" @click="renamingCloudSession = undefined">取消</Button>
+            <Button type="submit" form="cloud-rename-form" :loading="renameCloudBusy" :disabled="!renamingCloudSession.title.trim()">保存</Button>
+          </template>
+        </Dialog>
         <p v-if="!khaChat.sessions.value.length && !khaChat.sessionsError.value" class="cloud-sessions-empty">{{ khaChat.loadingSessions.value ? '正在加载对话…' : '暂无云端对话' }}</p>
         <p v-else-if="cloudSearchQuery.trim() && !visibleCloudSessions.length && !khaChat.sessionsError.value && !khaChat.loadingSessions.value" class="cloud-sessions-empty">没有匹配的对话</p>
       </section>
@@ -615,6 +700,11 @@ function onLogoClick(): void {
 .cloud-session { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 9px; overflow: hidden; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); font: inherit; font-size: 12px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .cloud-session:hover, .cloud-session[aria-current='page'] { background: var(--color-hover); }
 .cloud-session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cloud-session-row { position: relative; }
+.cloud-session-row .cloud-session { padding-right: 32px; }
+.cloud-session-more { position: absolute; top: 50%; right: 4px; transform: translateY(-50%); opacity: 0; }
+.cloud-session-row:hover .cloud-session-more, .cloud-session-row:focus-within .cloud-session-more, .cloud-session-row.menu-open .cloud-session-more { opacity: 1; }
+.cloud-rename-form { display: flex; flex-direction: column; gap: 8px; }
 .cloud-session :deep(.ui-spinner) { flex: none; color: var(--color-text-faint); }
 .cloud-sessions-empty, .cloud-sessions-error { font-size: 11px; color: var(--color-text-faint); overflow-wrap: anywhere; }
 .cloud-sessions-error { color: var(--color-danger); }

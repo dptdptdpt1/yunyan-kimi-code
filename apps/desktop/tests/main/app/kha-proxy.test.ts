@@ -30,7 +30,9 @@ it.each([
   new Request('app://renderer/__kha/v1/agents'),
   request('/v1/agents', { headers: { origin: 'https://untrusted.example' } }),
   request('/v1/agents', { method: 'OPTIONS' }),
-  request('/v1/sessions/session-1', { method: 'PATCH' }),
+  request('/v1/sessions/session-1/events', { method: 'PATCH' }),
+  request('/v1/sessions/session-1/events', { method: 'DELETE' }),
+  request('/v1/sessions', { method: 'DELETE' }),
   request('/v1/triggers/trigger-1', { method: 'DELETE' }),
   new Request('app://other/__kha/v1/agents', { headers: { 'x-kimi-kha-proxy': '1' } }),
   request('/v1/models'),
@@ -60,6 +62,19 @@ it.each([
   ['GET', '/v1/triggers/trigger-1/runs'],
 ])('forwards cloud task %s %s through the desktop proxy', async (method, path) => {
   const body = method === 'GET' ? undefined : JSON.stringify({ name: 'Scheduled task' });
+  const fetchUpstream = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
+  const response = await handleKhaProxyRequest(request(path, { method, body }), fetchUpstream);
+  expect(response.status).toBe(204);
+  expect(fetchUpstream.mock.calls[0]![0]).toBe(`https://api.moonshot.cn${path}`);
+  expect(fetchUpstream.mock.calls[0]![1]?.method).toBe(method);
+  expect(new TextDecoder().decode(fetchUpstream.mock.calls[0]![1]?.body as ArrayBuffer | undefined)).toBe(body ?? '');
+});
+
+it.each([
+  ['PATCH', '/v1/sessions/session-1', JSON.stringify({ title: '新标题' })],
+  ['POST', '/v1/sessions/session-1/archive', ''],
+  ['DELETE', '/v1/sessions/session-1', undefined],
+])('forwards cloud session management %s %s', async (method, path, body) => {
   const fetchUpstream = vi.fn<typeof fetch>().mockResolvedValue(new Response(null, { status: 204 }));
   const response = await handleKhaProxyRequest(request(path, { method, body }), fetchUpstream);
   expect(response.status).toBe(204);
