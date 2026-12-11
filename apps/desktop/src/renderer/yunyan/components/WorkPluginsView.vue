@@ -72,7 +72,7 @@ onMounted(() => {
           <template #tools="{ openCustomInstall }">
             <Button size="sm" variant="secondary" class="work-plugins-add" :aria-expanded="addMenuOpen" aria-haspopup="menu" @click="toggleAddMenu($event, 'right')">添加<Icon name="chevron-down" size="sm" /></Button>
             <Teleport to="body">
-              <Menu v-if="addMenuOpen" ref="addMenu" class="work-plugins-add-menu" :style="addMenuStyle" aria-label="添加">
+              <Menu v-if="addMenuOpen" ref="addMenu" class="ui-menu-floating work-plugins-add-menu" :style="addMenuStyle" aria-label="添加">
                 <MenuItem @click="addFrom('plugin', openCustomInstall)">从链接或文件夹安装插件</MenuItem>
                 <MenuItem @click="addFrom('connector', openCustomInstall)">添加连接器</MenuItem>
                 <MenuItem @click="addFrom('skill', openCustomInstall)">从 GitHub 添加技能</MenuItem>

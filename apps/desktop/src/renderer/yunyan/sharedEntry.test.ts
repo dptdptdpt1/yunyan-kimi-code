@@ -948,6 +948,7 @@ describe('shared research entry integration', () => {
 
     host.querySelector<HTMLButtonElement>('[aria-label="旧研究更多操作"]')!.click();
     await nextTick();
+    expect(document.querySelector('[role="menu"][aria-label="对话操作"]')!.classList.contains('ui-menu-floating')).toBe(true);
     [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find((button) => button.textContent?.trim() === '删除')!.click();
     await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('删除对话「旧研究」？'));
     expect(useConfirmDialog().current.value?.message).toContain('删除后无法恢复');
@@ -1297,6 +1298,7 @@ describe('shared research entry integration', () => {
     trigger.click();
     await nextTick();
     const menu = document.querySelector<HTMLElement>('[role="menu"][aria-label="常用研究任务"]')!;
+    expect(menu.classList.contains('ui-menu-floating')).toBe(true);
     const choices = [...menu.querySelectorAll<HTMLButtonElement>('button')];
     await vi.waitFor(() => expect(document.activeElement).toBe(choices[0]));
     menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));

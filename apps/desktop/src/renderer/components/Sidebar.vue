@@ -604,7 +604,7 @@ function onLogoClick(): void {
           <IconButton class="cloud-session-more" size="xs" :label="`${session.title}更多操作`" aria-haspopup="menu" @click.stop="openCloudSessionMenu($event, session.id)"><Icon name="dots-horizontal" size="sm" /></IconButton>
         </div>
         <Teleport to="body">
-          <Menu v-if="cloudMenuOpen" ref="cloudMenuRef" class="cloud-session-menu" :style="cloudMenuStyle" aria-label="对话操作">
+          <Menu v-if="cloudMenuOpen" ref="cloudMenuRef" class="ui-menu-floating cloud-session-menu" :style="cloudMenuStyle" aria-label="对话操作">
             <MenuItem @click="startCloudRename">重命名</MenuItem>
             <MenuItem danger @click="deleteCloudSession">删除</MenuItem>
           </Menu>

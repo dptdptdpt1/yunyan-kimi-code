@@ -425,6 +425,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .connection-notice { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 max(20px, calc((100% - 800px) / 2)); padding: 8px 0; color: var(--color-text-muted); font-size: var(--text-xs); }
 .error-banner { display: flex; align-items: center; gap: 12px; padding: 8px 20px; color: var(--color-danger); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .error-banner span { flex: 1; min-width: 0; }
+.balance-banner { width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 0 auto; padding: 8px 4px; }
 .composer { flex: none; margin: 8px max(20px, calc((100% - 800px) / 2)) 20px; border: 1px solid var(--color-line); border-radius: 24px; background: var(--color-surface-raised); box-shadow: 0 4px 20px rgb(0 0 0 / 3%); }
 .composer:focus-within { border-color: color-mix(in srgb, var(--color-text-faint) 50%, var(--color-line)); }
 .composer :deep(textarea) { display: block; box-sizing: border-box; width: 100%; min-height: 64px; max-height: 200px; overflow-y: auto; resize: none; border: none; border-radius: 20px; padding: 16px; background: transparent; color: var(--color-text); font: inherit; font-size: 14px; line-height: 20px; box-shadow: none; }
