@@ -788,6 +788,58 @@ describe('PluginsPanel', () => {
     expect(sections[1]?.textContent).toContain('Market');
   });
 
+  it('shows try-it prompts, keywords, counts and information in work plugin details', async () => {
+    rowData.push(row('research', {
+      catalogEntry: entry('research', 'Research kit', { tier: 'curated', keywords: ['finance', 'reports'], platforms: ['darwin', 'cloud'], homepage: 'https://example.test/research' }),
+      installedPlugin: installed('research', 'marketplace', { enabled: true }),
+      displayName: 'Research kit',
+      official: false,
+      shortDescription: 'Analyst toolkit',
+      longDescription: 'Full research introduction',
+    }));
+    plugins = makePlugins(rowData);
+    fakes.current = plugins;
+    const tryPrompt = vi.fn();
+    vi.mocked(plugins.loadPluginCapabilities).mockResolvedValue({
+      skills: [
+        { name: 'report', displayName: 'Report writer', description: 'Write research reports' },
+        { name: 'notes', description: 'Summarize calls' },
+      ],
+      mcpServers: [{ name: 'data', description: 'Market data', runtimeName: 'plugin-research:data', enabled: true, transport: 'http' }],
+    });
+    app = createApp({ render: () => h(PluginsPanel, { presentation: 'work', onTryPrompt: tryPrompt, onDetailsChange: fakes.detailsChange }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
+    clickButton('Research kit');
+    await settle();
+
+    const details = host.querySelector<HTMLElement>('.plugin-details')!;
+    expect(details.querySelector('.plugin-details__meta')?.textContent).toBe('Curated · macOS · Cloud');
+    expect([...details.querySelectorAll('.plugin-details__keywords li')].map((item) => item.textContent)).toEqual(['finance', 'reports']);
+    expect([...details.querySelectorAll('.plugin-capabilities__count')].map((item) => item.textContent)).toEqual(['1', '2']);
+    expect(details.querySelector('.plugin-details__info')?.textContent).toContain('https://example.test/research');
+    const prompts = [...details.querySelectorAll<HTMLButtonElement>('.plugin-details__try-item')];
+    expect(prompts.map((item) => item.querySelector('strong')?.textContent)).toEqual(['Report writer', 'notes']);
+    prompts[0]!.click();
+    expect(tryPrompt).toHaveBeenCalledWith('Use the "Report writer" skill from the Research kit plugin to help me: ');
+
+    rowData.at(-1)!.installedPlugin!.enabled = false;
+    await settle();
+    expect(details.querySelector<HTMLButtonElement>('.plugin-details__try-item')?.disabled).toBe(true);
+    expect(details.textContent).toContain('Install and enable the plugin to use it in a conversation');
+  });
+
+  it('keeps try-it prompts out of the settings presentation', async () => {
+    rowData.push(row('research', { catalogEntry: entry('research', 'Research kit'), installedPlugin: installed('research', 'marketplace'), displayName: 'Research kit' }));
+    await mountPanel();
+    vi.mocked(plugins.loadPluginCapabilities).mockResolvedValue({ skills: [{ name: 'report', description: 'Write research reports' }], mcpServers: [] });
+    clickButton('Research kit');
+    await settle();
+    expect(host.querySelector('.plugin-details__try')).toBeNull();
+  });
+
   it('opens custom install in a modal and restores focus on Escape', async () => {
     const parentKeydown = vi.fn();
     document.addEventListener('keydown', parentKeydown);

@@ -22,14 +22,17 @@ const props = withDefaults(defineProps<{
   row: PluginViewModel;
   sourceView: 'marketplace' | 'installed';
   cuPermissionWaiting?: boolean;
+  tryPrompts?: boolean;
 }>(), {
   cuPermissionWaiting: false,
+  tryPrompts: false,
 });
 const emit = defineEmits<{
   back: [];
   installed: [row: PluginViewModel];
   openWebbridgeGuide: [];
   requestCuPermissions: [];
+  tryPrompt: [prompt: string];
 }>();
 const { t, locale } = useI18n();
 const { loadPluginCapabilities } = usePlugins({ locale });
@@ -61,6 +64,26 @@ const showCuWaitingBadge = computed(() =>
 const showCuPermissionBadge = computed(() =>
   !showCuWaitingBadge.value && isKimiCuPermissionMissing(props.row),
 );
+
+const PLATFORM_LABELS: Record<string, string> = { darwin: 'macOS', win32: 'Windows', linux: 'Linux', cloud: 'cloud' };
+const keywords = computed(() => props.row.catalogEntry?.keywords ?? []);
+const platforms = computed(() => (props.row.catalogEntry?.platforms ?? [])
+  .map((platform) => platform === 'cloud' ? t('settings.plugins.platformCloud') : PLATFORM_LABELS[platform] ?? platform));
+const usable = computed(() => props.row.installedPlugin?.enabled === true);
+const examplePrompts = computed(() => {
+  const name = props.row.displayName;
+  const skills = capabilities.value?.skills ?? [];
+  if (skills.length) {
+    return skills.slice(0, 3).map((skill) => {
+      const label = skill.displayName ?? skill.name;
+      return { key: skill.name, label, description: skill.description, prompt: t('settings.plugins.tryPromptSkill', { plugin: name, skill: label }) };
+    });
+  }
+  if ((capabilities.value?.mcpServers.length ?? 0) > 0) {
+    return [{ key: name, label: name, description: props.row.shortDescription, prompt: t('settings.plugins.tryPromptPlugin', { plugin: name }) }];
+  }
+  return [];
+});
 
 const capabilities = ref<AppPluginCapabilities>();
 const capabilitiesLoading = ref(false);
@@ -188,6 +211,7 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
             </Badge>
           </button>
         </div>
+        <p v-if="platforms.length" class="plugin-details__meta">{{ originLabel }} · {{ platforms.join(' · ') }}</p>
         <p v-if="row.shortDescription" class="plugin-details__tagline">{{ row.shortDescription }}</p>
       </div>
       <PluginActions :row="row" @installed="emit('installed', $event)" />
@@ -196,19 +220,28 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
     <PluginStatus :row="row" />
 
     <div class="plugin-details__content">
-      <section v-if="row.longDescription || row.catalogEntry?.homepage" class="plugin-details__section">
+      <section v-if="tryPrompts && examplePrompts.length" class="plugin-details__try" :aria-label="t('settings.plugins.tryPrompts')">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.tryPrompts') }}</h4>
+        <button
+          v-for="item in examplePrompts"
+          :key="item.key"
+          type="button"
+          class="plugin-details__try-item"
+          :disabled="!usable"
+          @click="emit('tryPrompt', item.prompt)"
+        >
+          <PluginIcon :src="row.iconUrl" />
+          <span class="plugin-details__try-text"><strong>{{ item.label }}</strong><span v-if="item.description">{{ item.description }}</span></span>
+          <Icon name="arrow-right" size="sm" />
+        </button>
+        <p v-if="!usable" class="plugin-details__try-hint">{{ t('settings.plugins.tryPromptsNeedInstall') }}</p>
+      </section>
+      <section v-if="row.longDescription || keywords.length" class="plugin-details__section">
         <h4 class="plugin-details__section-title">{{ t('settings.plugins.introduction') }}</h4>
         <p v-if="row.longDescription" class="plugin-details__description">{{ row.longDescription }}</p>
-        <Link
-          v-if="row.catalogEntry?.homepage"
-          :href="row.catalogEntry.homepage"
-          external
-          variant="muted"
-          class="plugin-details__homepage"
-        >
-          {{ t('settings.plugins.homepage') }}
-          <Icon name="external-link" size="sm" />
-        </Link>
+        <ul v-if="keywords.length" class="plugin-details__keywords">
+          <li v-for="keyword in keywords" :key="keyword">{{ keyword }}</li>
+        </ul>
       </section>
       <PluginCapabilities
         :capabilities="capabilities"
@@ -223,6 +256,17 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
         @retry="refreshAuthorizationStatuses"
         @retry-capabilities="loadCapabilities"
       />
+      <section class="plugin-details__section">
+        <h4 class="plugin-details__section-title">{{ t('settings.plugins.information') }}</h4>
+        <dl class="plugin-details__info">
+          <dt>{{ t('settings.plugins.source') }}</dt><dd>{{ originLabel }}</dd>
+          <template v-if="platforms.length"><dt>{{ t('settings.plugins.platforms') }}</dt><dd>{{ platforms.join(' · ') }}</dd></template>
+          <template v-if="row.catalogEntry?.homepage">
+            <dt>{{ t('settings.plugins.homepage') }}</dt>
+            <dd><Link :href="row.catalogEntry.homepage" external variant="muted" class="plugin-details__homepage">{{ row.catalogEntry.homepage }}<Icon name="external-link" size="sm" /></Link></dd>
+          </template>
+        </dl>
+      </section>
     </div>
   </section>
 </template>
@@ -353,5 +397,93 @@ watch([pluginId, () => props.row.installedPlugin?.version], () => {
 
 .plugin-details > :deep(.plugin-status) {
   padding: 0 0 var(--space-4);
+}
+.plugin-details__meta {
+  margin: 2px 0 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+.plugin-details__try {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 16px;
+  border-radius: var(--radius-xl, 16px);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--color-accent) 10%, var(--color-well)), var(--color-well));
+}
+.plugin-details__try .plugin-details__section-title {
+  margin-bottom: 4px;
+}
+.plugin-details__try-item {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 10px 12px;
+  border: var(--p-hairline, 1px) solid var(--color-line);
+  border-radius: var(--radius-lg, 12px);
+  background: var(--color-surface-raised, var(--color-bg));
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.plugin-details__try-item:hover:not(:disabled) {
+  border-color: var(--color-text-faint);
+}
+.plugin-details__try-item:disabled {
+  cursor: default;
+  opacity: 0.6;
+}
+.plugin-details__try-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+.plugin-details__try-text strong {
+  font-size: var(--text-sm);
+  font-weight: 550;
+}
+.plugin-details__try-text span {
+  overflow: hidden;
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plugin-details__try-hint {
+  margin: 0;
+  color: var(--color-text-faint);
+  font-size: var(--text-xs);
+}
+.plugin-details__keywords {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.plugin-details__keywords li {
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--color-well);
+  color: var(--color-text-muted);
+  font-size: var(--text-xs);
+}
+.plugin-details__info {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 24px;
+  margin: 0;
+  font-size: var(--text-sm);
+}
+.plugin-details__info dt {
+  color: var(--color-text-muted);
+}
+.plugin-details__info dd {
+  margin: 0;
+  overflow-wrap: anywhere;
 }
 </style>

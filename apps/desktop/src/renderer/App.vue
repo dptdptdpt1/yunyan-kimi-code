@@ -2942,6 +2942,7 @@ function openPr(url: string): void {
       class="yunyan-main"
       @switch-to-cloud-plugins="handleSwitchToCloudPlugins"
       @open-skill-file="handleOpenDashboardSource"
+      @try-prompt="handleHandoffToWork"
     />
     <PluginsHubView
       v-if="navTab === 'plugins' && appMode === 'chat'"

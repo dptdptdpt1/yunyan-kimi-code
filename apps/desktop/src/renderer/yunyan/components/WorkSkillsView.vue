@@ -77,6 +77,7 @@ const trusted = ref(false);
 const notice = ref('');
 const removeError = ref('');
 onMounted(() => { void installer.loadRoot(); });
+defineExpose({ openAdd });
 
 function openAdd(): void {
   installer.reset();

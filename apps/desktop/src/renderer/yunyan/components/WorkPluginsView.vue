@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import { nextTick, onMounted, ref } from 'vue';
 import { usePlugins } from '@moonshot-ai/app-client/composables';
-import { PluginsPanel } from '@moonshot-ai/app-components';
-import { Icon, IconButton } from '@moonshot-ai/app-ui';
+import { PluginsPanel, useAnchoredMenu } from '@moonshot-ai/app-components';
+import { Button, Icon, IconButton, Menu, MenuItem } from '@moonshot-ai/app-ui';
 import WorkSkillsView from './WorkSkillsView.vue';
 import WorkConnectorsView from './WorkConnectorsView.vue';
 import { useWorkMode } from '../composables/useWorkMode';
@@ -13,6 +13,7 @@ const pickPluginDirectory = canPickWorkspaceDirectory() ? () => pickNativeDirect
 defineEmits<{
   switchToCloudPlugins: [];
   openSkillFile: [path: string];
+  tryPrompt: [prompt: string];
 }>();
 
 const { probeSupport } = usePlugins();
@@ -20,6 +21,22 @@ const { setNavTab } = useWorkMode();
 const panel = ref<InstanceType<typeof PluginsPanel>>();
 const backButton = ref<HTMLButtonElement>();
 const activeCatalog = ref<'plugins' | 'skills' | 'connectors'>('plugins');
+const skillsView = ref<InstanceType<typeof WorkSkillsView>>();
+const connectorsView = ref<InstanceType<typeof WorkConnectorsView>>();
+const addMenu = ref<InstanceType<typeof Menu> | null>(null);
+const { open: addMenuOpen, menuStyle: addMenuStyle, toggleAnchored: toggleAddMenu, close: closeAddMenu } = useAnchoredMenu(addMenu);
+
+async function addFrom(kind: 'plugin' | 'connector' | 'skill', openCustomInstall: () => void): Promise<void> {
+  closeAddMenu();
+  if (kind === 'plugin') {
+    openCustomInstall();
+    return;
+  }
+  activeCatalog.value = kind === 'connector' ? 'connectors' : 'skills';
+  await nextTick();
+  if (kind === 'connector') connectorsView.value?.openAdd();
+  else skillsView.value?.openAdd();
+}
 const detailName = ref<string>();
 async function onDetailsChange(name: string | undefined): Promise<void> {
   detailName.value = name;
@@ -51,11 +68,22 @@ onMounted(() => {
     <div v-show="activeCatalog === 'plugins'" class="work-plugins-body">
       <div class="work-plugins-content">
         <header v-if="detailName === undefined" class="work-plugins-heading"><h1>插件</h1><p>为云研装上你常用的工具，对话中输入 / 即可调用</p></header>
-        <PluginsPanel ref="panel" presentation="work" custom-install-label="从链接或文件夹安装" :pick-directory="pickPluginDirectory" @details-change="onDetailsChange" />
+        <PluginsPanel ref="panel" presentation="work" custom-install-label="从链接或文件夹安装" :pick-directory="pickPluginDirectory" @details-change="onDetailsChange" @try-prompt="$emit('tryPrompt', $event)">
+          <template #tools="{ openCustomInstall }">
+            <Button size="sm" variant="secondary" class="work-plugins-add" :aria-expanded="addMenuOpen" aria-haspopup="menu" @click="toggleAddMenu($event, 'right')">添加<Icon name="chevron-down" size="sm" /></Button>
+            <Teleport to="body">
+              <Menu v-if="addMenuOpen" ref="addMenu" class="work-plugins-add-menu" :style="addMenuStyle" aria-label="添加">
+                <MenuItem @click="addFrom('plugin', openCustomInstall)">从链接或文件夹安装插件</MenuItem>
+                <MenuItem @click="addFrom('connector', openCustomInstall)">添加连接器</MenuItem>
+                <MenuItem @click="addFrom('skill', openCustomInstall)">从 GitHub 添加技能</MenuItem>
+              </Menu>
+            </Teleport>
+          </template>
+        </PluginsPanel>
       </div>
     </div>
-    <WorkSkillsView v-if="activeCatalog === 'skills'" @open-file="$emit('openSkillFile', $event)" />
-    <WorkConnectorsView v-if="activeCatalog === 'connectors'" @open-plugins="activeCatalog = 'plugins'" />
+    <WorkSkillsView v-if="activeCatalog === 'skills'" ref="skillsView" @open-file="$emit('openSkillFile', $event)" />
+    <WorkConnectorsView v-if="activeCatalog === 'connectors'" ref="connectorsView" @open-plugins="activeCatalog = 'plugins'" />
   </section>
 </template>
 

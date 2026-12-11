@@ -177,6 +177,7 @@ async function remove(server: AppMcpServer): Promise<void> {
 }
 
 onMounted(() => { void refresh(); });
+defineExpose({ openAdd });
 </script>
 
 <template>

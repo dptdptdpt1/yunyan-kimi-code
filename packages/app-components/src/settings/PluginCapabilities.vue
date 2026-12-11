@@ -124,7 +124,7 @@ function confirmReset(): void {
     </div>
     <template v-else>
       <section v-if="hasMcpServers" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.applications') }}</h5>
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.applications') }} <span class="plugin-capabilities__count">{{ capabilities?.mcpServers.length }}</span></h5>
         <ul class="plugin-capabilities__list">
           <li v-for="server in capabilities?.mcpServers" :key="server.runtimeName" class="plugin-capabilities__item">
             <img
@@ -212,7 +212,7 @@ function confirmReset(): void {
         </ul>
       </section>
       <section v-if="hasSkills" class="plugin-capabilities__group">
-        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.skills') }}</h5>
+        <h5 class="plugin-capabilities__group-title">{{ t('settings.plugins.skills') }} <span class="plugin-capabilities__count">{{ capabilities?.skills.length }}</span></h5>
         <ul class="plugin-capabilities__list">
           <li v-for="skill in capabilities?.skills" :key="skill.name" class="plugin-capabilities__item">
             <div class="plugin-capabilities__icon plugin-capabilities__icon--default">
@@ -371,5 +371,10 @@ function confirmReset(): void {
 
 .plugin-capabilities__error {
   color: var(--color-danger);
+}
+.plugin-capabilities__count {
+  margin-left: 4px;
+  color: var(--color-text-faint);
+  font-weight: 400;
 }
 </style>

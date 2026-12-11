@@ -34,6 +34,7 @@ const isWork = computed(() => props.presentation === 'work');
 
 const emit = defineEmits<{
   detailsChange: [name: string | undefined];
+  tryPrompt: [prompt: string];
 }>();
 
 const { t, locale } = useI18n();
@@ -85,6 +86,10 @@ watch(customOpen, (open) => {
   customTrusted.value = false;
   customPickError.value = '';
 });
+
+function openCustomInstall(): void {
+  customOpen.value = true;
+}
 
 async function pickCustomDirectory(): Promise<void> {
   if (!props.pickDirectory) return;
@@ -236,10 +241,12 @@ defineExpose({ closeDetails });
             />
             <IconButton v-if="search" class="pp-search-clear" size="xs" :label="t('sidebar.searchClear')" @click="search = ''; searchInput?.focus()"><Icon name="close" size="sm" /></IconButton>
           </div>
-          <Button size="sm" variant="ghost" @click="customOpen = true">
-            <Icon name="plus" size="md" />
-            {{ customInstallLabel ?? t('settings.plugins.customInstall') }}
-          </Button>
+          <slot name="tools" :open-custom-install="openCustomInstall">
+            <Button size="sm" variant="ghost" @click="openCustomInstall">
+              <Icon name="plus" size="md" />
+              {{ customInstallLabel ?? t('settings.plugins.customInstall') }}
+            </Button>
+          </slot>
         </div>
       </div>
       <Dialog
@@ -314,7 +321,9 @@ defineExpose({ closeDetails });
       :row="selectedRow"
       :source-view="activeView"
       :cu-permission-waiting="cuPermissionWaiting"
+      :try-prompts="isWork"
       @back="closeDetails"
+      @try-prompt="emit('tryPrompt', $event)"
       @installed="onPluginInstalled"
       @open-webbridge-guide="openWebBridgeGuide('detail')"
       @request-cu-permissions="requestCuPermissionsFromDetail"
