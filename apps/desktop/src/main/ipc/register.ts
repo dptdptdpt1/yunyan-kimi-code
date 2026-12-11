@@ -3,6 +3,7 @@ import { registerBrowserIpc } from './handlers/browserIpc';
 import { registerReleaseIpc } from './handlers/releaseIpc';
 import { registerSystemTerminalIpc } from './handlers/systemTerminalIpc';
 import { registerWindowShellIpc } from './handlers/windowShellIpc';
+import { registerSkillsIpc } from './handlers/skillsIpc';
 
 export function registerIpcHandlers(): void {
   registerWindowShellIpc();
@@ -10,4 +11,5 @@ export function registerIpcHandlers(): void {
   registerReleaseIpc();
   registerSystemTerminalIpc();
   registerBrowserIpc();
+  registerSkillsIpc();
 }

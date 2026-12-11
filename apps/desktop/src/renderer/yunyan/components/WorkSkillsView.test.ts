@@ -40,6 +40,12 @@ beforeEach(() => {
 });
 afterEach(() => { app?.unmount(); host.remove(); document.body.innerHTML = ''; });
 
+it('labels plugin skills with the plugin they came from', async () => {
+  skills.value = [{ name: 'valuation', description: '', path: '/Users/example/.kimi-code/plugins/managed/yunyan-valuation/skills/valuation/SKILL.md', source: 'plugin' }];
+  await mount();
+  expect(host.querySelector('.skill-card')?.textContent).toContain('来自插件 yunyan-valuation');
+});
+
 it('browses same-name skills by source, searches and opens the selected source file', async () => {
   await mount();
   expect(mocks.loadWorkspace).toHaveBeenCalledWith('workspace', { signal: expect.any(AbortSignal) });
@@ -106,4 +112,46 @@ it('does not offer a filesystem preview for embedded builtin skills', async () =
   await settle();
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('内置技能随应用提供');
   expect(document.querySelector('[role="dialog"]')?.textContent).not.toContain('查看源文件');
+});
+
+it('adds selected skills from a GitHub source after the trust confirmation', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  const desktop = {
+    getSkillsRoot: vi.fn(async () => '/Users/example/.kimi-code/skills'),
+    inspectGithubSkills: vi.fn(async () => ({ inspectionId: 'inspection-1', repo: 'anthropics/skills', skills: [
+      { dir: 'skills/report', name: 'report', description: '研报写作', installed: false },
+      { dir: 'skills/notes', name: 'notes', description: '', installed: true },
+    ] })),
+    installGithubSkills: vi.fn(async () => ['report']),
+    removeSkill: vi.fn(),
+    openExternal: vi.fn(async () => {}),
+  };
+  Object.assign(window, { kimiDesktop: desktop });
+  try {
+    await mount();
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '添加技能')!.click();
+    await settle();
+    const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+    [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === 'Anthropic 官方技能')!.click();
+    await settle();
+    expect(desktop.inspectGithubSkills).toHaveBeenCalledWith('anthropics/skills');
+    const boxes = dialog.querySelectorAll<HTMLInputElement>('.skill-add-list input[type="checkbox"]');
+    expect([...boxes].map((box) => [box.checked, box.disabled])).toEqual([[true, false], [false, true]]);
+    const submit = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.includes('个技能'))!;
+    expect(submit.disabled).toBe(true);
+    [...dialog.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')].at(-1)!.click();
+    await settle();
+    dialog.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await settle();
+    expect(desktop.installGithubSkills).toHaveBeenCalledWith('inspection-1', ['skills/report']);
+    expect(host.querySelector('.skills-notice')?.textContent).toBe('已添加 1 个技能：report');
+    expect(mocks.loadWorkspace).toHaveBeenCalledTimes(2);
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '添加技能')!.click();
+    await settle();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((item) => item.textContent?.includes('skills.sh'))!.click();
+    expect(desktop.openExternal).toHaveBeenCalledWith('https://skills.sh');
+  } finally {
+    Reflect.deleteProperty(window, 'kimiDesktop');
+    vi.unstubAllGlobals();
+  }
 });

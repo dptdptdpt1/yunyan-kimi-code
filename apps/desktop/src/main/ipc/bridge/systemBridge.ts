@@ -107,6 +107,10 @@ function asNativeTerminalInfo(value: unknown): NativeTerminalInfo | null {
 
 export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> & {
   ensureWorkTaskDirectory: () => Promise<string>;
+  getSkillsRoot: () => Promise<string>;
+  inspectGithubSkills: (source: string) => Promise<{ inspectionId: string; repo: string; skills: { dir: string; name: string; description: string; installed: boolean }[] }>;
+  installGithubSkills: (inspectionId: string, dirs: string[]) => Promise<string[]>;
+  removeSkill: (skillDir: string) => Promise<void>;
   readDashboardSystemSnapshot: () => Promise<DashboardSystemSnapshot>;
   inspectNativeTerminals: (ids: string[]) => Promise<TerminalActivity[]>;
   openExternal: (url: string) => Promise<void>;
@@ -143,6 +147,10 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
 
 export const systemBridge: SystemBridge = {
   ensureWorkTaskDirectory: () => ipcRenderer.invoke('kimi:ensure-work-task-directory'),
+  getSkillsRoot: () => ipcRenderer.invoke('kimi:skills-root'),
+  inspectGithubSkills: (source) => ipcRenderer.invoke('kimi:skills-inspect', source),
+  installGithubSkills: (inspectionId, dirs) => ipcRenderer.invoke('kimi:skills-install', inspectionId, dirs),
+  removeSkill: (skillDir) => ipcRenderer.invoke('kimi:skills-remove', skillDir),
   readDashboardSystemSnapshot: () => ipcRenderer.invoke('kimi:dashboard-system-snapshot'),
   inspectNativeTerminals: async ids => {
     const result: unknown = await ipcRenderer.invoke('kimi:terminal-inspect', ids);
