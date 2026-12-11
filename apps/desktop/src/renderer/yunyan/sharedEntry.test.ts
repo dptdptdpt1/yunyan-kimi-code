@@ -443,11 +443,14 @@ describe('shared research entry integration', () => {
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     expect(host.querySelector('.thinking summary')?.textContent).toBe('思考中…');
+    expect(host.querySelector('.turn-activity')?.textContent).toContain('思考中…');
     expect(host.querySelector('.message-actions')).toBeNull();
     chat.messages.value[0]!.toolCalls.push({ name: 'search', status: 'running' });
     await nextTick();
     expect(host.querySelector('.thinking summary')?.textContent).toBe('思考已完成');
     expect(host.querySelector('.tool-status-row[role="status"]')?.textContent).toContain('执行中');
+    expect(host.querySelector('.tool-status-row .ui-spinner')).not.toBeNull();
+    expect(host.querySelector('.turn-activity')?.textContent).toContain('正在调用 search…');
     expect(host.querySelector('.tool-details')).toBeNull();
     chat.messages.value[0]!.toolCalls[0] = { name: 'search', status: 'error', summary: '数据源拒绝请求' };
     chat.messages.value[0]!.text = '未能取得来源';
@@ -457,6 +460,7 @@ describe('shared research entry integration', () => {
     chat.messages.value[0]!.diagnostic = { kind: 'session', message: '执行失败', errorType: 'model_rate_limit', requestId: 'request-1' };
     chat.sending.value = false;
     await nextTick();
+    expect(host.querySelector('.turn-activity')).toBeNull();
     expect(host.querySelector('.thinking summary')?.textContent).toBe('思考已结束');
     expect(host.querySelector('.tool-chip.failed summary')?.textContent).toContain('失败 / 中断');
     expect(host.querySelector('.tool-summary')?.textContent).toBe('数据源拒绝请求');
@@ -478,6 +482,7 @@ describe('shared research entry integration', () => {
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     expect(host.querySelector('.retry-status')?.textContent).toContain('15 秒后自动重试');
+    expect(host.querySelector('.turn-activity')).toBeNull();
     host.querySelector<HTMLButtonElement>('.retry-status button')!.click();
     await nextTick();
     expect(chat.sending.value).toBe(false);

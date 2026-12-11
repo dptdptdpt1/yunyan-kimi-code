@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent, type KhaTrigger, type KhaTriggerInput } from './khaClient';
-import { KhaError, khaHttpError, retryKhaRateLimit } from './khaErrors';
+import { KhaError, khaErrorText, khaHttpError, retryKhaRateLimit } from './khaErrors';
 import { useKhaTasks } from '../yunyan/composables/useKhaTasks';
 import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
@@ -807,7 +807,7 @@ describe('KHA chat state', () => {
     expect(chat.lastUsage.value).toEqual(usage);
     expect(chat.sending.value).toBe(false);
     expect(chat.sessionStatus.value).toBe(ending === 'end_turn' ? 'idle' : 'error');
-    expect(chat.error.value).toBe(ending === 'end_turn' ? '' : 'quota exhausted');
+    expect(chat.error.value).toMatch(ending === 'end_turn' ? /^$/ : /额度已用尽.*原始原因：quota exhausted$/);
     chat.selectAgent('another');
     expect(chat.sessionId.value).toBeNull();
     expect(chat.messages.value).toEqual([]);
@@ -1084,6 +1084,17 @@ describe('KHA rate limits and recovery', () => {
     expect(operation).toHaveBeenCalledTimes(4);
     expect(await result).toBeInstanceOf(KhaError);
     expect(onWait).toHaveBeenLastCalledWith(undefined);
+  });
+
+  it('does not retry an exhausted quota and explains how to recover', async () => {
+    const quota = khaHttpError(new Response(null, { status: 429 }), JSON.stringify({ error: { type: 'exceeded_current_quota_error', message: 'Quota suspended or budget exhausted.' } }));
+    const operation = vi.fn(async () => { throw quota; });
+    const onWait = vi.fn();
+    await expect(retryKhaRateLimit(operation, new AbortController().signal, onWait)).rejects.toBe(quota);
+    expect(operation).toHaveBeenCalledOnce();
+    expect(onWait).not.toHaveBeenCalled();
+    expect(khaErrorText(quota)).toContain('额度已用尽');
+    expect(khaErrorText(quota)).not.toContain('限流');
   });
 
   it.each([401, 503])('does not automatically retry HTTP %s', async (status) => {

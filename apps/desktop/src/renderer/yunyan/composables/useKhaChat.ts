@@ -3,7 +3,7 @@ import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
 import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
-import { KhaError, khaErrorText as errorText, khaEventError, retryKhaRateLimit, waitForKhaRetry, type KhaErrorDetails, type KhaRetryWait } from '../../api/khaErrors';
+import { KhaError, isKhaRetryableRateLimit, khaErrorText as errorText, khaEventError, retryKhaRateLimit, waitForKhaRetry, type KhaErrorDetails, type KhaRetryWait } from '../../api/khaErrors';
 
 let singleton: ReturnType<typeof createKhaChat> | undefined;
 let scope: ReturnType<typeof effectScope> | undefined;
@@ -639,7 +639,7 @@ function createKhaChat() {
             throw new KhaError({ kind: 'network', message: 'KHA 事件流在回合结束前断开。' });
           } catch (reason) {
             if (terminal || controller.signal.aborted || turn !== generation) throw reason;
-            const limited = reason instanceof KhaError && reason.details.status === 429;
+            const limited = isKhaRetryableRateLimit(reason);
             const disconnected = reason instanceof KhaError && reason.details.kind === 'network' && opened && submitted && lastEventId;
             if ((!limited && !disconnected) || attempt >= delays.length) throw reason;
             const delay = Math.max(delays[attempt]!, limited ? (reason.details.retryAt ?? 0) - Date.now() : 0);

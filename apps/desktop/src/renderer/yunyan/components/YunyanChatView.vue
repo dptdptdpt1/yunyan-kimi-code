@@ -2,9 +2,10 @@
 import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
-import { KimiCodeWordmark, KimiMascot } from '@moonshot-ai/app-components';
-import { Button, Icon, IconButton, Select, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
+import { KimiCodeWordmark, KimiMascot, WorkingIndicator } from '@moonshot-ai/app-components';
+import { Button, Icon, IconButton, Select, Spinner, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
 import type { KhaArtifact } from '../../api/khaClient';
+import { isKhaQuotaError } from '../../api/khaErrors';
 import { useKhaChat, type KhaChatMessage } from '../composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaExperts } from '../composables/useKhaExperts';
@@ -63,6 +64,34 @@ function isStreaming(message: KhaChatMessage): boolean {
 
 function isThinking(message: KhaChatMessage): boolean {
   return isStreaming(message) && !message.text && !message.toolCalls.length && !message.error;
+}
+
+const turnStartedAt = ref(0);
+const now = ref(Date.now());
+watch(sending, (active, _old, cleanup) => {
+  if (!active) return;
+  turnStartedAt.value = Date.now();
+  now.value = turnStartedAt.value;
+  const timer = setInterval(() => { now.value = Date.now(); }, 1000);
+  cleanup(() => clearInterval(timer));
+}, { immediate: true });
+
+const elapsedLabel = computed(() => {
+  const seconds = Math.max(0, Math.floor((now.value - turnStartedAt.value) / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+});
+
+function activityLabel(message: KhaChatMessage): string {
+  const runningTool = message.toolCalls.findLast((tool) => tool.status === 'running');
+  if (runningTool) return `正在调用 ${runningTool.name}…`;
+  if (message.text) return '正在生成回复…';
+  if (message.thinking) return '思考中…';
+  if (message.toolCalls.length) return '正在整理结果…';
+  return sessionId.value ? '已提交，等待云端专家响应…' : '正在创建云端会话…';
+}
+
+function isQuotaMessage(message: KhaChatMessage): boolean {
+  return isKhaQuotaError(message.diagnostic);
 }
 
 async function copyMessage(message: KhaChatMessage): Promise<void> {
@@ -160,28 +189,30 @@ watch(configRevision, () => {
     <h1 v-else class="chat-wordmark" aria-label="Kimi"><KimiCodeWordmark brand-only /></h1>
 
     <div v-if="hasConversation" ref="messageList" class="message-list" role="log" aria-label="对话消息" @scroll="onScroll">
-      <p v-if="loadingHistory" class="history-notice" role="status">正在加载云端会话历史…</p>
+      <WorkingIndicator v-if="loadingHistory" class="history-notice" label="正在加载云端会话历史…" />
       <article v-for="message in messages" :key="message.id" class="message" :class="message.role">
-        <KimiMascot v-if="message.role === 'assistant'" class="chat-avatar" :animated="false" />
+        <KimiMascot v-if="message.role === 'assistant'" class="chat-avatar" :animated="isStreaming(message)" />
         <div v-if="message.role === 'user'" class="user-text">{{ message.text }}</div>
         <div v-else class="assistant-content">
           <details v-if="message.thinking" class="thinking">
-            <summary><Icon name="thinking" class="thinking-icon" /><Icon name="chevron-down" class="thinking-chevron" /><span>{{ isThinking(message) ? '思考中…' : message.error ? '思考已结束' : '思考已完成' }}</span></summary>
+            <summary><Icon name="thinking" class="thinking-icon" /><Icon name="chevron-down" class="thinking-chevron" /><span :class="{ 'thinking-live': isThinking(message) }">{{ isThinking(message) ? '思考中…' : message.error ? '思考已结束' : '思考已完成' }}</span></summary>
             <div class="thinking-content">{{ message.thinking }}</div>
           </details>
           <ul v-if="message.toolCalls.length" class="tool-list" aria-label="工具执行状态">
             <li v-for="(tool, index) in message.toolCalls" :key="index" class="tool-chip" :class="{ failed: tool.status === 'error', running: tool.status === 'running' }">
               <details v-if="tool.summary" class="tool-details">
-                <summary><Icon :name="tool.status === 'done' ? 'check' : tool.status === 'error' ? 'warning' : 'refresh'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
+                <summary><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
                 <div class="tool-summary">{{ tool.summary }}</div>
               </details>
-              <div v-else class="tool-status-row" role="status"><Icon :name="tool.status === 'done' ? 'check' : tool.status === 'error' ? 'warning' : 'refresh'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
+              <div v-else class="tool-status-row" role="status"><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
             </li>
           </ul>
           <Markdown v-if="message.text" class="assistant-text" :text="message.text" :streaming="isStreaming(message)" :state-key="message.id" />
-          <p v-else-if="isStreaming(message) && !message.thinking && !message.toolCalls.length" class="waiting" role="status">正在处理…</p>
+          
           <p v-if="message.artifacts.length" class="artifact-count">已生成 {{ message.artifacts.length }} 个产物</p>
+          <WorkingIndicator v-if="isStreaming(message) && !retryWait" class="turn-activity" :label="activityLabel(message)" :label-detail="elapsedLabel" />
           <p v-if="message.error && !needsSettings" class="message-error" role="alert">{{ message.error }}</p>
+          <Button v-if="message.error && isQuotaMessage(message) && !needsSettings" variant="ghost" size="sm" @click="emit('openSettings')">前往设置更换 Key</Button>
           <details v-if="message.diagnostic && !needsSettings" class="error-details">
             <summary>错误详情</summary>
             <div>来源：{{ { http: 'HTTP 请求', session: '云端执行', stream: '事件流', network: '网络连接' }[message.diagnostic.kind] }}</div>
@@ -304,7 +335,10 @@ button:disabled { opacity: 0.5; cursor: default; }
 .expert-shortcuts { display: flex; justify-content: safe center; gap: 12px; max-width: calc(100% - 40px); margin: 32px auto 0; padding: 2px; overflow-x: auto; }
 .expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: .5px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
-.history-notice { color: var(--color-text-faint); font-size: 12px; }
+.history-notice { margin-bottom: 16px; font-size: 12px; }
+.turn-activity { margin: 4px 0 8px; --markdown-font-family: var(--font-ui); --markdown-body-font-size: 13px; --markdown-body-line-height: 20px; }
+.thinking-live { animation: ui-breathe 1.6s var(--ease-in-out) infinite; }
+@media (prefers-reduced-motion: reduce) { .thinking-live { animation: none; } }
 .message { position: relative; margin: 0 0 36px; overflow-wrap: anywhere; font-size: 14px; line-height: 24px; }
 .message:last-child { margin-bottom: 0; }
 .message.user { display: flex; flex-direction: column; align-items: flex-end; margin-bottom: 44px; }
@@ -340,7 +374,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .user:hover .message-actions, .user:focus-within .message-actions { opacity: 1; }
 .copy-error, .message-error { margin: 8px 0; color: var(--color-danger); font-size: 12px; }
 .user .copy-error { max-width: 85%; }
-.waiting, .artifact-count, .usage-footer { color: var(--color-text-faint); font-size: 12px; }
+.artifact-count, .usage-footer { color: var(--color-text-faint); font-size: 12px; }
 .chat-disclaimer { flex: none; margin: 8px 20px 6px; text-align: center; color: var(--color-text-faint); font-size: 12px; line-height: 16px; }
 .kha-chat:not(.chat-home) .composer { width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 8px auto 0; border-radius: 24px; }
 @media (hover: none) { .user .message-actions { position: static; opacity: 1; } }

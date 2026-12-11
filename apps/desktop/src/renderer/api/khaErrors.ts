@@ -42,7 +42,7 @@ export function khaHttpError(response: Response, body: string): KhaError {
   const retryAt = Number.isFinite(seconds) ? Date.now() + seconds * 1000 : retryAfter ? Date.parse(retryAfter) : NaN;
   return new KhaError({
     kind: 'http', status: response.status,
-    message: `KHA ${response.status} ${response.statusText}: ${string(error.message) ?? string(data.message) ?? body}`,
+    message: `KHA ${response.status}${response.statusText ? ` ${response.statusText}` : ''}: ${string(error.message) ?? string(data.message) ?? body}`,
     errorType: string(error.type) ?? string(error.code) ?? string(data.error_type),
     requestId: response.headers.get('x-request-id') ?? response.headers.get('request-id') ?? string(data.request_id) ?? string(error.request_id),
     retryAfter: retryAfter ?? undefined,
@@ -50,13 +50,24 @@ export function khaHttpError(response: Response, body: string): KhaError {
   });
 }
 
+export function isKhaQuotaError(details: KhaErrorDetails | undefined): boolean {
+  return /quota|budget|insufficient_balance|billing/i.test(`${details?.errorType ?? ''} ${details?.message ?? ''}`);
+}
+
+export function isKhaRetryableRateLimit(reason: unknown): reason is KhaError {
+  return reason instanceof KhaError && reason.details.status === 429 && !isKhaQuotaError(reason.details);
+}
+
 export function khaErrorText(reason: unknown): string {
   const message = reason instanceof Error ? reason.message : String(reason);
   const details = reason instanceof KhaError ? reason.details : undefined;
+  if (isKhaQuotaError(details)) {
+    return `KHA 账户额度已用尽或已被暂停，自动重试无法恢复。请到 Kimi 开放平台充值或调整预算，或在设置中更换可用的 KIMI_API_KEY 后重试。原始原因：${message}`;
+  }
   const limited = details?.status === 429 || /rate.?limit/i.test(`${details?.errorType ?? ''} ${message}`);
   if (limited) {
-    const hint = details?.status === 429 ? 'KHA 请求被限流，尚未被接受'
-      : details?.kind === 'session' ? 'KHA 云端模型当前限流，请稍后手动继续'
+    const hint = details?.status === 429 ? 'KHA 请求过于频繁被限流，请求尚未被接受，请稍后重试'
+      : details?.kind === 'session' ? 'KHA 云端模型当前限流，请稍后点击「继续当前对话」'
       : 'KHA 返回限流提示，请先确认会话状态';
     return `${hint}。原始原因：${message}`;
   }
@@ -80,7 +91,7 @@ export async function retryKhaRateLimit<T>(operation: () => Promise<T>, signal: 
     signal.throwIfAborted();
     try { return await operation(); } catch (reason) {
       signal.throwIfAborted();
-      if (!(reason instanceof KhaError) || reason.details.status !== 429 || attempt >= delays.length) throw reason;
+      if (!isKhaRetryableRateLimit(reason) || attempt >= delays.length) throw reason;
       const delay = Math.max(delays[attempt]!, (reason.details.retryAt ?? 0) - Date.now());
       if (delay > 300000) throw reason;
       onWait({ kind: 'rate-limit', attempt: attempt + 1, retryAt: Date.now() + delay });
