@@ -12,6 +12,8 @@ export const IPC = {
   skillsInstall: 'kimi:skills-install',
   skillsRemove: 'kimi:skills-remove',
   skillsReadDocument: 'kimi:skills-read-document',
+  mcpMarketSearch: 'kimi:mcp-market-search',
+  mcpMarketDetail: 'kimi:mcp-market-detail',
   dashboardSystemSnapshot: 'kimi:dashboard-system-snapshot',
   theme: 'kimi:theme',
   openExternal: 'kimi:open-external',

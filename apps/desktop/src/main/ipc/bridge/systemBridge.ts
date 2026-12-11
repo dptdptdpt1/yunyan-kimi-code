@@ -10,6 +10,7 @@ import {
   type TerminalActivity,
 } from '../../../shared/terminal-activity';
 import type { ScreenshotGuidance, ScreenshotGuidanceAction } from '../../../shared/screenshot-guidance';
+import type { McpMarketItem, McpMarketPage, McpMarketQuery } from '../../../shared/mcp-market';
 import type { ProviderModelsFetchResult } from '../../system/provider-models-fetch';
 import type { FeedbackDiagnosticsArchive } from '../../../shared/feedback-diagnostics';
 import type { DashboardSystemSnapshot } from '../../../shared/dashboard-system';
@@ -112,6 +113,8 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
   installGithubSkills: (inspectionId: string, dirs: string[]) => Promise<string[]>;
   removeSkill: (skillDir: string) => Promise<void>;
   readSkillDocument: (path: string) => Promise<string>;
+  searchMcpMarket: (query: McpMarketQuery) => Promise<McpMarketPage>;
+  getMcpMarketServer: (id: string) => Promise<McpMarketItem>;
   readDashboardSystemSnapshot: () => Promise<DashboardSystemSnapshot>;
   inspectNativeTerminals: (ids: string[]) => Promise<TerminalActivity[]>;
   openExternal: (url: string) => Promise<void>;
@@ -153,6 +156,8 @@ export const systemBridge: SystemBridge = {
   installGithubSkills: (inspectionId, dirs) => ipcRenderer.invoke('kimi:skills-install', inspectionId, dirs),
   removeSkill: (skillDir) => ipcRenderer.invoke('kimi:skills-remove', skillDir),
   readSkillDocument: (path) => ipcRenderer.invoke('kimi:skills-read-document', path),
+  searchMcpMarket: (query) => ipcRenderer.invoke('kimi:mcp-market-search', query),
+  getMcpMarketServer: (id) => ipcRenderer.invoke('kimi:mcp-market-detail', id),
   readDashboardSystemSnapshot: () => ipcRenderer.invoke('kimi:dashboard-system-snapshot'),
   inspectNativeTerminals: async ids => {
     const result: unknown = await ipcRenderer.invoke('kimi:terminal-inspect', ids);

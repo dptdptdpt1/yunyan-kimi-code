@@ -4,6 +4,7 @@ import { registerReleaseIpc } from './handlers/releaseIpc';
 import { registerSystemTerminalIpc } from './handlers/systemTerminalIpc';
 import { registerWindowShellIpc } from './handlers/windowShellIpc';
 import { registerSkillsIpc } from './handlers/skillsIpc';
+import { registerMcpMarketIpc } from './handlers/mcpMarketIpc';
 
 export function registerIpcHandlers(): void {
   registerWindowShellIpc();
@@ -12,4 +13,5 @@ export function registerIpcHandlers(): void {
   registerSystemTerminalIpc();
   registerBrowserIpc();
   registerSkillsIpc();
+  registerMcpMarketIpc();
 }

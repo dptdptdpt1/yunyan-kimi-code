@@ -34,7 +34,7 @@ async function addFrom(kind: 'plugin' | 'connector' | 'skill', openCustomInstall
   }
   activeCatalog.value = kind === 'connector' ? 'connectors' : 'skills';
   await nextTick();
-  if (kind === 'connector') connectorsView.value?.openAdd();
+  if (kind === 'connector') connectorsView.value?.openDiscover();
   else skillsView.value?.openDiscover();
 }
 const detailName = ref<string>();
@@ -74,7 +74,7 @@ onMounted(() => {
             <Teleport to="body">
               <Menu v-if="addMenuOpen" ref="addMenu" class="ui-menu-floating work-plugins-add-menu" :style="addMenuStyle" aria-label="添加">
                 <MenuItem @click="addFrom('plugin', openCustomInstall)">从链接或文件夹安装插件</MenuItem>
-                <MenuItem @click="addFrom('connector', openCustomInstall)">添加连接器</MenuItem>
+                <MenuItem @click="addFrom('connector', openCustomInstall)">发现连接器</MenuItem>
                 <MenuItem @click="addFrom('skill', openCustomInstall)">发现技能</MenuItem>
               </Menu>
             </Teleport>

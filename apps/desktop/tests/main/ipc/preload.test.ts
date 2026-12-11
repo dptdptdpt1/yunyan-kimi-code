@@ -30,6 +30,8 @@ const WHITELIST = [
   'installGithubSkills',
   'removeSkill',
   'readSkillDocument',
+  'searchMcpMarket',
+  'getMcpMarketServer',
   'readDashboardSystemSnapshot',
   'browserOverlaySupported',
   'sessionLinksSupported',
