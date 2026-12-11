@@ -121,12 +121,12 @@ async function action(value: Record<string, unknown>): Promise<boolean> {
   try { error.value = ''; await work.act(value); return true; } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); return false; } finally { saving.value = false; }
 }
 async function remove(mountId: string): Promise<void> {
-  if (await confirm({ title: '移除小组件？', message: '仅移除当前看板上的挂载，组件、交互状态和对话中的展示保留。', confirmLabel: '移除', variant: 'danger' })) await action({ operation: 'remove_placement', canvas_id: props.canvasId, mount_id: mountId });
+  if (await confirm({ title: '移除小组件？', message: '仅从当前看板移除，组件、交互状态和对话中的展示保留。', confirmLabel: '移除', variant: 'danger' })) await action({ operation: 'remove_placement', canvas_id: props.canvasId, mount_id: mountId });
 }
 function createTask(): void {
   const widget = work.assets.value.widgets.find(item => item.id === selected.value);
   if (!widget) return;
-  requestAutomationDraft(`为现有小组件「${widget.title}」安排任务，widget_id=${widget.id}，canvas_id=${props.canvasId}。先用 WorkAssets read_widget 核对输入和数据 Schema，与我确认需求和频率，再创建 Automation 并 bind 到这个 widget_id；不要创建重复组件。`);
+  requestAutomationDraft(`为现有小组件「${widget.title}」安排定时更新任务（组件编号 ${widget.id}，看板编号 ${props.canvasId}）。请先读取组件当前的输入和数据结构，和我确认更新内容和频率，再创建定时任务并关联到这个组件，不要重复创建组件。`);
   selected.value = undefined;
 }
 </script>
@@ -137,7 +137,7 @@ function createTask(): void {
       <button type="button" class="drag-handle" :aria-label="`拖动${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以移动；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: false })" @keydown="keyboardLayout($event, placement, false)"></button>
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
       <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
-        <Button variant="ghost" size="sm" @click="emit('edit', placement.widget_id, `修改现有小组件 widget_id=${placement.widget_id}，请先读取组件，并按我接下来的要求修改。`)">修改</Button>
+        <Button variant="ghost" size="sm" @click="emit('edit', placement.widget_id, `修改现有小组件「${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '未命名组件'}」（组件编号 ${placement.widget_id}），请先读取组件，再按我接下来的要求修改。`)">修改</Button>
         <Button v-if="canPin" variant="ghost" size="sm" @click="pin(placement.widget_id)">固定至桌面</Button>
         <Button variant="ghost" size="sm" @click="rename(placement.widget_id)">重命名</Button>
         <Button variant="ghost" size="sm" @click="selected = placement.widget_id">关联任务</Button>

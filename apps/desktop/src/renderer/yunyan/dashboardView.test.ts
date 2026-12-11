@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { createApp, nextTick, type App } from 'vue';
+import { createApp, h, nextTick, reactive, type App } from 'vue';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
@@ -11,6 +11,8 @@ import WorkCanvasWidgets from './components/WorkCanvasWidgets.vue';
 import WorkWidgetView from './components/WorkWidgetView.vue';
 import { useWorkAssets } from './composables/useWorkAssets';
 import TaskCenterView from './components/TaskCenterView.vue';
+import AutomationTaskCard from './components/AutomationTaskCard.vue';
+import ArtifactsDrawerPanel from './components/ArtifactsDrawerPanel.vue';
 import type { AppWorkAssets, AppAutomation } from '@moonshot-ai/app-core/api';
 import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 import { presetCatalog } from './presets/catalog';
@@ -69,7 +71,9 @@ it('shows the widget source session schedule and routes data updates back to tha
   app.mount(host);
   await nextTick();
   host.querySelector<HTMLButtonElement>('[aria-label="查看关联任务：行情"]')!.click();
-  await vi.waitFor(() => expect(document.body.textContent).toContain('0 17 * * 1-5'));
+  await vi.waitFor(() => expect(document.body.textContent).toContain('工作日 17:00'));
+  expect(document.body.textContent).not.toContain('0 17 * * 1-5');
+  expect(document.body.textContent).toContain('北京时间');
   expect(api.listCronTasks).toHaveBeenCalledWith('source-session', expect.any(Object));
   expect(document.body.textContent).toContain('上次触发');
   [...document.querySelectorAll('button')].find(button => button.textContent === '更新小组件')!.click();
@@ -506,4 +510,126 @@ it('refreshes widget data from a different window without replacing the frame an
   expect(host.querySelector('iframe')).not.toBe(frame);
   app.unmount(); app = undefined;
   expect(stop).toHaveBeenCalledOnce();
+});
+
+it('keeps an unsent widget request after a failed create and clears it once the task session opens', async () => {
+  const send = vi.fn();
+  const props = reactive({ creating: false });
+  const mount = () => {
+    app = createApp({ render: () => h(ResearchDashboardView, { creating: props.creating, onCreateWithPrompt: send }) });
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+  };
+  mount();
+  host.querySelector<HTMLButtonElement>('[aria-label="编辑看板"]')!.click();
+  await nextTick();
+  const input = () => host.querySelector<HTMLTextAreaElement>('[aria-label="描述你想搭建的小组件"]')!;
+  input().value = '做一个估值小组件';
+  input().dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
+  props.creating = true;
+  await nextTick();
+  props.creating = false;
+  await nextTick();
+  expect(send).toHaveBeenCalledOnce();
+  expect(input().value).toBe('做一个估值小组件');
+  app?.unmount();
+  mount();
+  host.querySelector<HTMLButtonElement>('[aria-label="编辑看板"]')!.click();
+  await nextTick();
+  expect(input().value).toBe('做一个估值小组件');
+  host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
+  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '做一个估值小组件' }));
+  expect(useDashboards().promptDraft.value).toBe('做一个估值小组件');
+});
+
+it('lets a failed generation card be dismissed and shows dismissible board action errors', async () => {
+  const boards = useDashboards();
+  const board = boards.addBoard('新闻观察');
+  boards.tasks.value.push({ sessionId: 'failed-session', boardId: board.id, sourcePath: '/work/widget.html', title: '每日简报', error: '文件未生成' });
+  app = createApp(ResearchDashboardView);
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  host.querySelector<HTMLButtonElement>('[aria-label="移除生成任务：每日简报"]')!.click();
+  await nextTick();
+  expect(boards.tasks.value).toHaveLength(0);
+  expect(host.querySelector('.board-task')).toBeNull();
+  api.actOnWorkAsset.mockRejectedValue(new Error('磁盘已满'));
+  const tabsBefore = boards.boardTabs.value.map(item => item.id);
+  host.querySelector<HTMLButtonElement>('[aria-label="新建看板"]')!.click();
+  await vi.waitFor(() => expect(host.querySelector('.board-action-error')?.textContent).toContain('新建看板失败：磁盘已满'));
+  expect(boards.boardTabs.value.map(item => item.id)).toEqual(tabsBefore);
+  host.querySelector<HTMLButtonElement>('[aria-label="关闭错误提示"]')!.click();
+  await nextTick();
+  expect(host.querySelector('.board-action-error')).toBeNull();
+});
+
+it('runs every task bound to a widget instead of doing nothing', async () => {
+  const boards = useDashboards();
+  boards.addBoard('任务看板');
+  boards.addDashboard({ title: '行情', sourcePath: '/work/widget.html', sourceSessionId: 'source', htmlContent: '<html>行情</html>' });
+  const base: AppAutomation = { id: 'first', title: '早盘', description: '更新', prompt: '更新', kind: 'widget', widget_path: '/work/widget.html', enabled: true, schedule: { kind: 'manual' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  api.listAutomations.mockResolvedValue({ tasks: [base, { ...base, id: 'second', title: '收盘' }], scheduler_enabled: true });
+  api.actOnAutomation.mockResolvedValue({});
+  app = createApp(ResearchDashboardView);
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect([...host.querySelectorAll('button')].some(button => button.textContent?.trim() === '运行')).toBe(true));
+  [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === '运行')!.click();
+  await vi.waitFor(() => expect(api.actOnAutomation).toHaveBeenCalledTimes(2));
+  expect(api.actOnAutomation).toHaveBeenCalledWith('first', 'run', undefined);
+  expect(api.actOnAutomation).toHaveBeenCalledWith('second', 'run', undefined);
+});
+
+it('keeps a failed task action visible across list polling', async () => {
+  const task: AppAutomation = { id: 'daily', title: '每日摘要', description: '摘要', prompt: '摘要', kind: 'conversation', enabled: true, schedule: { kind: 'manual' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  api.listAutomations.mockResolvedValue({ tasks: [task], scheduler_enabled: true });
+  api.actOnAutomation.mockRejectedValue(new Error('本地服务未响应'));
+  app = createApp(TaskCenterView, { tasks: [] });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('[role="switch"]')).not.toBeNull());
+  host.querySelector<HTMLButtonElement>('[role="switch"]')!.click();
+  await vi.waitFor(() => expect(host.querySelector('.error[role="alert"]')?.textContent).toBe('「每日摘要」开启或暂停失败：本地服务未响应'));
+  const calls = api.listAutomations.mock.calls.length;
+  await vi.waitFor(() => expect(api.listAutomations.mock.calls.length).toBeGreaterThan(calls), { timeout: 4000 });
+  await nextTick();
+  expect(host.querySelector('.error[role="alert"]')?.textContent).toBe('「每日摘要」开启或暂停失败：本地服务未响应');
+});
+
+it('explains a widget task without a generated widget instead of loading forever', async () => {
+  const task: AppAutomation = { id: 'widget-task', title: '行情更新', description: '刷新', prompt: '刷新', kind: 'widget', enabled: true, schedule: { kind: 'cron', expression: '0 8 * * 1-5', timezone: 'Asia/Shanghai' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  app = createApp(AutomationTaskCard, { task });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await nextTick();
+  expect(host.querySelector('.widget-error')?.textContent).toBe('尚未生成小组件，任务首次运行完成后会显示在这里。');
+  expect(host.querySelector('footer')?.textContent).toContain('北京时间');
+});
+
+it('opens the run conversation from a board widget in the Work view', async () => {
+  useWorkMode().setNavTab('dashboard');
+  const task: AppAutomation = { id: 'widget-task', title: '行情更新', description: '刷新', prompt: '刷新', kind: 'widget', enabled: true, schedule: { kind: 'manual' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [{ id: 'run-1', status: 'completed', started_at: '2026-12-09T01:00:00Z', session_id: 'run-session' }] };
+  api.listAutomations.mockResolvedValue({ tasks: [task], scheduler_enabled: true });
+  api.listWorkAssets.mockResolvedValue({
+    widgets: [{ id: 'counter', title: 'Counter', source_session_id: 'source', workspace_root: '/widgets/counter', html: '<html><body>Counter</body></html>', revision: 1, html_revision: 1, status: 'idle', run_id: 'run-1', storage: {}, created_at: '2026-12-09T00:00:00Z' }],
+    canvases: [], bindings: [{ id: 'binding', widget_id: 'counter', automation_id: 'widget-task', enabled: true }], sessions: [],
+  });
+  await useWorkAssets().refresh();
+  app = createApp(WorkWidgetView, { widgetId: 'counter' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect([...host.querySelectorAll('button')].some(button => button.textContent === '查看执行')).toBe(true));
+  [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '查看执行')!.click();
+  await vi.waitFor(() => expect(useWorkMode().navTab.value).toBe('work'));
+  expect(api.selectSession).toHaveBeenCalledWith('run-session');
+});
+
+it('shows a single open action for Office artifacts', () => {
+  app = createApp(ArtifactsDrawerPanel, { turns: [], cwd: '/work', workspaceChanges: [{ path: '/work/report.docx', status: 'added' }] });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  const labels = [...host.querySelectorAll('.artifact-card__actions button')].map(button => button.textContent?.trim());
+  expect(labels).toEqual(['本地应用打开', '在文件夹中显示']);
 });

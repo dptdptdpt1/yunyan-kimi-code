@@ -45,7 +45,7 @@ onMounted(() => {
     </header>
     <div v-show="activeCatalog === 'plugins'" class="work-plugins-body">
       <div class="work-plugins-content">
-        <header v-if="detailName === undefined" class="work-plugins-heading"><h1>插件</h1><p>为 Kimi 装上你常用的工具，对话中输入 / 即可调用</p></header>
+        <header v-if="detailName === undefined" class="work-plugins-heading"><h1>插件</h1><p>为云研装上你常用的工具，对话中输入 / 即可调用</p></header>
         <PluginsPanel ref="panel" presentation="work" custom-install-label="自定义插件" @details-change="onDetailsChange" />
       </div>
     </div>

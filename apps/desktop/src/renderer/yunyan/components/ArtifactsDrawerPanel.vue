@@ -110,8 +110,8 @@ watch(filters, (next) => {
             <Button v-if="item.isOffice" size="xs" variant="secondary" @click="emit('openExternal', item.path)">本地应用打开</Button>
             <Button v-else size="xs" variant="secondary" @click="emit('preview', item.path)">预览</Button>
             <Button v-if="item.canPinDashboard" size="xs" variant="ghost" icon="pin" @click="emit('pinDashboard', item)">收藏看板</Button>
-            <Button size="xs" variant="ghost" @click="emit('openExternal', item.path)">系统打开</Button>
-            <Button size="xs" variant="ghost" @click="emit('reveal', item.path)">定位</Button>
+            <Button v-if="!item.isOffice" size="xs" variant="ghost" @click="emit('openExternal', item.path)">系统打开</Button>
+            <Button size="xs" variant="ghost" @click="emit('reveal', item.path)">在文件夹中显示</Button>
           </div>
         </li>
       </ul>

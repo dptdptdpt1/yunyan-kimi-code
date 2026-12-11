@@ -2,6 +2,8 @@
 import { computed, onScopeDispose, ref, watch } from 'vue';
 import { Button, Dialog, Icon, Input, Select, Textarea } from '@moonshot-ai/app-ui';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { cronScheduleText } from '@moonshot-ai/app-core/lib';
+import { useI18n } from 'vue-i18n';
 import type { KhaTrigger, KhaTriggerInput, KhaTriggerRun } from '../../api/khaClient';
 import { useKhaChat } from '../composables/useKhaChat';
 import { useKhaCatalog } from '../composables/useKhaCatalog';
@@ -13,6 +15,7 @@ const chat = useKhaChat();
 const catalog = useKhaCatalog();
 const { setNavTab } = useWorkMode();
 const { confirm } = useConfirmDialog();
+const { t } = useI18n();
 const showArchived = ref(false);
 const { tasks, runs, selectedId, loading, loadingRuns, busy, error, runsError, actionError, notice, refresh, inspect, save, setState, run } = useKhaTasks(
   () => ({ baseUrl: chat.baseUrl.value, apiKey: chat.apiKey.value }), () => chat.configRevision.value, () => showArchived.value,
@@ -45,6 +48,11 @@ const scheduleOptions = [
   { value: 'custom', label: '自定义时间' },
 ];
 const schedule = ref('0 8 * * *');
+
+function scheduleLabel(policy: KhaTrigger['policy']): string {
+  const timezone = policy.timezone === 'Asia/Shanghai' ? '北京时间' : policy.timezone;
+  return `${cronScheduleText(t, policy.expression)} · ${timezone}`;
+}
 
 function timeLabel(value?: string): string {
   return value ? new Date(value).toLocaleString('zh-CN') : '—';
@@ -161,8 +169,8 @@ watch(() => chat.configRevision.value, () => {
     <ul v-else class="task-list">
       <li v-for="task in visibleTasks" :key="task.id" class="task-card">
         <div class="task-top"><h2>{{ task.name }}</h2><span class="status" :class="task.status">{{ statusLabels[task.status] }}</span></div>
-        <p class="task-schedule"><Icon name="clock" size="sm" />{{ task.policy.expression }} · {{ task.policy.timezone }}</p>
-        <p class="task-meta">{{ catalog.agents.value.find((agent) => agent.id === task.agent_id)?.name ?? task.agent_id }} · {{ task.session_mode === 'new_session' ? '每次新建会话' : '复用同一会话' }}</p>
+        <p class="task-schedule"><Icon name="clock" size="sm" />{{ scheduleLabel(task.policy) }}</p>
+        <p class="task-meta">{{ catalog.agents.value.find((agent) => agent.id === task.agent_id)?.name ?? (catalog.loading.value ? '正在加载专家…' : '专家已不可用') }} · {{ task.session_mode === 'new_session' ? '每次新建会话' : '复用同一会话' }}</p>
         <p v-if="task.upcoming_runs_at?.length" class="task-meta">下次预计 {{ timeLabel(task.upcoming_runs_at[0]) }}（本机时区）</p>
         <p v-if="task.paused_reason?.error" class="error">{{ task.paused_reason.error.message }}</p>
         <p v-if="task.origin_type" class="task-meta">由上游配置管理</p>

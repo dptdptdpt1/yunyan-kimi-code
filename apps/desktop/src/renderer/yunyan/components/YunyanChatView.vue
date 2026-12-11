@@ -5,7 +5,7 @@ import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { KimiCodeWordmark, KimiMascot, WorkingIndicator } from '@moonshot-ai/app-components';
 import { Button, Icon, IconButton, Select, Spinner, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
 import type { KhaArtifact } from '../../api/khaClient';
-import { isKhaQuotaError } from '../../api/khaErrors';
+import { isKhaAuthFailureText, isKhaQuotaError } from '../../api/khaErrors';
 import { useKhaChat, type KhaChatMessage } from '../composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaExperts } from '../composables/useKhaExperts';
@@ -23,7 +23,7 @@ const emit = defineEmits<{
 
 const {
   configRevision, apiKey, selectedAgentId,
-  messages, draft, artifacts, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
+  messages, draft, artifacts, artifactError, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
   retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
 } = useKhaChat();
@@ -50,7 +50,7 @@ const selectedAgent = computed({
   set: (id: string) => selectAgent(id),
 });
 const bannerError = computed(() => error.value && !messages.value.some((message) => message.error === error.value) ? error.value : '');
-const needsSettings = computed(() => !apiKey.value.trim() || /KHA 401\b/.test(error.value));
+const needsSettings = computed(() => !apiKey.value.trim() || isKhaAuthFailureText(error.value));
 const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value && !awaitingRecovery.value);
 const composerPlaceholder = computed(() => {
   if (loadingHistory.value) return '正在加载会话历史…';
@@ -88,11 +88,25 @@ const elapsedLabel = computed(() => {
 
 function activityLabel(message: KhaChatMessage): string {
   const runningTool = message.toolCalls.findLast((tool) => tool.status === 'running');
-  if (runningTool) return `正在调用 ${runningTool.name}…`;
+  if (runningTool) {
+    const label = toolLabel(runningTool.name);
+    return label === runningTool.name ? `正在调用 ${label}…` : `正在${label}…`;
+  }
   if (message.text) return '正在生成回复…';
   if (message.thinking) return '思考中…';
   if (message.toolCalls.length) return '正在整理结果…';
   return sessionId.value ? '已提交，等待云端专家响应…' : '正在创建云端会话…';
+}
+
+const TOOL_LABELS: Record<string, string> = {
+  read: '读取文件', write: '写入文件', edit: '编辑文件', bash: '运行代码', glob: '查找文件', grep: '检索文件内容',
+  web_search: '联网搜索', web_fetch: '读取网页',
+};
+
+function toolLabel(name: string): string {
+  const mcp = /^mcp__(.+?)__/.exec(name);
+  if (mcp) return `调用数据源 ${mcp[1]}`;
+  return TOOL_LABELS[name] ?? name;
 }
 
 function isQuotaMessage(message: KhaChatMessage): boolean {
@@ -206,10 +220,10 @@ watch(configRevision, () => {
           <ul v-if="message.toolCalls.length" class="tool-list" aria-label="工具执行状态">
             <li v-for="(tool, index) in message.toolCalls" :key="index" class="tool-chip" :class="{ failed: tool.status === 'error', running: tool.status === 'running' }">
               <details v-if="tool.summary" class="tool-details">
-                <summary><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
+                <summary><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span><Icon name="chevron-right" class="tool-chevron" size="sm" /></summary>
                 <div class="tool-summary">{{ tool.summary }}</div>
               </details>
-              <div v-else class="tool-status-row" role="status"><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name">{{ tool.name }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
+              <div v-else class="tool-status-row" role="status"><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'warning'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
             </li>
           </ul>
           <Markdown v-if="message.text" class="assistant-text" :text="message.text" :streaming="isStreaming(message)" :state-key="message.id" />
@@ -241,6 +255,7 @@ watch(configRevision, () => {
       </article>
     </div>
 
+    <p v-if="artifactError" class="artifact-error" role="alert">{{ artifactError }}</p>
     <aside v-if="artifacts.length" class="artifact-bar" aria-label="研究产物">
       <span class="artifact-heading">产物 · {{ artifacts.length }}</span>
       <div v-for="artifact in artifacts" :key="artifact.id" class="artifact-item">
@@ -252,7 +267,7 @@ watch(configRevision, () => {
     </aside>
 
     <div v-if="needsSettings" class="connection-notice" role="status">
-      <span>{{ apiKey.trim() ? 'KHA 认证失败，请检查连接配置。' : '配置 KHA 云端连接后即可开始对话。' }}</span>
+      <span>{{ apiKey.trim() ? '云端服务认证失败，请检查 API Key。' : '配置云端服务连接后即可开始对话。' }}</span>
       <Button variant="ghost" size="sm" @click="emit('openSettings')">前往设置配置</Button>
     </div>
     <div v-else-if="bannerError" class="error-banner" role="alert">
@@ -283,7 +298,7 @@ watch(configRevision, () => {
           :disabled="sending || hasConversation"
           :title="hasConversation ? '专家在会话创建后固定，新建会话可切换' : undefined"
           :placeholder="loadingAgents ? '加载专家…' : '选择金融专家'"
-          aria-label="选择云端 Agent"
+          aria-label="选择云端专家"
           size="sm"
         />
         </div>
@@ -385,6 +400,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .kha-chat:not(.chat-home) .composer { width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 8px auto 0; border-radius: 24px; }
 @media (hover: none) { .user .message-actions { position: static; opacity: 1; } }
 .artifact-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; max-height: 140px; overflow: auto; margin: 0 max(20px, calc((100% - 800px) / 2)); padding: 8px 0; }
+.artifact-error { margin: 0 max(20px, calc((100% - 800px) / 2)); padding: 4px 0; color: var(--color-danger); font-size: var(--text-xs); overflow-wrap: anywhere; }
 .artifact-heading { color: var(--color-text-faint); font-size: var(--text-xs); }
 .artifact-item { display: flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 6px 10px; border: 1px solid var(--color-line); border-radius: 12px; }
 .artifact-name { min-width: 0; max-width: 200px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--text-xs); }

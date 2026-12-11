@@ -27,6 +27,7 @@ import { panelLauncherItems } from '../lib/panelLauncher';
 import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from './config/brand';
 import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
 import { resetWorkModeForTest, useWorkMode, useWorkUiAppearance } from './composables/useWorkMode';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 
 const mocks = vi.hoisted(() => ({ client: null as unknown, probePluginSupport: vi.fn(async () => {}), copyText: vi.fn(async () => true) }));
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -272,6 +273,24 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.connection-result')).toBeNull();
   });
 
+  it('keeps the saved connection when testing a new key fails', async () => {
+    const saved = JSON.stringify({ baseUrl: 'https://example.test', apiKey: 'SAVED_API_KEY' });
+    localStorage.setItem('yunyan.kha.config', saved);
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>().mockResolvedValue(Response.json({ error: { message: 'invalid key' } }, { status: 401 })));
+    app = createApp(YunyanSettingsSection);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const revision = useKhaChat().configRevision.value;
+    const apiKey = host.querySelector<HTMLInputElement>('.connection-settings input[type="password"]')!;
+    apiKey.value = 'WRONG_API_KEY';
+    apiKey.dispatchEvent(new Event('input', { bubbles: true }));
+    host.querySelector<HTMLFormElement>('.connection-settings')!.dispatchEvent(new Event('submit', { cancelable: true }));
+    await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('连接测试未通过，配置未保存：云端服务认证失败'));
+    expect(localStorage.getItem('yunyan.kha.config')).toBe(saved);
+    expect(useKhaChat().apiKey.value).toBe('SAVED_API_KEY');
+    expect(useKhaChat().configRevision.value).toBe(revision);
+  });
+
   it('updates the mounted Chat from General settings, reports real catalog counts and restores defaults', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'ENV_API_KEY');
     const fetchImpl = vi.fn<typeof fetch>(async (input) => {
@@ -293,7 +312,7 @@ describe('shared research entry integration', () => {
     apiKey.value = 'SAVED_API_KEY';
     apiKey.dispatchEvent(new Event('input', { bubbles: true }));
     host.querySelector<HTMLFormElement>('.connection-settings')!.dispatchEvent(new Event('submit', { cancelable: true }));
-    await vi.waitFor(() => expect(host.querySelector('.connection-result')?.textContent).toContain('1 个 Agent · 1 个插件'));
+    await vi.waitFor(() => expect(host.querySelector('.connection-result')?.textContent).toContain('1 位专家 · 1 个插件'));
     expect(JSON.parse(localStorage.getItem('yunyan.kha.config')!)).toEqual({ baseUrl: 'https://saved.example.test', apiKey: 'SAVED_API_KEY' });
     expect(host.querySelector('.agent-select')?.textContent).toContain('金融分析');
     expect(host.querySelector('.connection-notice')).toBeNull();
@@ -301,8 +320,8 @@ describe('shared research entry integration', () => {
     expect(savedCalls.length).toBeGreaterThanOrEqual(4);
     expect(savedCalls.every(([, init]) => new Headers(init?.headers).get('Authorization') === 'Bearer SAVED_API_KEY')).toBe(true);
     host.querySelectorAll<HTMLButtonElement>('.connection-actions button')[1]!.click();
+    await vi.waitFor(() => expect(localStorage.getItem('yunyan.kha.config')).toBeNull());
     await vi.waitFor(() => expect(host.querySelector('.connection-result')?.textContent).toContain('连接成功'));
-    expect(localStorage.getItem('yunyan.kha.config')).toBeNull();
     expect(baseUrl.value).toBe('https://example.test');
     expect(apiKey.value).toBe('ENV_API_KEY');
     expect(host.textContent).toContain('已使用默认环境配置');
@@ -526,12 +545,12 @@ describe('shared research entry integration', () => {
     app.use(createKimiI18n({ locale: 'zh' }));
     app.mount(host);
     await nextTick();
-    expect(host.textContent).toContain('配置 KHA 连接后查看云端专家');
+    expect(host.textContent).toContain('配置云端连接后查看专家');
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(host.querySelector('[role="alert"]')).toBeNull();
     expect(chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' })).toBe(true);
     await vi.waitFor(() => expect(host.querySelectorAll('.expert-card')).toHaveLength(1));
-    expect(host.textContent).not.toContain('配置 KHA 连接后查看云端专家');
+    expect(host.textContent).not.toContain('配置云端连接后查看专家');
     fetchImpl.mockRejectedValue(new Error('offline'));
     host.querySelector<HTMLButtonElement>('.hub-heading button')!.click();
     await vi.waitFor(() => expect(host.querySelector('[role="alert"]')?.textContent).toContain('offline'));
@@ -545,7 +564,7 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('[role="alert"]')).toBeNull();
     chat.resetConfigToDefault();
     await nextTick();
-    expect(host.textContent).toContain('配置 KHA 连接后查看云端专家');
+    expect(host.textContent).toContain('配置云端连接后查看专家');
     expect(host.querySelectorAll('.expert-card')).toHaveLength(0);
   });
 
@@ -576,7 +595,7 @@ describe('shared research entry integration', () => {
     app.mount(host);
     await catalog.loadCatalog();
     await nextTick();
-    expect(host.querySelector('.hub-state')?.textContent).toContain('配置 KHA 连接');
+    expect(host.querySelector('.hub-state')?.textContent).toContain('配置云端连接');
     expect(fetchImpl).not.toHaveBeenCalled();
     expect(chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' })).toBe(true);
     const card = kind === 'plugins' ? '.plugin-card' : '.skill-card';
@@ -593,12 +612,12 @@ describe('shared research entry integration', () => {
     await catalog.loadCatalog(true);
     await nextTick();
     expect(host.querySelector('.hub-state')?.textContent).toContain(`${label}列表加载失败`);
-    expect(host.querySelector('.hub-state')?.textContent).not.toContain('配置 KHA 连接');
+    expect(host.querySelector('.hub-state')?.textContent).not.toContain('配置云端连接');
     expect(host.querySelector<HTMLButtonElement>('.heading-actions button')?.disabled).toBe(false);
     failure = 'unauthorized';
     await catalog.loadCatalog(true);
     await nextTick();
-    expect(host.querySelector('.hub-state')?.textContent).toContain('KHA 认证失败');
+    expect(host.querySelector('.hub-state')?.textContent).toContain('云端服务认证失败');
     failure = '';
     host.querySelector<HTMLButtonElement>('.heading-actions button')!.click();
     await vi.waitFor(() => expect(host.querySelectorAll(card)).toHaveLength(1));
@@ -845,11 +864,12 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(host.querySelector('.cloud-sessions')).not.toBeNull();
     host.querySelector<HTMLButtonElement>('.btn-new-cloud-chat')!.click();
-    await nextTick();
+    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('放弃未发送的内容？'));
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => expect(useKhaChat().draft.value).toBe(''));
     expect(useWorkMode().navTab.value).toBe('chat');
     expect(useWorkMode().appMode.value).toBe('chat');
     expect(create).not.toHaveBeenCalled();
-    expect(useKhaChat().draft.value).toBe('');
   });
 
   it.each([
@@ -917,8 +937,8 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.cloud-search')).toBeNull();
     expect(useWorkMode().appMode.value).toBe('chat');
     host.querySelector<HTMLButtonElement>('.cloud-session')!.click();
+    await vi.waitFor(() => expect(useKhaChat().sessionId.value).toBe('cloud-session'));
     await nextTick();
-    expect(useKhaChat().sessionId.value).toBe('cloud-session');
     expect(host.querySelector('.chat-toolbar')?.textContent).toContain('云端研究');
     expect(host.querySelector('.history-notice')?.textContent).toBe('正在加载云端会话历史…');
     useKhaChat().draft.value = '继续研究';
@@ -942,10 +962,12 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.history-notice')).toBeNull();
     expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(false);
     host.querySelector<HTMLButtonElement>('.btn-new-cloud-chat')!.click();
+    await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('放弃未发送的内容？'));
+    useConfirmDialog().settle(true);
+    await vi.waitFor(() => expect(useKhaChat().sessionId.value).toBeNull());
     await nextTick();
     expect(useWorkMode().navTab.value).toBe('chat');
     expect(useWorkMode().appMode.value).toBe('chat');
-    expect(useKhaChat().sessionId.value).toBeNull();
     expect(host.querySelector('.chat-home')).not.toBeNull();
     expect(host.querySelector('.cloud-session')?.textContent).toBe('云端研究');
     expect(create).not.toHaveBeenCalled();
@@ -991,7 +1013,7 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.work-plugins')).not.toBeNull();
     expect(host.querySelector('.plugins-hub')).toBeNull();
     expect(host.querySelector('.work-plugins-heading > h1')?.textContent).toBe('插件');
-    expect(host.querySelector('.work-plugins-heading > p')?.textContent).toBe('为 Kimi 装上你常用的工具，对话中输入 / 即可调用');
+    expect(host.querySelector('.work-plugins-heading > p')?.textContent).toBe('为云研装上你常用的工具，对话中输入 / 即可调用');
     expect(host.querySelector('.work-plugins-bar .current-tab')?.textContent).toBe('插件');
     host.querySelectorAll<HTMLButtonElement>('.catalog-tabs button')[1]!.click();
     await nextTick();
@@ -1065,9 +1087,9 @@ describe('shared research entry integration', () => {
       host.querySelector<HTMLButtonElement>(`.${tab}-hub .heading-actions button`)!.click();
       expect(loadCatalog).toHaveBeenLastCalledWith(true);
       host.querySelector<HTMLButtonElement>(selector)!.click();
+      await vi.waitFor(() => expect(mode.navTab.value).toBe('chat'));
       await nextTick();
       expect(handoff).not.toHaveBeenCalled();
-      expect(mode.navTab.value).toBe('chat');
       expect(mode.appMode.value).toBe('chat');
       expect(useKhaChat().draft.value).toBe(prompt);
       expect(host.querySelector<HTMLTextAreaElement>('textarea')!.value).toBe('');
@@ -1153,8 +1175,10 @@ describe('shared research entry integration', () => {
       expect(mode.appMode.value).toBe('chat');
       expect(host.querySelector('.cloud-sessions')).not.toBeNull();
       host.querySelector<HTMLButtonElement>(selector)!.click();
+      await vi.waitFor(() => expect(useConfirmDialog().current.value?.title).toBe('放弃未发送的内容？'));
+      useConfirmDialog().settle(true);
+      await vi.waitFor(() => expect(mode.navTab.value).toBe('chat'));
       await nextTick();
-      expect(mode.navTab.value).toBe('chat');
       expect(mode.appMode.value).toBe('chat');
       expect(chat.sessionId.value).toBeNull();
       expect(chat.sessionTitle.value).toBe('');
@@ -1322,9 +1346,10 @@ describe('shared research entry integration', () => {
     expect(appSource).toContain('watch([navTab, appMode, khaChat.configRevision]');
     expect(appSource).toContain("if (mode === 'chat' || tab === 'skills')");
     expect(appSource).toContain('enabledPluginNames.value.map');
+    expect(appSource).toContain("if (dashboards.promptDraft.value.trim() === request.prompt) dashboards.promptDraft.value = '';");
     expect(appSource).toContain('plugin?.display_name?.trim() || pluginShortNames[name]');
     expect(appSource).toMatch(/function handleSwitchToCloudPlugins\(\): void \{\s*setAppMode\('chat'\);\s*setNavTab\('plugins'\);/);
-    expect(appSource).toMatch(/function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): void \{\s*khaChat.startCatalogConversation\(prompt \?\? khaChat.draft.value, agentId\);\s*setNavTab\('chat'\);/);
+    expect(appSource).toMatch(/async function handleLaunchKhaAgent\(agentId: string, prompt\?: string\): Promise<void> \{\s*if \(await khaChat.launchCatalogConversation\(prompt \?\? khaChat.draft.value, agentId\)\) setNavTab\('chat'\);/);
     const conversation = appSource.match(/<ConversationPane\b[\s\S]*?\/>/)![0];
     expect(conversation).toContain(':enabled-plugin-labels="localPluginLabels"');
     expect(conversation).toContain(':kha-connected="catalog.connected.value"');

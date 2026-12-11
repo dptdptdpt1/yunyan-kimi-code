@@ -56,6 +56,7 @@ const visibleDashboards: ComputedRef<ResearchDashboardItem[]> = computed(() =>
   dashboards.value.filter((item) => (item.boardName ?? defaultBoardName) === activeBoardName.value),
 );
 const storageError = ref<string | null>(null);
+const promptDraft = ref('');
 const activeDashboard = computed(() =>
   dashboards.value.find((item) => item.id === activeDashboardId.value) ?? null,
 );
@@ -347,6 +348,10 @@ function removeBoard(id: string): void {
   if (activeBoardName.value === name) setActiveBoard('onboarding');
 }
 
+function removeTask(sessionId: string): void {
+  tasks.value = tasks.value.filter(task => task.sessionId !== sessionId);
+}
+
 function refreshAllOnBoard(): void {
   const now = new Date().toISOString();
   for (const item of visibleDashboards.value) item.lastRefreshedAt = now;
@@ -371,6 +376,7 @@ export function resetDashboardsForTest(): void {
   activeBoardName.value = '看板入门';
   customBoards.value = [];
   storageError.value = null;
+  promptDraft.value = '';
 }
 
 export function useDashboards() {
@@ -388,6 +394,8 @@ export function useDashboards() {
     syncBoards,
     renameBoard,
     removeBoard,
+    removeTask,
+    promptDraft,
     activeBoardName,
     setActiveBoard,
     visibleDashboards,

@@ -1,4 +1,5 @@
 import { computed, effectScope, onScopeDispose, ref, watch } from 'vue';
+import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
@@ -99,6 +100,7 @@ function createKhaChat() {
   const messages = ref<KhaChatMessage[]>([]);
   const draft = ref('');
   const artifacts = ref<KhaArtifact[]>([]);
+  const artifactError = ref('');
   const loadingAgents = ref(false);
   const agentsError = ref('');
   const sending = ref(false);
@@ -183,13 +185,38 @@ function createKhaChat() {
     sessionStatus.value = 'idle';
     messages.value = [];
     artifacts.value = [];
+    artifactError.value = '';
     error.value = '';
+  }
+
+  async function confirmLeaveCurrentTurn(target: { sessionId?: string; keepDraft?: boolean } = {}): Promise<boolean> {
+    if (target.sessionId !== undefined && target.sessionId === sessionId.value && !error.value) return true;
+    const running = sending.value;
+    const losesDraft = !target.keepDraft && Boolean(draft.value.trim());
+    if (!running && !losesDraft) return true;
+    const consequences = [
+      running ? '当前回复将停止接收（云端任务可能仍在运行，稍后可在对话列表中重新打开查看）' : '',
+      losesDraft ? '输入框中未发送的内容将被清空' : '',
+    ].filter(Boolean);
+    return useConfirmDialog().confirm({
+      title: running ? '离开正在生成的回复？' : '放弃未发送的内容？',
+      message: `${consequences.join('；')}。`,
+      confirmLabel: '离开',
+      cancelLabel: '留在当前对话',
+      initialFocus: 'cancel',
+    });
   }
 
   function startCatalogConversation(prompt: string, agentId?: string) {
     startNewSession();
     if (agentId) selectedAgentId.value = agentId;
     draft.value = prompt;
+  }
+
+  async function launchCatalogConversation(prompt: string, agentId?: string): Promise<boolean> {
+    if (!await confirmLeaveCurrentTurn({ keepDraft: prompt === draft.value })) return false;
+    startCatalogConversation(prompt, agentId);
+    return true;
   }
 
   async function selectSession(id: string, force = false) {
@@ -247,7 +274,8 @@ function createKhaChat() {
         for (const id of eventArtifactIds(event.data)) artifactOwners.set(id, response);
       }
       const restoredArtifacts = new Map((cached?.artifacts ?? []).map((artifact) => [artifact.id, artifact]));
-      let artifactError = '';
+      let failedArtifacts = 0;
+      let artifactFailure = '';
       await Promise.all([...artifactOwners].map(async ([artifactId, owner]) => {
         try {
           const artifact = await client.getArtifact(artifactId);
@@ -255,13 +283,14 @@ function createKhaChat() {
           restoredArtifacts.set(artifactId, artifact);
           owner?.artifacts.push(artifact);
         } catch (reason) {
-          artifactError = `无法加载产物 ${artifactId}：${errorText(reason)}`;
+          failedArtifacts += 1;
+          artifactFailure = errorText(reason);
         }
       }));
       if (turn !== generation || controller.signal.aborted) return;
       messages.value = replayed;
       artifacts.value = [...restoredArtifacts.values()];
-      if (artifactError) error.value = artifactError;
+      if (failedArtifacts) artifactError.value = `${failedArtifacts} 个产物加载失败：${artifactFailure}`;
       lastEventId = history.streamCursor;
       setRecovery('');
       if (sessionStatus.value === 'running' && messages.value.at(-1)?.role !== 'assistant') {
@@ -575,8 +604,7 @@ function createKhaChat() {
           else artifacts.value[index] = artifact;
         }).catch((reason: unknown) => {
           if (turn !== generation) return;
-          response.error = `无法加载产物 ${artifactId}：${errorText(reason)}`;
-          error.value = response.error;
+          artifactError.value = `有产物加载失败：${errorText(reason)}`;
         }));
       }
 
@@ -735,8 +763,8 @@ function createKhaChat() {
   });
 
   return {
-    configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts,
-    sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession,
+    configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
+    sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, confirmLeaveCurrentTurn, launchCatalogConversation,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
     loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, startCatalogConversation, sendMessage, abortStream, downloadArtifact, releaseArtifactUrl,
   };

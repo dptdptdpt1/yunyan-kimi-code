@@ -21,7 +21,7 @@ const boards = useDashboards();
 const work = useWorkAssets();
 const { setNavTab } = useWorkMode();
 const { t } = useI18n();
-const { act, pending, error } = useAutomations();
+const { act, pending, actionError } = useAutomations();
 const { html, error: widgetError, widgetId, assetWidgetId } = useAutomationWidget(() => props.task);
 const { confirm } = useConfirmDialog();
 const detail = ref(false);
@@ -33,7 +33,7 @@ const schedule = computed(() => {
   if (value.kind === 'manual') return '手动运行';
   if (value.kind === 'once') return `单次 ${formatTime(value.at)}`;
   if (value.kind === 'interval') return `每 ${value.minutes} 分钟`;
-  return `${cronScheduleText(t, value.expression)} · ${value.timezone}`;
+  return `${cronScheduleText(t, value.expression)} · ${value.timezone === 'Asia/Shanghai' ? '北京时间' : value.timezone}`;
 });
 const statuses = { running: '运行中', completed: '成功', failed: '失败', cancelled: '已取消' };
 function formatTime(value: string): string {
@@ -79,8 +79,8 @@ async function remove(): Promise<void> {
       <h3>名称</h3><p class="field">{{ task.title }}</p><h3>需求说明</h3><p class="field">{{ task.description }}</p>
       <template v-if="task.kind === 'widget'"><h3>已绑定小组件</h3><div class="bound-widget"><WorkWidgetView v-if="assetWidgetId" :widget-id="assetWidgetId" /><PresetWidgetFrame v-else-if="html && widgetId" board="generated" :widget="{ id: widgetId, title: task.title, html }" :refresh-token="0" /><p v-else>{{ widgetError }}</p><Button :disabled="!widgetId && !assetWidgetId" variant="ghost" @click="openWidget">{{ task.board_name }} · 打开组件</Button></div></template>
       <h3>近期运行</h3><div class="run-list"><p v-if="!task.runs.length">暂无运行记录</p><div v-for="run in task.runs" :key="run.id" class="run"><div><time>{{ formatTime(run.started_at) }}</time><span :class="run.delivery_error ? 'failed' : run.status">{{ run.delivery_error ? '结果投递失败' : statuses[run.status] }}</span><Button v-if="run.session_id" variant="ghost" size="sm" @click="openConversation(run.session_id)">查看会话</Button></div><p v-if="run.error || run.delivery_error" class="error">{{ run.error || run.delivery_error }}</p><p v-if="run.status === 'running'">如需工具权限确认，请打开执行会话处理。</p></div></div>
-      <p v-if="error" class="error" role="alert">{{ error }}</p>
-      <div class="detail-actions"><Button variant="ghost" @click="openConversation(task.source_session_id)">创建会话</Button><Button variant="primary" @click="edit">对话编辑</Button></div>
+      <p v-if="actionError" class="error" role="alert">{{ actionError }}</p>
+      <div class="detail-actions"><Button variant="ghost" @click="openConversation(task.source_session_id)">查看来源会话</Button><Button variant="primary" @click="edit">对话编辑</Button></div>
     </div>
   </Dialog>
 </template>

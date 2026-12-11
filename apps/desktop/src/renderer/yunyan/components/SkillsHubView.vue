@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isKhaAuthFailureText } from '../../api/khaErrors';
 import { computed, ref, watch } from 'vue';
 import CatalogResourceDetails from './CatalogResourceDetails.vue';
 import { useWorkMode } from '../composables/useWorkMode';
@@ -67,11 +68,11 @@ function categoryLabel(skill: HubSkillItem): string {
     <div class="catalog-scroll"><div class="catalog-content">
     <header class="hub-heading">
       <div class="heading-copy">
-        <div class="title-line"><h1>技能</h1><Badge variant="soft">KHA 官方技能</Badge></div>
+        <div class="title-line"><h1>技能</h1><Badge variant="soft">官方技能</Badge></div>
         <p>从深度研究到办公提效，让专业方法成为你的日常能力</p>
       </div>
       <div class="heading-actions">
-        <Badge :variant="connected ? 'success' : 'neutral'" dot>{{ connected ? 'KHA 已连接' : 'KHA 未连接' }}</Badge>
+        <Badge :variant="connected ? 'success' : 'neutral'" dot>{{ connected ? '云端已连接' : '云端未连接' }}</Badge>
         <Button variant="secondary" size="sm" icon="refresh" :loading="loading" :disabled="!configured" @click="emit('refresh')">刷新</Button>
       </div>
     </header>
@@ -84,12 +85,12 @@ function categoryLabel(skill: HubSkillItem): string {
     </div>
 
     <div v-if="error" class="hub-error" role="alert"><Icon name="microscope" size="sm" /><span>{{ error }}</span></div>
-    <div v-if="loading" class="hub-state" role="status"><Spinner size="lg" /><h2>正在加载技能</h2><p>正在获取 KHA 官方技能列表…</p></div>
+    <div v-if="loading" class="hub-state" role="status"><Spinner size="lg" /><h2>正在加载技能</h2><p>正在获取 官方技能列表…</p></div>
     <div v-else-if="!configured" class="hub-state">
-      <span class="state-icon"><Icon name="microscope" size="lg" /></span><h2>开启专业技能库</h2><p>配置 KHA 连接后，发现并使用云端官方技能。</p>
-      <Button variant="secondary" icon="settings" @click="emit('openSettings')">配置 KHA 连接</Button>
+      <span class="state-icon"><Icon name="microscope" size="lg" /></span><h2>开启专业技能库</h2><p>配置云端连接后，发现并使用云端官方技能。</p>
+      <Button variant="secondary" icon="settings" @click="emit('openSettings')">配置云端连接</Button>
     </div>
-    <div v-else-if="/KHA 401\b/.test(error)" class="hub-state"><h2>KHA 认证失败</h2><p>请检查 API Key 后重新加载。</p><Button variant="secondary" @click="emit('openSettings')">检查 KHA 配置</Button></div>
+    <div v-else-if="isKhaAuthFailureText(error)" class="hub-state"><h2>云端服务认证失败</h2><p>请检查 API Key 后重新加载。</p><Button variant="secondary" @click="emit('openSettings')">检查连接配置</Button></div>
     <div v-else-if="error" class="hub-state"><h2>技能列表加载失败</h2><p>请检查连接配置后重新刷新。</p><Button variant="secondary" @click="emit('refresh')">重新加载</Button></div>
     <template v-else-if="visibleSkills.length">
       <p class="result-count" role="status">{{ visibleSkills.length }} 项技能</p>

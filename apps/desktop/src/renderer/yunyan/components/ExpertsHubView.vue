@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { isKhaAuthFailureText } from '../../api/khaErrors';
 import { computed, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { Button, Dialog, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
@@ -69,8 +70,8 @@ watch(chat.configRevision, () => {
       <p v-if="loadError" class="hub-error" role="alert">{{ loadError }}</p>
       <p v-if="busy" class="busy-hint" role="status">当前对话正在处理，请结束后再开始专家对话。</p>
       <div v-if="chat.loadingAgents.value" class="hub-state" role="status"><Spinner size="lg" /><p>正在加载专家…</p></div>
-      <div v-else-if="!chat.apiKey.value" class="hub-state"><p>配置 KHA 连接后查看云端专家</p><Button variant="secondary" @click="emit('openSettings')">配置 KHA 连接</Button></div>
-      <div v-else-if="/KHA 401\b/.test(loadError)" class="hub-state"><p>KHA 认证失败，请检查连接配置。</p><Button variant="secondary" @click="emit('openSettings')">检查 KHA 配置</Button></div>
+      <div v-else-if="!chat.apiKey.value" class="hub-state"><p>配置云端连接后查看专家</p><Button variant="secondary" @click="emit('openSettings')">配置云端连接</Button></div>
+      <div v-else-if="isKhaAuthFailureText(loadError)" class="hub-state"><p>云端服务认证失败，请检查 API Key。</p><Button variant="secondary" @click="emit('openSettings')">检查连接配置</Button></div>
       <ul v-else-if="visibleAgents.length" class="expert-grid">
         <li v-for="agent in visibleAgents" :key="agent.id" class="expert-card">
           <div class="card-heading">

@@ -259,9 +259,8 @@ function handleSwitchToCloudPlugins(): void {
   setNavTab('plugins');
 }
 
-function handleLaunchKhaAgent(agentId: string, prompt?: string): void {
-  khaChat.startCatalogConversation(prompt ?? khaChat.draft.value, agentId);
-  setNavTab('chat');
+async function handleLaunchKhaAgent(agentId: string, prompt?: string): Promise<void> {
+  if (await khaChat.launchCatalogConversation(prompt ?? khaChat.draft.value, agentId)) setNavTab('chat');
 }
 
 onMounted(() => {
@@ -1573,6 +1572,7 @@ async function handleCreateDashboardTask(request: DashboardTaskRequest): Promise
   try {
     const result = await dashboardTasks.create(request);
     if (result) {
+      if (dashboards.promptDraft.value.trim() === request.prompt) dashboards.promptDraft.value = '';
       setNavTab('work');
       client.closeSessionAdmin();
       artifactsDrawerOpen.value = false;
@@ -2952,10 +2952,7 @@ function openPr(url: string): void {
       :connected="catalog.connected.value && !catalog.resourceErrors.value.Plugins"
       :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
-      @use-plugin-prompt="(prompt) => {
-        khaChat.startCatalogConversation(prompt);
-        setNavTab('chat');
-      }"
+      @use-plugin-prompt="(prompt) => khaChat.launchCatalogConversation(prompt).then((opened) => opened && setNavTab('chat'))"
       @open-settings="showSettings = true"
     />
     <ExpertsHubView
@@ -2973,10 +2970,7 @@ function openPr(url: string): void {
       :connected="catalog.connected.value && !catalog.resourceErrors.value.Skills"
       :configured="Boolean(khaChat.apiKey.value.trim())"
       @refresh="catalog.loadCatalog(true)"
-      @use-skill-prompt="(prompt) => {
-        khaChat.startCatalogConversation(prompt);
-        setNavTab('chat');
-      }"
+      @use-skill-prompt="(prompt) => khaChat.launchCatalogConversation(prompt).then((opened) => opened && setNavTab('chat'))"
       @open-settings="showSettings = true"
     />
     <ResearchDashboardView

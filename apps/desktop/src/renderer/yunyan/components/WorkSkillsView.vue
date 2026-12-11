@@ -62,7 +62,7 @@ onScopeDispose(() => request?.abort());
   <div class="work-skills-body">
     <section class="work-skills" aria-label="本地技能">
       <header class="skills-heading">
-        <div><h1>技能</h1><p>让 Kimi 掌握专业技能，对话中输入 / 即可调用</p></div>
+        <div><h1>技能</h1><p>让云研掌握专业技能，对话中输入 / 即可调用</p></div>
         <div class="skills-tools">
           <label class="skills-search"><Icon name="search" size="sm" /><input v-model="search" aria-label="搜索技能" placeholder="搜索技能" /></label>
           <IconButton label="重新加载技能" :disabled="loading || !scope" @click="refresh"><Icon name="refresh" size="sm" /></IconButton>

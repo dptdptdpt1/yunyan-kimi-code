@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, type EffectScope } from 'vue';
 import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent, type KhaTrigger, type KhaTriggerInput } from './khaClient';
-import { KhaError, khaErrorText, khaHttpError, retryKhaRateLimit } from './khaErrors';
+import { KhaError, isKhaAuthFailureText, khaErrorText, khaHttpError, retryKhaRateLimit } from './khaErrors';
 import { useKhaTasks } from '../yunyan/composables/useKhaTasks';
 import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
@@ -726,7 +726,7 @@ describe('KHA chat state', () => {
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     chat.sessions.value = [{ id: session.id, agentId: 'research', title: '历史', status: 'idle', updatedAt: '' }];
     await chat.selectSession(session.id);
-    expect(chat.error.value).toContain('无法加载云端会话历史：KHA 503');
+    expect(chat.error.value).toMatch(/^无法加载云端会话历史：云端服务暂时不可用.*KHA 503/);
     expect(chat.loadingHistory.value).toBe(false);
     expect(chat.messages.value).toEqual([]);
     await chat.selectSession(session.id);
@@ -1097,6 +1097,14 @@ describe('KHA rate limits and recovery', () => {
     expect(khaErrorText(quota)).not.toContain('限流');
   });
 
+  it.each([
+    [401, '云端服务认证失败', true], [403, '云端服务认证失败', true], [404, '云端资源不存在', false], [500, '云端服务暂时不可用', false],
+  ] as const)('explains HTTP %s in Chinese and keeps the raw reason', (status, hint, auth) => {
+    const text = khaErrorText(khaHttpError(new Response(null, { status }), JSON.stringify({ error: { message: 'upstream detail' } })));
+    expect(text).toMatch(new RegExp(`^${hint}.*原始原因：KHA ${status}: upstream detail$`));
+    expect(isKhaAuthFailureText(text)).toBe(auth);
+  });
+
   it.each([401, 503])('does not automatically retry HTTP %s', async (status) => {
     const operation = vi.fn(async () => { throw khaHttpError(new Response('failed', { status }), 'failed'); });
     await expect(retryKhaRateLimit(operation, new AbortController().signal, vi.fn())).rejects.toMatchObject({ details: { status } });
@@ -1241,7 +1249,8 @@ describe('KHA rate limits and recovery', () => {
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     await chat.sendMessage('research');
-    expect(chat.messages.value[1]?.error).toContain('无法加载产物');
+    expect(chat.messages.value[1]?.error).toBeUndefined();
+    expect(chat.artifactError.value).toContain('有产物加载失败');
     expect(chat.sessionStatus.value).toBe('completed');
     expect(chat.awaitingRecovery.value).toBe(false);
     expect(chat.recoveryLabel.value).toBe('');

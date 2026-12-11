@@ -58,19 +58,36 @@ export function isKhaRetryableRateLimit(reason: unknown): reason is KhaError {
   return reason instanceof KhaError && reason.details.status === 429 && !isKhaQuotaError(reason.details);
 }
 
+const RAW_REASON_LIMIT = 300;
+
+function withRawReason(hint: string, message: string): string {
+  const raw = message.length > RAW_REASON_LIMIT ? `${message.slice(0, RAW_REASON_LIMIT)}…` : message;
+  return `${hint}。原始原因：${raw}`;
+}
+
+export function isKhaAuthFailureText(text: string): boolean {
+  return /KHA 40[13]\b/.test(text);
+}
+
 export function khaErrorText(reason: unknown): string {
   const message = reason instanceof Error ? reason.message : String(reason);
   const details = reason instanceof KhaError ? reason.details : undefined;
   if (isKhaQuotaError(details)) {
-    return `KHA 账户额度已用尽或已被暂停，自动重试无法恢复。请到 Kimi 开放平台充值或调整预算，或在设置中更换可用的 KIMI_API_KEY 后重试。原始原因：${message}`;
+    return withRawReason('云端账户额度已用尽或已被暂停，自动重试无法恢复。请到 Kimi 开放平台充值或调整预算，或在设置中更换可用的 API Key 后重试', message);
   }
   const limited = details?.status === 429 || /rate.?limit/i.test(`${details?.errorType ?? ''} ${message}`);
   if (limited) {
-    const hint = details?.status === 429 ? 'KHA 请求过于频繁被限流，请求尚未被接受，请稍后重试'
-      : details?.kind === 'session' ? 'KHA 云端模型当前限流，请稍后点击「继续当前对话」'
-      : 'KHA 返回限流提示，请先确认会话状态';
-    return `${hint}。原始原因：${message}`;
+    const hint = details?.status === 429 ? '云端请求过于频繁被限流，请求尚未被接受，请稍后重试'
+      : details?.kind === 'session' ? '云端模型当前限流，请稍后点击「继续当前对话」'
+      : '云端返回限流提示，请先确认会话状态';
+    return withRawReason(hint, message);
   }
+  const status = details?.status;
+  if (status === 401 || status === 403) return withRawReason('云端服务认证失败，请在设置中检查 API Key 是否有效、是否有权限', message);
+  if (status === 404) return withRawReason('云端资源不存在或已被删除，请刷新后重试', message);
+  if (status !== undefined && status >= 500) return withRawReason('云端服务暂时不可用，请稍后重试', message);
+  if (status !== undefined && status >= 400) return withRawReason('云端拒绝了这次请求', message);
+  if (details?.kind === 'network') return withRawReason('无法连接云端服务，请检查网络或系统代理', message);
   return message;
 }
 

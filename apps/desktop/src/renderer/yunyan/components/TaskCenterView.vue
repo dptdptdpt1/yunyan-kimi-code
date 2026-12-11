@@ -20,7 +20,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{ cancel: [taskId: string]; inspect: [task: TaskItem]; createTaskPrompt: [prompt: string] }>();
 const category = ref<AppAutomation['kind']>(props.widgetPath ? 'widget' : 'conversation');
-const { tasks: automations, error, loading, supported, schedulerEnabled, refresh } = useAutomations();
+const { tasks: automations, error, actionError, loading, supported, schedulerEnabled, refresh } = useAutomations();
 const visible = computed(() => automations.value.filter(task => props.widgetPath ? task.kind === 'widget' && task.widget_path === props.widgetPath : task.kind === category.value));
 const isDark = useIsDark();
 function create(): void {
@@ -31,15 +31,16 @@ function create(): void {
 
 <template>
   <section class="task-center" aria-label="投研任务中心">
-    <header class="heading"><div><h1>{{ widgetPath ? '已关联任务' : '任务中心' }}</h1><p>{{ category === 'conversation' ? '让云研按计划自动执行任务，并把结果定时发到会话里。' : '让云研按计划自动执行任务，并把结果定时更新到看板上。' }}</p></div><Button variant="primary" size="sm" icon="plus" @click="create">会话创建</Button></header>
+    <header class="heading"><div><h1>{{ widgetPath ? '已关联任务' : '任务中心' }}</h1><p>{{ category === 'conversation' ? '让云研按计划自动执行任务，并把结果定时发到会话里。' : '让云研按计划自动执行任务，并把结果定时更新到看板上。' }}</p></div><Button variant="primary" size="sm" icon="plus" @click="create">新建任务</Button></header>
     <nav v-if="!widgetPath" class="categories" aria-label="任务分类"><button type="button" :aria-pressed="category === 'conversation'" @click="category = 'conversation'">对话任务</button><button type="button" :aria-pressed="category === 'widget'" @click="category = 'widget'">小组件任务</button><Button variant="ghost" size="sm" icon="refresh" :disabled="loading" @click="refresh">刷新</Button></nav>
-    <p v-if="error" role="alert" class="error">{{ error }}</p>
-    <p v-if="supported === false" class="error">当前本地服务未提供持久任务管理，请使用包含此功能的本地服务。</p>
-    <p v-if="!schedulerEnabled" class="error">本地服务已禁用定时任务。</p>
+    <p v-if="actionError" role="alert" class="error">{{ actionError }}</p>
+    <p v-if="error" role="alert" class="error">任务列表加载失败：{{ error }}</p>
+    <p v-if="supported === false" class="error">当前版本暂不支持定时任务，请升级云研桌面应用后再试。</p>
+    <p v-if="!schedulerEnabled" class="error">定时调度已关闭，任务暂时不会按计划自动执行。</p>
     <div v-if="visible.length" class="task-grid"><AutomationTaskCard v-for="task in visible" :key="task.id" :task="task" /></div>
     <p v-else-if="loading && supported === undefined" role="status">正在读取任务…</p>
-    <div v-else-if="!error && supported !== false" class="empty-state"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ widgetPath ? '此小组件暂无关联任务' : category === 'conversation' ? '暂无会话任务' : '暂无小组件任务' }}</h2><button type="button" @click="create">通过会话创建</button></div>
-    <p v-if="automations.length" class="schedule-note">任务保存在本机。本地服务需保持运行；关机期间错过的计划会在服务恢复后执行一次。工具需要确认时，请打开执行会话处理。</p>
+    <div v-else-if="!error && supported !== false" class="empty-state"><img :src="isDark ? emptyTasksDark : emptyTasks" width="120" height="120" alt="" /><h2>{{ widgetPath ? '此小组件暂无关联任务' : category === 'conversation' ? '暂无会话任务' : '暂无小组件任务' }}</h2><button type="button" @click="create">新建任务</button></div>
+    <p v-if="automations.length" class="schedule-note">任务保存在本机，需保持云研运行；关机期间错过的计划会在下次启动后补执行一次。工具需要确认时，请打开执行会话处理。</p>
     <details v-if="sessionId || (engineeringMode && tasks.length)" class="session-tasks"><summary>当前会话的临时任务{{ engineeringMode ? '与后台活动' : '' }}</summary><SessionTaskView :tasks="tasks" :engineering-mode="engineeringMode" :session-id="sessionId" :cancelling-ids="cancellingIds" @cancel="emit('cancel', $event)" @inspect="emit('inspect', $event)" @create-task-prompt="emit('createTaskPrompt', $event)" /></details>
   </section>
 </template>

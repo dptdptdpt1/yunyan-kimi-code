@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Button, Input, Switch } from '@moonshot-ai/app-ui';
-import { KHA_CONFIG_KEY } from '../../api/khaClient';
+import { KHA_CONFIG_KEY, createKhaClient } from '../../api/khaClient';
+import { khaErrorText } from '../../api/khaErrors';
 import { useKhaChat } from '../composables/useKhaChat';
 import { useKhaCatalog } from '../composables/useKhaCatalog';
 import { useWorkMode } from '../composables/useWorkMode';
 
 const { engineeringMode } = useWorkMode();
-const { baseUrl, apiKey, error, saveConfig, resetConfigToDefault } = useKhaChat();
+const { baseUrl, apiKey, error, saveConfig, resetConfigToDefault, confirmLeaveCurrentTurn } = useKhaChat();
 const catalog = useKhaCatalog();
 const draftBaseUrl = ref(baseUrl.value);
 const draftApiKey = ref(apiKey.value);
@@ -18,25 +19,39 @@ const connectionError = ref('');
 const defaultHint = computed(() => usingDefaults.value && Boolean(apiKey.value)
   && draftBaseUrl.value === baseUrl.value && draftApiKey.value === apiKey.value);
 
+async function applyConfig(reset: boolean): Promise<boolean | 'cancelled'> {
+  if (reset) {
+    if (!await confirmLeaveCurrentTurn({ keepDraft: true })) return 'cancelled';
+    return resetConfigToDefault();
+  }
+  const next = { baseUrl: draftBaseUrl.value.trim(), apiKey: draftApiKey.value.trim() };
+  if (!next.baseUrl) throw new Error('请填写 KHA Base URL');
+  if (!next.apiKey) throw new Error('请填写 KIMI_API_KEY');
+  if (next.baseUrl === baseUrl.value && next.apiKey === apiKey.value) return true;
+  await createKhaClient(next).listAgents();
+  if (!await confirmLeaveCurrentTurn({ keepDraft: true })) return 'cancelled';
+  return saveConfig(next);
+}
+
 async function testConnection(reset = false) {
   testing.value = true;
   tested.value = false;
   connectionError.value = '';
   try {
-    const saved = reset ? resetConfigToDefault()
-      : saveConfig({ baseUrl: draftBaseUrl.value, apiKey: draftApiKey.value });
+    const saved = await applyConfig(reset);
+    if (saved === 'cancelled') return;
     if (!saved) {
       connectionError.value = error.value;
       return;
     }
     draftBaseUrl.value = baseUrl.value;
     draftApiKey.value = apiKey.value;
-    usingDefaults.value = reset;
-    await catalog.loadCatalog();
+    usingDefaults.value = localStorage.getItem(KHA_CONFIG_KEY) === null;
+    await catalog.loadCatalog(true);
     connectionError.value = catalog.error.value;
     tested.value = catalog.connected.value && !connectionError.value;
   } catch (reason) {
-    connectionError.value = reason instanceof Error ? reason.message : String(reason);
+    connectionError.value = `连接测试未通过，配置未保存：${khaErrorText(reason)}`;
   } finally {
     testing.value = false;
   }
@@ -52,17 +67,17 @@ async function testConnection(reset = false) {
       </div>
       <Switch v-model="engineeringMode" label="工程模式（开发者视图）" />
     </div>
-    <form class="connection-settings" aria-label="KHA 云端连接配置" @submit.prevent="testConnection()">
-      <h3>KHA 云端连接配置</h3>
+    <form class="connection-settings" aria-label="云端服务连接" @submit.prevent="testConnection()">
+      <h3>云端服务连接</h3>
       <label>Base URL<Input v-model="draftBaseUrl" type="url" autocomplete="off" :disabled="testing" required /></label>
-      <label>KIMI_API_KEY<Input v-model="draftApiKey" type="password" autocomplete="off" :disabled="testing" /></label>
+      <label>API Key（KIMI_API_KEY）<Input v-model="draftApiKey" type="password" autocomplete="off" :disabled="testing" /></label>
       <p v-if="defaultHint" class="default-hint">已使用默认环境配置</p>
       <div class="connection-actions">
         <Button type="submit" size="sm" :loading="testing" :disabled="testing">保存并测试连接</Button>
         <Button variant="ghost" size="sm" :disabled="testing" @click="testConnection(true)">恢复默认</Button>
       </div>
       <p v-if="connectionError" class="connection-error" role="alert">{{ connectionError }}</p>
-      <p v-else-if="tested" class="connection-result" role="status">连接成功 · {{ catalog.agents.value.length }} 个 Agent · {{ catalog.plugins.value.length }} 个插件</p>
+      <p v-else-if="tested" class="connection-result" role="status">连接成功 · {{ catalog.agents.value.length }} 位专家 · {{ catalog.plugins.value.length }} 个插件</p>
     </form>
   </section>
 </template>

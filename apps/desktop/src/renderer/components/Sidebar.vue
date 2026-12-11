@@ -47,13 +47,15 @@ watch([appMode, khaChat.configRevision], ([mode]) => {
   if (mode === 'chat' && khaChat.apiKey.value) void khaChat.refreshSessions();
 }, { immediate: true });
 
-function createCloudSession() {
+async function createCloudSession() {
+  if (!await khaChat.confirmLeaveCurrentTurn()) return;
   khaChat.startNewSession();
   setNavTab('chat');
 }
 
-function selectCloudSession(id: string) {
-  khaChat.selectSession(id);
+async function selectCloudSession(id: string) {
+  if (!await khaChat.confirmLeaveCurrentTurn({ sessionId: id })) return;
+  void khaChat.selectSession(id);
   setNavTab('chat');
 }
 
