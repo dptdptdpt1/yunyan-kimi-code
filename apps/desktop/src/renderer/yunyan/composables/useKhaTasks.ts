@@ -83,15 +83,17 @@ export function useKhaTasks(config: () => KhaClientConfig, revision: () => numbe
 
   async function setState(task: KhaTrigger, action: 'pause' | 'unpause' | 'archive'): Promise<boolean> {
     const signal = controller.signal;
-    return mutate(async (api) => {
+    const changed = await mutate(async (api) => {
       await api.setTriggerState(task.id, action);
       if (signal.aborted) return;
       tasks.value = tasks.value.map((item) => item.id === task.id ? {
         ...item, status: action === 'pause' ? 'paused' : action === 'unpause' ? 'active' : 'archived',
         upcoming_runs_at: undefined, paused_reason: undefined,
       } : item);
-      notice.value = action === 'pause' ? '任务已暂停' : action === 'unpause' ? '任务已恢复，刷新可查看下次执行时间' : '任务已归档';
+      notice.value = action === 'pause' ? '任务已暂停' : action === 'unpause' ? '任务已恢复' : '任务已归档';
     });
+    if (changed && action === 'unpause') await refresh();
+    return changed;
   }
 
   async function run(task: KhaTrigger): Promise<boolean> {

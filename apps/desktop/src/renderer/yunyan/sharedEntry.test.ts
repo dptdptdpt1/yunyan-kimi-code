@@ -893,6 +893,26 @@ describe('shared research entry integration', () => {
     }
   });
 
+  it('warns on the Chat home when the account balance is used up and clears after a recheck', async () => {
+    vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+    vi.stubEnv('VITE_KHA_BASE_URL', 'https://api.moonshot.cn');
+    let available = 0;
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => {
+      const path = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url).pathname;
+      if (path.endsWith('/users/me/balance')) return Response.json({ code: 0, data: { available_balance: available, voucher_balance: 0, cash_balance: available } });
+      return Response.json({ items: path.endsWith('/agents') ? KHA_FEATURED_FINANCE_AGENTS : [] });
+    }));
+    useWorkMode().setAppMode('chat');
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    await vi.waitFor(() => expect(host.querySelector('.balance-banner span')?.textContent).toBe('账户可用余额为 ¥0.00，无法发起对话，请充值后再试。'));
+    available = 20;
+    [...host.querySelectorAll<HTMLButtonElement>('.balance-banner button')].find((button) => button.textContent?.trim() === '重新检查')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.balance-banner')).toBeNull());
+  });
+
   it('deletes a cloud conversation from its menu only after confirmation and polls only while one is running', async () => {
     vi.stubEnv('VITE_KHA_API_KEY', 'YOUR_API_KEY');
     vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
@@ -1301,12 +1321,20 @@ describe('shared research entry integration', () => {
       initial_events: [{ type: 'user.message', data: { content: [{ type: 'text', text: '汇总新闻' }] } }],
     };
     const realClient = khaApi.createKhaClient({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
-    const saveTrigger = vi.fn(async (input: khaApi.KhaTriggerInput) => ({ ...task, ...input }));
-    const setTriggerState = vi.fn().mockResolvedValue(undefined);
+    let stored: khaApi.KhaTrigger[] = [];
+    const saveTrigger = vi.fn(async (input: khaApi.KhaTriggerInput) => {
+      const saved = { ...task, ...input };
+      stored = [saved];
+      return saved;
+    });
+    const setTriggerState = vi.fn(async (_id: string, state: 'pause' | 'unpause' | 'archive') => {
+      const status = ({ pause: 'paused', unpause: 'active', archive: 'archived' } as const)[state];
+      stored = stored.map((item) => ({ ...item, status }));
+    });
     vi.spyOn(khaApi, 'createKhaClient').mockReturnValue({ ...realClient,
       listAgents: async () => [{ id: 'research', name: '研究专家' }],
       listEnvironments: async () => [{ id: 'environment-1', name: '云端环境' }],
-      listPlugins: async () => [], listSkills: async () => [], listTriggers: async () => [], saveTrigger, setTriggerState,
+      listPlugins: async () => [], listSkills: async () => [], listTriggers: async () => stored, saveTrigger, setTriggerState,
       listTriggerRuns: async () => [{ id: 'run-1', trigger_id: 'trigger-1', status: 'completed', session_id: 'cloud-session', created_at: '2026-01-01T00:00:00Z' }],
       listSessions: async () => [{ id: 'cloud-session', agent_id: 'research', status: 'idle' }],
       listSessionEvents: async () => ({ items: [{ type: 'agent.message', data: { content: [{ type: 'text', text: '任务结果' }] } }] }),

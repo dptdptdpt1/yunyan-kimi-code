@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { effectScope, nextTick, ref, type EffectScope } from 'vue';
-import { createKhaClient, createKhaSseParser, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent, type KhaTrigger, type KhaTriggerInput } from './khaClient';
+import { createKhaClient, createKhaSseParser, khaBalanceText, KHA_DEFAULT_ENVIRONMENT_ID, type KhaSseEvent, type KhaTrigger, type KhaTriggerInput } from './khaClient';
 import { KhaError, isKhaAuthFailureText, khaErrorText, khaHttpError, retryKhaRateLimit } from './khaErrors';
 import { useKhaTasks } from '../yunyan/composables/useKhaTasks';
 import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
@@ -1238,6 +1238,36 @@ describe('KHA rate limits and recovery', () => {
     expect(fetchImpl.mock.calls.filter(([url, init]) => requestUrl(url).endsWith('/events') && init?.method === 'POST')).toHaveLength(1);
   });
 
+  it('reads the account balance and formats it in the platform currency', async () => {
+    const { client, fetchImpl } = fixture();
+    fetchImpl.mockResolvedValueOnce(Response.json({ code: 0, data: { available_balance: 0, voucher_balance: 0, cash_balance: -1.5 }, scode: '0x0', status: true }));
+    expect(await client.getBalance()).toEqual({ available: 0, voucher: 0, cash: -1.5 });
+    expect(fetchImpl.mock.calls[0]![0]).toBe('https://example.test/v1/users/me/balance');
+    fetchImpl.mockResolvedValueOnce(Response.json({ code: 0, data: { available_balance: '12' } }));
+    await expect(client.getBalance()).rejects.toThrow('KHA 余额数据格式无效');
+    expect(khaBalanceText(49.58894, 'https://api.moonshot.cn')).toBe('¥49.59');
+    expect(khaBalanceText(3, 'https://api.moonshot.ai/')).toBe('$3.00');
+    expect(khaBalanceText(3, 'https://example.test')).toBe('3.00');
+  });
+
+  it('keeps the latest balance per connection and reports lookup failures', async () => {
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ code: 0, data: { available_balance: 0, voucher_balance: 0, cash_balance: 0 } }));
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.refreshBalance();
+    expect(chat.balance.value?.available).toBe(0);
+    expect(chat.balanceError.value).toBe('');
+    fetchImpl.mockResolvedValueOnce(new Response('denied', { status: 403 }));
+    await chat.refreshBalance();
+    expect(chat.balance.value).toBeUndefined();
+    expect(chat.balanceError.value).toMatch(/^余额查询失败：/);
+    await chat.refreshBalance();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'OTHER_API_KEY' });
+    expect(chat.balance.value).toBeUndefined();
+    expect(chat.balanceError.value).toBe('');
+  });
+
   it('renames and deletes cloud sessions through the documented session endpoints', async () => {
     const calls: { method: string; path: string; body: string }[] = [];
     const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
@@ -1490,6 +1520,20 @@ describe('KHA cloud scheduled tasks', () => {
     expect(fetchImpl).toHaveBeenCalledTimes(count);
     fetchImpl.mockResolvedValueOnce(new Response('not allowed', { status: 403 }));
     await expect(client.setTriggerState('trigger-1', 'pause')).rejects.toThrow('KHA 403');
+  });
+
+  it('reloads the task list after resuming so the next run time is shown', async () => {
+    const paused = { ...scheduledTask, status: 'paused', upcoming_runs_at: undefined };
+    const fetchImpl = vi.fn<typeof fetch>(async () => Response.json({ items: [paused] }));
+    const scope = effectScope(); scopes.push(scope);
+    const tasks = scope.run(() => useKhaTasks(() => ({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY', fetchImpl }), () => 0))!;
+    await vi.waitFor(() => expect(tasks.tasks.value).toHaveLength(1));
+    fetchImpl.mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(Response.json({ items: [{ ...scheduledTask, status: 'active', upcoming_runs_at: ['2026-12-12T00:00:00Z'] }] }));
+    expect(await tasks.setState(tasks.tasks.value[0]!, 'unpause')).toBe(true);
+    expect(tasks.tasks.value[0]!.upcoming_runs_at).toEqual(['2026-12-12T00:00:00Z']);
+    expect(tasks.notice.value).toBe('任务已恢复');
+    expect(tasks.loading.value).toBe(false);
   });
 
   it('keeps cloud task mutations and history isolated when the connection changes', async () => {

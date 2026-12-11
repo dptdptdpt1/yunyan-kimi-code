@@ -1,14 +1,14 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
 import { Button, Input, Switch } from '@moonshot-ai/app-ui';
-import { KHA_CONFIG_KEY, createKhaClient } from '../../api/khaClient';
+import { KHA_CONFIG_KEY, createKhaClient, khaBalanceText } from '../../api/khaClient';
 import { khaErrorText } from '../../api/khaErrors';
 import { useKhaChat } from '../composables/useKhaChat';
 import { useKhaCatalog } from '../composables/useKhaCatalog';
 import { useWorkMode } from '../composables/useWorkMode';
 
 const { engineeringMode } = useWorkMode();
-const { baseUrl, apiKey, error, saveConfig, resetConfigToDefault, confirmLeaveCurrentTurn } = useKhaChat();
+const { baseUrl, apiKey, error, balance, balanceError, refreshBalance, saveConfig, resetConfigToDefault, confirmLeaveCurrentTurn } = useKhaChat();
 const catalog = useKhaCatalog();
 const draftBaseUrl = ref(baseUrl.value);
 const draftApiKey = ref(apiKey.value);
@@ -16,6 +16,7 @@ const usingDefaults = ref(localStorage.getItem(KHA_CONFIG_KEY) === null);
 const testing = ref(false);
 const tested = ref(false);
 const connectionError = ref('');
+const balanceText = computed(() => balance.value ? ` · 可用余额 ${khaBalanceText(balance.value.available, baseUrl.value)}` : '');
 const defaultHint = computed(() => usingDefaults.value && Boolean(apiKey.value)
   && draftBaseUrl.value === baseUrl.value && draftApiKey.value === apiKey.value);
 
@@ -47,7 +48,7 @@ async function testConnection(reset = false) {
     draftBaseUrl.value = baseUrl.value;
     draftApiKey.value = apiKey.value;
     usingDefaults.value = localStorage.getItem(KHA_CONFIG_KEY) === null;
-    await catalog.loadCatalog(true);
+    await Promise.all([catalog.loadCatalog(true), refreshBalance()]);
     connectionError.value = catalog.error.value;
     tested.value = catalog.connected.value && !connectionError.value;
   } catch (reason) {
@@ -77,7 +78,11 @@ async function testConnection(reset = false) {
         <Button variant="ghost" size="sm" :disabled="testing" @click="testConnection(true)">恢复默认</Button>
       </div>
       <p v-if="connectionError" class="connection-error" role="alert">{{ connectionError }}</p>
-      <p v-else-if="tested" class="connection-result" role="status">连接成功 · {{ catalog.agents.value.length }} 位专家 · {{ catalog.plugins.value.length }} 个插件</p>
+      <template v-else-if="tested">
+        <p class="connection-result" role="status">连接成功 · {{ catalog.agents.value.length }} 位专家 · {{ catalog.plugins.value.length }} 个插件{{ balanceText }}</p>
+        <p v-if="balanceError" class="connection-error" role="alert">{{ balanceError }}</p>
+        <p v-else-if="balance && balance.available <= 0" class="connection-error" role="alert">账户余额不足，无法发起对话，请充值后再试。</p>
+      </template>
     </form>
   </section>
 </template>

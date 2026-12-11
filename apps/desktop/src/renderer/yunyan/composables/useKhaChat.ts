@@ -3,7 +3,7 @@ import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
-import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
+import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaBalance, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
 import { KhaError, isKhaRetryableRateLimit, khaErrorText as errorText, khaEventError, retryKhaRateLimit, waitForKhaRetry, type KhaErrorDetails, type KhaRetryWait } from '../../api/khaErrors';
 
 let singleton: ReturnType<typeof createKhaChat> | undefined;
@@ -119,6 +119,10 @@ function createKhaChat() {
   const artifactError = ref('');
   const loadingAgents = ref(false);
   const agentsError = ref('');
+  const balance = ref<KhaBalance>();
+  const balanceError = ref('');
+  const checkingBalance = ref(false);
+  let balanceController: AbortController | undefined;
   const sending = ref(false);
   const error = ref('');
   const retryWait = ref<KhaRetryWait>();
@@ -412,8 +416,34 @@ function createKhaChat() {
     selectedAgentId.value = agentId;
   }
 
+  async function refreshBalance(): Promise<void> {
+    balanceController?.abort();
+    const controller = new AbortController();
+    balanceController = controller;
+    checkingBalance.value = true;
+    balanceError.value = '';
+    try {
+      const result = await createKhaClient({ baseUrl: baseUrl.value, apiKey: apiKey.value, signal: controller.signal }).getBalance();
+      if (!controller.signal.aborted) balance.value = result;
+    } catch (reason) {
+      if (controller.signal.aborted) return;
+      balance.value = undefined;
+      balanceError.value = `余额查询失败：${errorText(reason)}`;
+    } finally {
+      if (balanceController === controller) {
+        checkingBalance.value = false;
+        balanceController = undefined;
+      }
+    }
+  }
+
   watch(configRevision, () => {
     agentsController?.abort();
+    balanceController?.abort();
+    balanceController = undefined;
+    checkingBalance.value = false;
+    balance.value = undefined;
+    balanceError.value = '';
     sessionsController?.abort();
     sessionsController = undefined;
     loadingSessions.value = false;
@@ -839,6 +869,7 @@ function createKhaChat() {
     abortStream();
     agentsController?.abort();
     sessionsController?.abort();
+    balanceController?.abort();
     sessionCache.clear();
     for (const objectUrl of objectUrls) URL.revokeObjectURL(objectUrl);
     objectUrls.clear();
@@ -848,6 +879,7 @@ function createKhaChat() {
     configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, renameSession, deleteSession, confirmLeaveCurrentTurn, launchCatalogConversation,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
+    balance, balanceError, checkingBalance, refreshBalance,
     loadingAgents, agentsError, sending, error, saveConfig, resetConfigToDefault, refreshAgents, selectAgent, startNewSession, startCatalogConversation, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   };
 }

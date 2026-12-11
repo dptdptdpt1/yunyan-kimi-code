@@ -36,11 +36,20 @@ it.each([
   request('/v1/triggers/trigger-1', { method: 'DELETE' }),
   new Request('app://other/__kha/v1/agents', { headers: { 'x-kimi-kha-proxy': '1' } }),
   request('/v1/models'),
+  request('/v1/users/me/balance', { method: 'POST' }),
+  request('/v1/users/me'),
   request('/https://untrusted.example'),
 ])('rejects foreign origins, preflights and unsupported paths', async (incoming) => {
   const fetchUpstream = vi.fn<typeof fetch>();
   expect((await handleKhaProxyRequest(incoming, fetchUpstream)).status).toBeGreaterThanOrEqual(400);
   expect(fetchUpstream).not.toHaveBeenCalled();
+});
+
+it('forwards the read-only account balance request', async () => {
+  const fetchUpstream = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ code: 0, data: { available_balance: 0 } }));
+  const response = await handleKhaProxyRequest(request('/v1/users/me/balance'), fetchUpstream);
+  expect(response.status).toBe(200);
+  expect(fetchUpstream).toHaveBeenCalledWith('https://api.moonshot.cn/v1/users/me/balance', expect.objectContaining({ method: 'GET', body: undefined }));
 });
 
 it('preserves POST bodies and upstream authentication failures', async () => {

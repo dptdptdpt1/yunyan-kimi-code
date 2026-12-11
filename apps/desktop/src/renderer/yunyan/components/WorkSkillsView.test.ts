@@ -155,3 +155,22 @@ it('adds selected skills from a GitHub source after the trust confirmation', asy
     vi.unstubAllGlobals();
   }
 });
+
+it('explains when the skills folder cannot be read instead of silently hiding removal', async () => {
+  skills.value = [{ name: 'report', description: '研报写作', path: '/Users/example/.kimi-code/skills/report/SKILL.md', source: 'user' }];
+  const desktop = {
+    getSkillsRoot: vi.fn(async () => { throw new Error("Error invoking remote method 'skills:root': Error: EACCES"); }),
+    inspectGithubSkills: vi.fn(),
+    installGithubSkills: vi.fn(),
+    removeSkill: vi.fn(),
+    openExternal: vi.fn(),
+  };
+  Object.assign(window, { kimiDesktop: desktop });
+  try {
+    await mount();
+    await settle();
+    expect(host.querySelector('[role="alert"]')?.textContent).toBe('无法读取技能目录，已添加的技能暂时不能删除：EACCES');
+  } finally {
+    Reflect.deleteProperty(window, 'kimiDesktop');
+  }
+});

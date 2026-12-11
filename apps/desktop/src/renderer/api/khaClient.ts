@@ -24,6 +24,20 @@ export interface KhaAgent {
   skills?: { skill_id: string; version?: string }[];
 }
 
+export interface KhaBalance {
+  available: number;
+  voucher: number;
+  cash: number;
+}
+
+export function khaBalanceText(amount: number, baseUrl: string): string {
+  const value = amount.toFixed(2);
+  const host = new URL(baseUrl.trim() || KHA_DEFAULT_BASE_URL).hostname;
+  if (host === 'api.moonshot.cn') return `¥${value}`;
+  if (host === 'api.moonshot.ai') return `$${value}`;
+  return value;
+}
+
 export interface KhaEnvironment {
   id: string;
   name: string;
@@ -477,6 +491,16 @@ export function createKhaClient(config: KhaClientConfig) {
         method: 'POST',
         body: JSON.stringify({ events: [{ type: 'user.message', data: { content: [{ type: 'text', text }] } }] }),
       });
+    },
+
+    async getBalance(): Promise<KhaBalance> {
+      const response = await request('/v1/users/me/balance');
+      const body: unknown = await response.json();
+      const data = isRecord(body) ? body.data : undefined;
+      if (!isRecord(data) || typeof data.available_balance !== 'number' || typeof data.voucher_balance !== 'number' || typeof data.cash_balance !== 'number') {
+        throw new Error('KHA 余额数据格式无效');
+      }
+      return { available: data.available_balance, voucher: data.voucher_balance, cash: data.cash_balance };
     },
 
     async updateSessionTitle(sessionId: string, title: string): Promise<void> {

@@ -10,12 +10,13 @@ export async function handleKhaProxyRequest(request: Request, fetchUpstream: (ur
   const isTriggerPatch = request.method === 'PATCH' && /^\/v1\/triggers\/[^/]+$/.test(path);
   const isSessionPatch = request.method === 'PATCH' && /^\/v1\/sessions\/[^/]+$/.test(path);
   const isSessionDelete = request.method === 'DELETE' && /^\/v1\/sessions\/[^/]+$/.test(path);
+  const isBalance = request.method === 'GET' && path === '/v1/users/me/balance';
   if (url.protocol !== 'app:' || url.host !== 'renderer' || request.headers.get('x-kimi-kha-proxy') !== '1'
     || (origin !== null && origin !== 'app://renderer')
     || (!['GET', 'POST'].includes(request.method) && !isTriggerPatch && !isSessionPatch && !isSessionDelete)) {
     return new Response('Forbidden KHA proxy request', { status: 403 });
   }
-  if (!url.pathname.startsWith(`${PROXY_PREFIX}/`) || !/^\/v1\/(agents|plugins|skills|environments|sessions|artifacts|triggers)(\/|$)/.test(path)) {
+  if (!url.pathname.startsWith(`${PROXY_PREFIX}/`) || (!isBalance && !/^\/v1\/(agents|plugins|skills|environments|sessions|artifacts|triggers)(\/|$)/.test(path))) {
     return new Response('Unknown KHA route', { status: 404 });
   }
   const headers = new Headers();

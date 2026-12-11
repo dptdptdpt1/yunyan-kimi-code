@@ -4,7 +4,7 @@ import { Markdown } from '@moonshot-ai/app-markdown';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { KimiCodeWordmark, KimiMascot, WorkingIndicator } from '@moonshot-ai/app-components';
 import { Button, Icon, IconButton, Select, Spinner, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
-import type { KhaArtifact } from '../../api/khaClient';
+import { khaBalanceText, type KhaArtifact } from '../../api/khaClient';
 import { isKhaAuthFailureText, isKhaQuotaError } from '../../api/khaErrors';
 import { useKhaChat, type KhaChatMessage } from '../composables/useKhaChat';
 import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
@@ -22,7 +22,7 @@ const emit = defineEmits<{
 }>();
 
 const {
-  configRevision, apiKey, selectedAgentId,
+  configRevision, baseUrl, apiKey, selectedAgentId, balance, checkingBalance, refreshBalance,
   messages, draft, artifacts, artifactError, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
@@ -51,6 +51,8 @@ const selectedAgent = computed({
 });
 const bannerError = computed(() => error.value && !messages.value.some((message) => message.error === error.value) ? error.value : '');
 const needsSettings = computed(() => !apiKey.value.trim() || isKhaAuthFailureText(error.value));
+const exhaustedBalanceText = computed(() => !needsSettings.value && balance.value !== undefined && balance.value.available <= 0
+  ? khaBalanceText(balance.value.available, baseUrl.value) : '');
 const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value && !awaitingRecovery.value);
 const composerPlaceholder = computed(() => {
   if (loadingHistory.value) return '正在加载会话历史…';
@@ -196,8 +198,17 @@ watch(messages, async () => {
 }, { deep: true, flush: 'post' });
 
 watch(configRevision, () => {
-  if (apiKey.value) void refreshAgents();
+  if (!apiKey.value) return;
+  void refreshAgents();
+  void refreshBalance();
 }, { immediate: true });
+
+watch(() => {
+  const last = messages.value.at(-1);
+  return last !== undefined && isQuotaMessage(last);
+}, (quota) => {
+  if (quota) void refreshBalance();
+});
 </script>
 
 <template>
@@ -278,6 +289,11 @@ watch(configRevision, () => {
       <Button v-if="!hasConversation && apiKey" variant="ghost" size="sm" :loading="loadingAgents" @click="refreshAgents">重新加载专家</Button>
     </div>
 
+    <div v-if="exhaustedBalanceText" class="error-banner balance-banner" role="alert">
+      <span>账户可用余额为 {{ exhaustedBalanceText }}，无法发起对话，请充值后再试。</span>
+      <Button variant="ghost" size="sm" :loading="checkingBalance" :disabled="checkingBalance" @click="refreshBalance">重新检查</Button>
+    </div>
+
     <form class="composer" @submit.prevent="submit">
       <Textarea
         ref="composerInput"
@@ -349,7 +365,7 @@ button:disabled { opacity: 0.5; cursor: default; }
 .chat-home { justify-content: safe center; overflow-y: auto; padding: 28px 0 60px; }
 .chat-home > * { flex-shrink: 0; }
 .chat-home .composer { width: min(768px, calc(100% - 40px)); margin: 0 auto; position: relative; z-index: 1; }
-.chat-home .connection-notice, .chat-home .error-banner { order: 1; width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
+.chat-home .connection-notice, .chat-home .error-banner, .chat-home .balance-banner { order: 1; width: min(768px, calc(100% - 40px)); box-sizing: border-box; margin: 12px auto 0; }
 .plugin-tray { box-sizing: border-box; display: flex; align-items: center; gap: 12px; width: min(728px, calc(100% - 80px)); min-height: 56px; margin: -8px auto 0; padding: 14px 16px 6px; border-radius: 0 0 28px 28px; background: var(--color-well); }
 .plugin-entry { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 999px; padding: 6px 4px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 24px; cursor: pointer; }
 .plugin-entry:hover { background: var(--color-hover); color: var(--color-text); }

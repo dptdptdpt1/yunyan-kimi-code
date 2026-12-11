@@ -146,6 +146,7 @@ async function removeSkill(skill: AppSkill): Promise<void> {
         <button v-for="source in sources" :key="source.key" type="button" :aria-pressed="category === source.key" @click="category = source.key">{{ source.label }}</button>
       </nav>
       <p v-if="error" class="skills-error" role="alert">{{ error }}</p>
+      <p v-if="installer.rootError.value" class="skills-error" role="alert">{{ installer.rootError.value }}</p>
       <p v-if="notice" class="skills-notice" role="status">{{ notice }}</p>
       <div v-if="loading" class="skills-empty" role="status"><Spinner size="sm" />正在加载技能…</div>
       <p v-else-if="!scope" class="skills-empty">选择项目或会话，查看可用技能</p>

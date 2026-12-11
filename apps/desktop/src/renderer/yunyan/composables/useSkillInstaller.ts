@@ -34,6 +34,7 @@ function message(reason: unknown): string {
 export function useSkillInstaller() {
   const available = bridge() !== undefined;
   const skillsRoot = ref('');
+  const rootError = ref('');
   const inspecting = ref(false);
   const installing = ref(false);
   const error = ref('');
@@ -41,7 +42,13 @@ export function useSkillInstaller() {
 
   async function loadRoot(): Promise<void> {
     const api = bridge();
-    if (api) skillsRoot.value = await api.getSkillsRoot();
+    if (!api) return;
+    rootError.value = '';
+    try {
+      skillsRoot.value = await api.getSkillsRoot();
+    } catch (reason) {
+      rootError.value = `无法读取技能目录，已添加的技能暂时不能删除：${message(reason)}`;
+    }
   }
 
   async function inspect(source: string): Promise<void> {
@@ -95,5 +102,5 @@ export function useSkillInstaller() {
     error.value = '';
   }
 
-  return { available, skillsRoot, inspecting, installing, error, inspection, loadRoot, inspect, install, remove, openMarket, reset };
+  return { available, skillsRoot, rootError, inspecting, installing, error, inspection, loadRoot, inspect, install, remove, openMarket, reset };
 }
