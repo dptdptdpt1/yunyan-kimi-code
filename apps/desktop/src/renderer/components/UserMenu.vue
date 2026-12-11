@@ -684,7 +684,7 @@ async function onLogout(): Promise<void> {
               <span>{{ t('account.loadingWorkspaces') }}</span>
             </div>
             <div v-else-if="workspacesError && overflowWorkspaces.length === 0" class="user-menu-ws-panel-state">
-              <Icon name="warning" size="md" />
+              <Icon name="alert-triangle" size="md" />
               <span>{{ t('account.loadWorkspacesFailed') }}</span>
               <Button variant="secondary" size="sm" :disabled="isSwitchingWorkspace" @click="void client.reloadManagedWorkspaces()">
                 {{ t('account.retryWorkspaces') }}

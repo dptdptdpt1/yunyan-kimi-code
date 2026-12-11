@@ -1,3 +1,6 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { ICONS, SIZE_PX, getIcon, iconSvg } from '../src/icons/icons';
 
@@ -34,6 +37,30 @@ describe('ICONS registry', () => {
     for (const name of ['mcp', 'plugin', 'skill'] as const) {
       expect(ICONS[name].svg).toContain('currentColor');
     }
+  });
+});
+
+describe('static Icon names in Vue templates', () => {
+  it('only reference registered icons', () => {
+    const root = fileURLToPath(new URL('../../..', import.meta.url));
+    const sourceDirs = [join(root, 'apps/desktop/src'), ...readdirSync(join(root, 'packages')).map((name) => join(root, 'packages', name, 'src'))];
+    const unknown: string[] = [];
+    for (const dir of sourceDirs) {
+      let files: string[];
+      try {
+        files = readdirSync(dir, { recursive: true, encoding: 'utf8' });
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') continue;
+        throw error;
+      }
+      for (const file of files.filter((name) => name.endsWith('.vue'))) {
+        const source = readFileSync(join(dir, file), 'utf8');
+        for (const [, name = ''] of source.matchAll(/<Icon\b[^>]*?\sname="([^"]+)"/g)) {
+          if (!Object.hasOwn(ICONS, name)) unknown.push(`${join(dir, file).slice(root.length)}: ${name}`);
+        }
+      }
+    }
+    expect(unknown).toEqual([]);
   });
 });
 
