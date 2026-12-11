@@ -52,6 +52,11 @@ const selectedAgent = computed({
 const bannerError = computed(() => error.value && !messages.value.some((message) => message.error === error.value) ? error.value : '');
 const needsSettings = computed(() => !apiKey.value.trim() || /KHA 401\b/.test(error.value));
 const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && !loadingHistory.value && !needsSettings.value && !awaitingRecovery.value);
+const composerPlaceholder = computed(() => {
+  if (loadingHistory.value) return '正在加载会话历史…';
+  if (awaitingRecovery.value) return `上一轮输出状态未确认，请先点击「${recoveryLabel.value}」`;
+  return hasConversation.value ? '继续追问…' : '输入研究问题，或选择下方金融专家…';
+});
 const toolLabels = { running: '执行中', done: '已完成', error: '失败 / 中断' };
 const copiedMessageId = ref('');
 const copyError = ref<{ id: string; message: string }>();
@@ -253,7 +258,7 @@ watch(configRevision, () => {
     <div v-else-if="bannerError" class="error-banner" role="alert">
       <span>{{ bannerError }}</span>
       <Button v-if="recoveryLabel && !messages.length" variant="ghost" size="sm" :disabled="sending || loadingHistory" @click="recoverLastTurn">{{ recoveryLabel }}</Button>
-      <Button v-if="!hasConversation && apiKey" variant="ghost" size="sm" :loading="loadingAgents" @click="refreshAgents">重新加载 Agents</Button>
+      <Button v-if="!hasConversation && apiKey" variant="ghost" size="sm" :loading="loadingAgents" @click="refreshAgents">重新加载专家</Button>
     </div>
 
     <form class="composer" @submit.prevent="submit">
@@ -264,7 +269,7 @@ watch(configRevision, () => {
         autosize
         :resize="false"
         aria-label="研究任务"
-        placeholder="输入研究问题，或选择下方金融专家…"
+        :placeholder="composerPlaceholder"
         @keydown="onKeydown"
         @compositionstart="handleCompositionStart"
         @compositionend="handleCompositionEnd"
@@ -275,7 +280,8 @@ watch(configRevision, () => {
           v-model="selectedAgent"
           class="agent-select"
           :options="agentOptions"
-          :disabled="sending"
+          :disabled="sending || hasConversation"
+          :title="hasConversation ? '专家在会话创建后固定，新建会话可切换' : undefined"
           :placeholder="loadingAgents ? '加载专家…' : '选择金融专家'"
           aria-label="选择云端 Agent"
           size="sm"

@@ -37,7 +37,7 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import { sessionViewsStore, sessionsStore, workspacesStore } from '@moonshot-ai/app-client/stores';
 import { track } from '@moonshot-ai/app-client/contracts';
 import type { SessionCreatedSource } from '../../shared/track-events';
-import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl } from '@moonshot-ai/app-ui';
+import { Icon, IconButton, Kbd, Menu, MenuItem, Pill, SegmentedControl, Spinner } from '@moonshot-ai/app-ui';
 
 const { t } = useI18n();
 const { appMode, setAppMode, engineeringMode, navTab, setNavTab } = useWorkMode();
@@ -531,7 +531,7 @@ function onLogoClick(): void {
           :aria-current="khaChat.sessionId.value === session.id ? 'page' : undefined"
           :title="session.title"
           @click="selectCloudSession(session.id)"
-        >{{ session.title }}</button>
+        ><span class="cloud-session-title">{{ session.title }}</span><Spinner v-if="session.status === 'running' || (khaChat.sending.value && khaChat.sessionId.value === session.id)" size="sm" label="运行中" /></button>
         <p v-if="!khaChat.sessions.value.length && !khaChat.sessionsError.value" class="cloud-sessions-empty">{{ khaChat.loadingSessions.value ? '正在加载对话…' : '暂无云端对话' }}</p>
         <p v-else-if="cloudSearchQuery.trim() && !visibleCloudSessions.length && !khaChat.sessionsError.value && !khaChat.loadingSessions.value" class="cloud-sessions-empty">没有匹配的对话</p>
       </section>
@@ -610,8 +610,10 @@ function onLogoClick(): void {
 .cloud-sessions { flex: 1; min-height: 0; overflow-y: auto; padding: 12px; }
 .cloud-sessions-heading { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; color: var(--color-text-faint); font-size: 11px; }
 .cloud-sessions-heading button { display: grid; place-items: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
-.cloud-session { display: block; width: 100%; padding: 7px 9px; overflow: hidden; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); font: inherit; font-size: 12px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.cloud-session { display: flex; align-items: center; gap: 6px; width: 100%; padding: 7px 9px; overflow: hidden; border: 0; border-radius: 7px; background: transparent; color: var(--color-text); font: inherit; font-size: 12px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .cloud-session:hover, .cloud-session[aria-current='page'] { background: var(--color-hover); }
+.cloud-session-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.cloud-session :deep(.ui-spinner) { flex: none; color: var(--color-text-faint); }
 .cloud-sessions-empty, .cloud-sessions-error { font-size: 11px; color: var(--color-text-faint); overflow-wrap: anywhere; }
 .cloud-sessions-error { color: var(--color-danger); }
 .cloud-search { box-sizing: border-box; width: 100%; margin-bottom: 8px; padding: 8px; border: 1px solid var(--color-line); border-radius: 8px; background: var(--color-surface); color: var(--color-text); font: inherit; font-size: 14px; }

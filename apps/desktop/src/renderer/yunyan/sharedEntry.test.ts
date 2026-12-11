@@ -444,6 +444,7 @@ describe('shared research entry integration', () => {
     app.mount(host);
     expect(host.querySelector('.thinking summary')?.textContent).toBe('思考中…');
     expect(host.querySelector('.turn-activity')?.textContent).toContain('思考中…');
+    expect(host.querySelector<HTMLButtonElement>('button.agent-select')?.disabled).toBe(true);
     expect(host.querySelector('.message-actions')).toBeNull();
     chat.messages.value[0]!.toolCalls.push({ name: 'search', status: 'running' });
     await nextTick();
@@ -923,6 +924,8 @@ describe('shared research entry integration', () => {
     useKhaChat().draft.value = '继续研究';
     await nextTick();
     expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLTextAreaElement>('.composer textarea')?.placeholder).toBe('正在加载会话历史…');
+    expect(host.querySelector<HTMLButtonElement>('button.agent-select')?.disabled).toBe(true);
     resolveHistory(Response.json({ items: [
       { id: 'sevt-user', type: 'user.message', data: { content: [{ type: 'text', text: '历史研究问题' }] } },
       { id: 'sevt-thinking', type: 'agent.thinking', data: { thinking: '核对历史来源' } },
