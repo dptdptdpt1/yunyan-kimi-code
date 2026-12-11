@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { parse, stringify } from 'yaml';
-import { MIRROR_CHANNEL, checkMirrorTransfer, prepareMirror, publishMirror, verifyMirrorConnection } from './mirror-yunyan-release.mjs';
+import { MIRROR_CHANNEL, VERIFY_ATTEMPTS, checkMirrorTransfer, prepareMirror, publishMirror, verifyMirrorConnection } from './mirror-yunyan-release.mjs';
 
 const commit = 'a'.repeat(40);
 const hash = (data, algorithm, encoding) => createHash(algorithm).update(data).digest(encoding);
@@ -44,8 +44,9 @@ async function fixture(t) {
   return { directory, release, contents };
 }
 
-function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, existingAsset, wrongCommit, transferCheck } = {}) {
+function transport({ failUpload, corruptDownload, flakyDownload, oldVersion, windowsVersion, existingAsset, wrongCommit, transferCheck } = {}) {
   const calls = [];
+  let flakyFailures = flakyDownload?.failures ?? 0;
   const uploaded = new Map();
   const json = (data) => Response.json(data);
   const request = async (input, options = {}) => {
@@ -95,6 +96,10 @@ function transport({ failUpload, corruptDownload, oldVersion, windowsVersion, ex
       return new Response(stringify({ version: windowsVersion }));
     }
     if (key.endsWith(corruptDownload ?? '\0')) return new Response('corrupted');
+    if (flakyDownload && key.endsWith(flakyDownload.name) && flakyFailures > 0) {
+      flakyFailures -= 1;
+      throw new TypeError('fetch failed', { cause: { code: 'ETIMEDOUT' } });
+    }
     const body = uploaded.get(key);
     return body ? new Response(body) : new Response(null, { status: 404 });
   };
@@ -152,6 +157,28 @@ await test('does not update the channel when uploading or anonymous integrity ve
     await assert.rejects(publishMirror(plan, { token: 'test-token', commit, request: remote.request }));
     assert.ok(!remote.calls.some((call) => call.method === 'DELETE' || call.method === 'PATCH' || (call.method === 'PUT' && call.path.includes(MIRROR_CHANNEL))));
   }
+});
+
+await test('retries transient verification failures but not integrity mismatches', async (t) => {
+  const source = await fixture(t);
+  const plan = await prepareMirror(source.release, source.directory);
+  const name = plan.assets[0].name;
+  const downloads = (remote) => remote.calls.filter((call) => call.method === 'GET' && call.path.endsWith(`/download/v1.6.0/${name}`)).length;
+  const logs = [];
+  const flaky = transport({ flakyDownload: { name, failures: VERIFY_ATTEMPTS - 1 } });
+  await publishMirror(plan, { token: 'test-token', commit, request: flaky.request, report: (line) => logs.push(line) });
+  assert.equal(downloads(flaky), VERIFY_ATTEMPTS);
+  assert.ok(logs.some((line) => line.startsWith(`Retrying v1.6.0/${name} verification after:`)));
+  assert.equal(flaky.calls.at(-1).method, 'PATCH');
+
+  const exhausted = transport({ flakyDownload: { name, failures: VERIFY_ATTEMPTS } });
+  await assert.rejects(publishMirror(plan, { token: 'test-token', commit, request: exhausted.request, report: () => {} }), /fetch failed/);
+  assert.equal(downloads(exhausted), VERIFY_ATTEMPTS);
+  assert.ok(!exhausted.calls.some((call) => call.method === 'PATCH' || (call.method === 'PUT' && call.path.includes(MIRROR_CHANNEL))));
+
+  const corrupt = transport({ corruptDownload: name });
+  await assert.rejects(publishMirror(plan, { token: 'test-token', commit, request: corrupt.request, report: () => {} }), /integrity check failed/);
+  assert.equal(downloads(corrupt), 1);
 });
 
 await test('refuses mirror rollback before writing and can resume an interrupted release', async (t) => {

@@ -107,6 +107,11 @@ export async function verifyMirrorConnection({ token, request = fetch }) {
   return { repository: repository.full_name, releases: releases.length };
 }
 
+export const TRANSFER_TIMEOUT_MS = 30 * 60_000;
+export const VERIFY_ATTEMPTS = 3;
+
+class MirrorIntegrityError extends Error {}
+
 async function measureTransfer(label, size, operation, report) {
   const started = Date.now();
   const elapsed = () => ((Date.now() - started) / 1000).toFixed(1);
@@ -134,22 +139,34 @@ function mirrorTransfers(api, request, report) {
     await measureTransfer(`Upload ${tag}/${name}`, body.size ?? body.length, async () => {
       const response = await request(url, {
         method: 'PUT', redirect: 'error', headers: target.headers, body,
-        signal: AbortSignal.timeout(20 * 60_000),
+        signal: AbortSignal.timeout(TRANSFER_TIMEOUT_MS),
       });
       if (!response.ok) throw new Error(`GitCode upload ${name}: HTTP ${response.status}`);
     }, report);
   }
-  async function verify(tag, asset) {
-    await measureTransfer(`Verify ${tag}/${asset.name}`, asset.size, async () => {
+  async function verifyOnce(tag, asset, attempt) {
+    const label = `Verify ${tag}/${asset.name}${attempt > 1 ? ` (attempt ${attempt}/${VERIFY_ATTEMPTS})` : ''}`;
+    await measureTransfer(label, asset.size, async () => {
       const response = await request(`${DOWNLOAD_BASE}${encodeURIComponent(tag)}/${encodeURIComponent(asset.name)}`, {
-        signal: AbortSignal.timeout(20 * 60_000),
+        signal: AbortSignal.timeout(TRANSFER_TIMEOUT_MS),
       });
       if (!response.ok || !response.body) throw new Error(`Mirror download ${asset.name}: HTTP ${response.status}`);
       const actual = await checksum(response.body, 'sha256');
       if (actual.digest !== asset.digest || actual.size !== asset.size) {
-        throw new Error(`Mirror download integrity check failed: ${asset.name}`);
+        throw new MirrorIntegrityError(`Mirror download integrity check failed: ${asset.name}`);
       }
     }, report);
+  }
+  async function verify(tag, asset) {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        await verifyOnce(tag, asset, attempt);
+        return;
+      } catch (error) {
+        if (error.cause instanceof MirrorIntegrityError || attempt >= VERIFY_ATTEMPTS) throw error;
+        report(`Retrying ${tag}/${asset.name} verification after: ${error.message}`);
+      }
+    }
   }
   return { upload, verify };
 }
