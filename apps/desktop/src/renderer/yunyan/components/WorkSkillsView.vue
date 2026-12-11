@@ -6,7 +6,7 @@ import { modelsStore } from '@moonshot-ai/app-client/stores';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
 import { Markdown } from '@moonshot-ai/app-markdown';
-import { Button, Dialog, Icon, IconButton, Input, Spinner } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Icon, IconButton, Input, Select, Spinner } from '@moonshot-ai/app-ui';
 import { SKILL_MARKET_URL, SKILL_SOURCES, useSkillInstaller, type FoundSkill } from '../composables/useSkillInstaller';
 
 defineEmits<{ openFile: [path: string] }>();
@@ -85,6 +85,8 @@ onMounted(() => { void installer.loadRoot(); });
 defineExpose({ openDiscover });
 
 const activeCatalog = computed(() => installer.catalogs[activeSource.value]);
+const sourceOptions = computed(() => installer.sources.value.map((source) => ({ value: source.key, label: source.label })));
+const manageOpen = ref(false);
 const activeLabel = computed(() => installer.sources.value.find((source) => source.key === activeSource.value)?.label ?? activeSource.value);
 const discoveredSkills = computed(() => {
   const query = search.value.trim().toLocaleLowerCase();
@@ -123,6 +125,12 @@ async function selectSource(key: string, force = false): Promise<void> {
   await installer.browse(key, force);
 }
 
+function openManage(): void {
+  sourceError.value = '';
+  newSource.value = '';
+  manageOpen.value = true;
+}
+
 async function addSource(): Promise<void> {
   if (!newSource.value.trim() || addingSource.value) return;
   addingSource.value = true;
@@ -130,6 +138,7 @@ async function addSource(): Promise<void> {
   try {
     const key = await installer.addSource(newSource.value);
     newSource.value = '';
+    manageOpen.value = false;
     await selectSource(key);
   } catch (reason) {
     sourceError.value = reason instanceof Error ? reason.message : String(reason);
@@ -245,38 +254,42 @@ async function removeSkill(skill: AppSkill): Promise<void> {
         <template #foot><Button v-if="isUserInstalled(selected)" variant="ghost" class="skill-remove" @click="removeSkill(selected)">删除技能</Button><Button variant="secondary" @click="selected = undefined">关闭</Button><Button v-if="!selected.path.startsWith('builtin://')" @click="$emit('openFile', selected.path)">查看源文件</Button></template>
       </Dialog>
       </template>
-      <div v-else class="discover">
-        <aside class="discover-sources" aria-label="技能源">
-          <div v-for="source in installer.sources.value" :key="source.key" class="discover-source-row">
-            <button type="button" class="discover-source" :aria-pressed="activeSource === source.key" :title="source.key" @click="selectSource(source.key)">
-              {{ source.label }}
-            </button>
-            <IconButton v-if="!source.builtin" size="xs" class="discover-source-remove" :label="`移除技能源 ${source.key}`" @click="removeSource(source.key)"><Icon name="close" size="sm" /></IconButton>
-          </div>
+      <div v-else class="discover" :aria-busy="activeCatalog?.loading">
+        <div class="discover-toolbar">
+          <span class="discover-toolbar-label">来源</span>
+          <Select class="discover-select" size="sm" :model-value="activeSource" :options="sourceOptions" aria-label="技能源" @update:model-value="selectSource" />
+          <Button class="discover-manage" size="xs" variant="ghost" @click="openManage">管理来源</Button>
+        </div>
+        <div v-if="!activeCatalog || activeCatalog.loading" class="skills-empty" role="status"><Spinner size="sm" />正在读取技能列表…</div>
+        <div v-else-if="activeCatalog.error" class="skills-empty discover-error" role="alert"><span>{{ activeCatalog.error }}</span><Button size="sm" variant="secondary" @click="selectSource(activeSource, true)">重试</Button></div>
+        <div v-else-if="discoveredSkills.length" class="skills-grid">
+          <button v-for="skill in discoveredSkills" :key="skill.dir" class="skill-card" type="button" @click="openPreview(skill)">
+            <span class="skill-icon"><Icon name="skill" /></span>
+            <span class="skill-info"><strong>{{ skill.name }}</strong><span>{{ skill.description || skill.dir }}</span></span>
+            <span v-if="skill.installed" class="skill-installed">已添加</span>
+            <Icon v-else name="chevron-right" size="sm" />
+          </button>
+        </div>
+        <p v-else class="skills-empty">没有找到相关技能</p>
+      </div>
+      <Dialog v-if="manageOpen" :open="true" title="管理技能来源" size="sm" initial-focus="input" :close-on-overlay="!addingSource" :close-on-esc="!addingSource" @close="manageOpen = false">
+        <div class="manage-sources">
+          <ul class="manage-list" aria-label="技能来源">
+            <li v-for="source in installer.sources.value" :key="source.key">
+              <span class="manage-name" :title="source.key">{{ source.label }}</span>
+              <span v-if="source.builtin" class="manage-tag">内置</span>
+              <Button v-else size="xs" variant="ghost" :aria-label="`移除技能源 ${source.key}`" @click="removeSource(source.key)">移除</Button>
+            </li>
+          </ul>
           <form class="discover-add" @submit.prevent="addSource">
             <Input v-model="newSource" size="sm" :disabled="addingSource" placeholder="owner/repo 或 GitHub 链接" aria-label="添加技能源" />
-            <Button type="submit" size="xs" variant="ghost" :loading="addingSource" :disabled="!newSource.trim()">添加技能源</Button>
+            <Button type="submit" size="sm" variant="secondary" :loading="addingSource" :disabled="!newSource.trim()">添加</Button>
           </form>
           <p v-if="sourceError" class="skills-error" role="alert">{{ sourceError }}</p>
           <p v-if="installer.storageError.value" class="skills-error" role="alert">{{ installer.storageError.value }}</p>
           <button type="button" class="discover-market" @click="installer.openExternal(SKILL_MARKET_URL)">在 skills.sh 找更多技能源<Icon name="external-link" size="sm" /></button>
-        </aside>
-        <div class="discover-main" :aria-busy="activeCatalog?.loading">
-          <div class="discover-heading"><h2>{{ activeLabel }}</h2><span v-if="activeCatalog?.inspection" class="discover-via">{{ activeCatalog.inspection.via === 'jsdelivr' ? '通过国内镜像 jsDelivr 获取' : '从 GitHub 获取' }}</span></div>
-          <div v-if="!activeCatalog || activeCatalog.loading" class="skills-empty" role="status"><Spinner size="sm" />正在读取技能列表…</div>
-          <div v-else-if="activeCatalog.error" class="skills-empty discover-error" role="alert"><span>{{ activeCatalog.error }}</span><Button size="sm" variant="secondary" @click="selectSource(activeSource, true)">重试</Button></div>
-          <div v-else-if="discoveredSkills.length" class="skills-grid">
-            <button v-for="skill in discoveredSkills" :key="skill.dir" class="skill-card" type="button" @click="openPreview(skill)">
-              <span class="skill-icon"><Icon name="skill" /></span>
-              <span class="skill-info"><strong>{{ skill.name }}</strong><span>{{ skill.description || skill.dir }}</span></span>
-              <span v-if="skill.installed" class="skill-installed">已添加</span>
-              <Icon v-else name="chevron-right" size="sm" />
-            </button>
-          </div>
-          <p v-else class="skills-empty">没有找到相关技能</p>
-          <p class="skill-add-hint">优先通过国内镜像 jsDelivr 下载并逐个校验文件，失败时改从 GitHub 下载。</p>
         </div>
-      </div>
+      </Dialog>
       <Dialog v-if="preview" :open="true" :title="preview.name" size="lg" @close="preview = undefined">
         <div class="skill-preview">
           <p v-if="preview.description" class="skill-preview-desc">{{ preview.description }}</p>
@@ -327,25 +340,21 @@ h1 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
 .skill-detail dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 8px 16px; }
 .skill-detail dt { color: var(--color-text-muted); }
 .skill-detail dd { margin: 0; }
-.skill-add-hint { margin: 16px 0 0; color: var(--color-text-faint); font-size: 12px; }
 .skills-views { display: inline-flex; gap: 2px; margin-bottom: 20px; padding: 2px; border-radius: 10px; background: var(--color-well); }
 .skills-views button { height: 30px; padding: 0 14px; border: 0; border-radius: 8px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 13px; cursor: pointer; }
 .skills-views button[aria-pressed="true"] { background: var(--color-surface-raised, var(--color-surface)); color: var(--color-text); box-shadow: 0 1px 2px rgb(0 0 0 / 8%); }
-.discover { display: grid; grid-template-columns: 168px minmax(0, 1fr); gap: 28px; align-items: start; }
-.discover-sources { display: flex; flex-direction: column; gap: 2px; position: sticky; top: 0; padding-top: 2px; }
-.discover-source-row { position: relative; }
-.discover-source { display: block; width: 100%; padding: 5px 8px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-faint); font: inherit; font-size: 13px; line-height: 20px; text-align: left; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
-.discover-source:hover { color: var(--color-text-muted); }
-.discover-source[aria-pressed="true"] { color: var(--color-text); font-weight: 500; }
-.discover-source-row:has(.discover-source-remove) .discover-source { padding-right: 32px; }
-.discover-source-remove { position: absolute; top: 50%; right: 6px; transform: translateY(-50%); opacity: 0; }
-.discover-source-row:hover .discover-source-remove, .discover-source-row:focus-within .discover-source-remove { opacity: 1; }
-.discover-add { display: flex; flex-direction: column; gap: 6px; margin-top: 14px; padding-top: 14px; border-top: .5px solid var(--color-line); }
-.discover-market { display: inline-flex; align-items: center; gap: 4px; margin-top: 6px; padding: 0 8px; border: 0; background: transparent; color: var(--color-text-faint); font: inherit; font-size: 12px; cursor: pointer; }
+.discover-toolbar { display: flex; align-items: center; gap: 8px; margin-bottom: 16px; color: var(--color-text-faint); font-size: 13px; }
+.discover-select { width: 200px; }
+.discover-manage { margin-left: auto; color: var(--color-text-faint); }
+.manage-sources { display: flex; flex-direction: column; gap: 12px; }
+.manage-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.manage-list li { display: flex; align-items: center; gap: 8px; min-height: 32px; font-size: 14px; }
+.manage-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-tag { color: var(--color-text-faint); font-size: 12px; }
+.discover-add { display: flex; gap: 8px; }
+.discover-add > :first-child { flex: 1; min-width: 0; }
+.discover-market { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; padding: 0; border: 0; background: transparent; color: var(--color-text-faint); font: inherit; font-size: 12px; cursor: pointer; }
 .discover-market:hover { color: var(--color-text-muted); }
-.discover-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
-.discover-heading h2 { margin: 0; font-size: 16px; font-weight: 500; }
-.discover-via { color: var(--color-text-faint); font-size: 12px; }
 .discover-error { flex-direction: column; color: var(--color-danger); text-align: center; overflow-wrap: anywhere; }
 .skill-installed { flex: none; padding: 2px 8px; border-radius: 999px; background: var(--color-well); color: var(--color-text-faint); font-size: 12px; }
 .skill-preview { display: flex; flex-direction: column; gap: 12px; font-size: 14px; line-height: 1.6; overflow-wrap: anywhere; }
@@ -355,5 +364,5 @@ h1 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
 .skill-preview-files summary { color: var(--color-text-muted); font-size: 13px; cursor: pointer; }
 .skill-preview-files ul { max-height: 160px; margin: 8px 0 0; padding-left: 18px; overflow: auto; color: var(--color-text-faint); font-family: var(--font-mono, monospace); font-size: 12px; }
 .skill-preview-source { margin-right: auto; }
-@container (max-width: 720px) { .work-skills-body { padding: 32px 16px; } .skills-heading { flex-wrap: wrap; } .skills-grid { grid-template-columns: minmax(0, 1fr); } .discover { grid-template-columns: minmax(0, 1fr); } .discover-sources { position: static; } }
+@container (max-width: 720px) { .work-skills-body { padding: 32px 16px; } .skills-heading { flex-wrap: wrap; } .skills-grid { grid-template-columns: minmax(0, 1fr); } }
 </style>

@@ -162,7 +162,7 @@ it('browses a skill source, previews a skill and adds it after trusting the sour
     [...host.querySelectorAll<HTMLButtonElement>('.skills-views button')].find((item) => item.textContent === '发现')!.click();
     await settle();
     expect(desktop.inspectGithubSkills).toHaveBeenCalledWith('laolaoshiren/claude-code-skills-zh');
-    expect(host.querySelector('.discover-via')?.textContent).toBe('通过国内镜像 jsDelivr 获取');
+    expect(host.querySelector('.discover-select .ui-select__value-text')?.textContent).toBe('中文技能精选');
     const cards = [...host.querySelectorAll<HTMLButtonElement>('.discover .skill-card')];
     expect(cards.map((card) => card.querySelector('.skill-installed')?.textContent ?? '')).toEqual(['', '已添加']);
     cards[0]!.click();
@@ -208,21 +208,24 @@ it('adds and remembers a custom skill source only after it can be read', async (
     await mount();
     [...host.querySelectorAll<HTMLButtonElement>('.skills-views button')].find((item) => item.textContent === '发现')!.click();
     await settle();
-    const input = host.querySelector<HTMLInputElement>('[aria-label="添加技能源"]')!;
+    [...host.querySelectorAll<HTMLButtonElement>('button')].find((item) => item.textContent?.trim() === '管理来源')!.click();
+    await settle();
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
     const submit = async (value: string) => {
+      const input = dialog()!.querySelector<HTMLInputElement>('[aria-label="添加技能源"]')!;
       input.value = value;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await settle();
-      host.querySelector<HTMLFormElement>('.discover-add')!.dispatchEvent(new Event('submit', { cancelable: true }));
+      dialog()!.querySelector<HTMLFormElement>('.discover-add')!.dispatchEvent(new Event('submit', { cancelable: true }));
       await settle();
     };
     await submit('acme/missing');
-    expect(host.querySelector('.discover-sources [role="alert"]')?.textContent).toBe('无法下载 acme/missing');
+    expect(dialog()!.querySelector('[role="alert"]')?.textContent).toBe('无法下载 acme/missing');
     expect(localStorage.getItem('yunyan.skillSources')).toBeNull();
     await submit('acme/skills');
+    expect(dialog()).toBeNull();
     expect(JSON.parse(localStorage.getItem('yunyan.skillSources')!)).toEqual(['acme/skills']);
-    expect(host.querySelector('.discover-source[aria-pressed="true"]')?.textContent).toBe('acme/skills');
-    expect(host.querySelector('.discover-via')?.textContent).toBe('从 GitHub 获取');
+    expect(host.querySelector('.discover-select .ui-select__value-text')?.textContent).toBe('acme/skills');
     expect(host.querySelectorAll('.discover .skill-card')).toHaveLength(1);
   } finally {
     Reflect.deleteProperty(window, 'kimiDesktop');
