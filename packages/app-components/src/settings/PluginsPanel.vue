@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import {
   Button,
+  Checkbox,
   Dialog,
   EmptyState,
   Icon,
@@ -24,7 +25,11 @@ import WebBridgeGuideDialog from './WebBridgeGuideDialog.vue';
 import { pluginErrorMessage } from './pluginErrorMessage';
 import { usePluginCapabilityGuides } from './usePluginCapabilityGuides';
 
-const props = withDefaults(defineProps<{ presentation?: 'settings' | 'work'; customInstallLabel?: string }>(), { presentation: 'settings' });
+const props = withDefaults(defineProps<{
+  presentation?: 'settings' | 'work';
+  customInstallLabel?: string;
+  pickDirectory?: () => Promise<string | undefined>;
+}>(), { presentation: 'settings' });
 const isWork = computed(() => props.presentation === 'work');
 
 const emit = defineEmits<{
@@ -72,6 +77,25 @@ const search = ref('');
 const searchInput = ref<InstanceType<typeof Input>>();
 const customOpen = ref(false);
 const customSource = ref('');
+const customTrusted = ref(false);
+const customPickError = ref('');
+
+watch(customOpen, (open) => {
+  if (!open) return;
+  customTrusted.value = false;
+  customPickError.value = '';
+});
+
+async function pickCustomDirectory(): Promise<void> {
+  if (!props.pickDirectory) return;
+  customPickError.value = '';
+  try {
+    const picked = await props.pickDirectory();
+    if (picked !== undefined) customSource.value = picked;
+  } catch (error) {
+    customPickError.value = t('settings.plugins.customPickFailed', { reason: error instanceof Error ? error.message : String(error) });
+  }
+}
 const panelRef = ref<HTMLElement | null>(null);
 let detailsReturnRowId: string | null = null;
 
@@ -135,13 +159,18 @@ const customError = computed(() => pluginErrorMessage(state.rowErrors[CUSTOM_INS
 
 async function submitCustom(): Promise<void> {
   const source = customSource.value.trim();
-  if (source === '' || customBusy.value) return;
+  if (source === '' || customBusy.value || !customTrusted.value) return;
+  const before = new Set(installedRows.value.map((row) => row.id));
   await installSource(source);
   if (state.rowErrors[CUSTOM_INSTALL_ROW_ID] === undefined) {
     customSource.value = '';
     customOpen.value = false;
-    activeView.value = 'installed';
-    selectedRowId.value = null;
+    const installed = installedRows.value.find((row) => !before.has(row.id));
+    if (installed) await openDetails(installed, 'installed');
+    else {
+      activeView.value = 'installed';
+      selectedRowId.value = null;
+    }
   }
 }
 
@@ -225,13 +254,24 @@ defineExpose({ closeDetails });
         @close="customOpen = false"
       >
         <form id="plugin-custom-install-form" class="pp-custom-form" @submit.prevent="submitCustom">
-          <Input
-            v-model="customSource"
-            :disabled="customBusy"
-            :placeholder="t('settings.plugins.customInstallPlaceholder')"
-            :aria-label="t('settings.plugins.customInstall')"
-          />
+          <div class="pp-custom-source">
+            <Input
+              v-model="customSource"
+              :disabled="customBusy"
+              :placeholder="t('settings.plugins.customInstallPlaceholder')"
+              :aria-label="t('settings.plugins.customInstall')"
+            />
+            <Button v-if="pickDirectory" type="button" variant="secondary" :disabled="customBusy" @click="pickCustomDirectory">
+              {{ t('settings.plugins.customPickDirectory') }}
+            </Button>
+          </div>
           <p class="pp-custom-hint">{{ t('settings.plugins.customInstallHint') }}</p>
+          <div class="pp-custom-warning" role="note">
+            <Icon name="alert-triangle" size="sm" />
+            <span>{{ t('settings.plugins.customInstallWarning') }}</span>
+          </div>
+          <Checkbox v-model="customTrusted" :disabled="customBusy" class="pp-custom-trust">{{ t('settings.plugins.customInstallTrust') }}</Checkbox>
+          <p v-if="customPickError" class="pp-error" role="alert">{{ customPickError }}</p>
           <p v-if="customError" class="pp-error" role="alert">{{ customError }}</p>
         </form>
         <template #foot>
@@ -243,7 +283,7 @@ defineExpose({ closeDetails });
             type="submit"
             form="plugin-custom-install-form"
             :loading="customBusy"
-            :disabled="customSource.trim() === ''"
+            :disabled="customSource.trim() === '' || !customTrusted"
           >
             {{ t('settings.plugins.install') }}
           </Button>
@@ -432,6 +472,33 @@ defineExpose({ closeDetails });
   line-height: var(--leading-relaxed);
 }
 
+.pp-custom-source {
+  display: flex;
+  gap: 8px;
+}
+.pp-custom-source > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+.pp-custom-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-lg, 8px);
+  background: color-mix(in srgb, var(--color-warning, #d97706) 10%, transparent);
+  color: var(--color-text);
+  font-size: 12px;
+  line-height: 18px;
+}
+.pp-custom-warning :deep(svg) {
+  flex: none;
+  margin-top: 1px;
+  color: var(--color-warning, #d97706);
+}
+.pp-custom-trust {
+  font-size: 13px;
+}
 .pp-custom-hint {
   color: var(--color-text-faint);
 }

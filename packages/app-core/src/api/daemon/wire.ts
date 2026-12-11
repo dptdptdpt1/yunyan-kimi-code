@@ -966,6 +966,19 @@ export interface WireMcpAuthStatus {
     | 'unavailable';
 }
 
+export type WireMcpServerConfigData =
+  | { transport: 'stdio'; command: string; args?: string[]; env_keys?: string[]; enabled?: boolean }
+  | { transport: 'http' | 'sse'; url: string; header_keys?: string[]; auth?: 'oauth'; enabled?: boolean };
+
+export interface WireMcpManagedServer {
+  name: string;
+  config: WireMcpServerConfigData;
+  source: 'global' | 'plugin' | 'caller';
+  origin: string;
+  mutable: boolean;
+  plugin?: { id: string; name: string };
+}
+
 export interface WireMcpServerAuthInspection {
   runtime_name: string;
   auth_status: WireMcpAuthStatus['auth_status'];

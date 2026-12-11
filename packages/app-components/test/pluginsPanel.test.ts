@@ -850,14 +850,25 @@ describe('PluginsPanel', () => {
     }
   });
 
-  it('switches to the custom group after a successful custom install', async () => {
+  it('requires trusting the source and opens the installed plugin details after a custom install', async () => {
     await mountPanel();
     clickButton('Install custom plugin');
     await settle();
     const dialog = customDialog()!;
-    const input = dialog.querySelector<HTMLInputElement>('input')!;
+    const input = dialog.querySelector<HTMLInputElement>('input[type="text"], input:not([type])')!;
     await setInput(input, 'https://example.test/custom.zip');
+    const install = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Install')!;
+    expect(dialog.textContent).toContain('run programs on this computer');
+    expect(install.disabled).toBe(true);
+    dialog.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
+      new Event('submit', { bubbles: true, cancelable: true }),
+    );
+    await settle();
+    expect(plugins.installSource).not.toHaveBeenCalled();
 
+    dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    expect(install.disabled).toBe(false);
     dialog.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
       new Event('submit', { bubbles: true, cancelable: true }),
     );
@@ -865,8 +876,32 @@ describe('PluginsPanel', () => {
 
     expect(plugins.installSource).toHaveBeenCalledWith('https://example.test/custom.zip');
     expect(customDialog()).toBeNull();
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toContain('My plugins');
-    expect(host.querySelector('[data-origin="custom"]')?.textContent).toContain('Custom plugin');
+    expect(host.querySelector('.plugin-details')?.textContent).toContain('Custom plugin');
+  });
+
+  it('fills the custom source from the folder picker and resets trust when reopened', async () => {
+    plugins = makePlugins(rowData);
+    const pickDirectory = vi.fn(async () => '/Users/example/plugins/research');
+    fakes.current = plugins;
+    app = createApp({ render: () => h(PluginsPanel, { presentation: 'work', pickDirectory, onDetailsChange: fakes.detailsChange }) });
+    app.use(createKimiI18n({ locale: 'en' }));
+    app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
+    app.mount(host);
+    await settle();
+    clickButton('Install custom plugin');
+    await settle();
+    const dialog = customDialog()!;
+    [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Choose folder')!.click();
+    await settle();
+    expect(pickDirectory).toHaveBeenCalledOnce();
+    expect(dialog.querySelector<HTMLInputElement>('input:not([type="checkbox"])')!.value).toBe('/Users/example/plugins/research');
+    dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
+    [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((button) => button.textContent?.trim() === 'Cancel')!.click();
+    await settle();
+    clickButton('Install custom plugin');
+    await settle();
+    expect(customDialog()!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.checked).toBe(false);
   });
 
   it('keeps custom install errors in the modal', async () => {
@@ -876,6 +911,8 @@ describe('PluginsPanel', () => {
     const dialog = customDialog()!;
     const input = dialog.querySelector<HTMLInputElement>('input')!;
     await setInput(input, 'bad');
+    dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click();
+    await settle();
 
     dialog.querySelector<HTMLFormElement>('.pp-custom-form')!.dispatchEvent(
       new Event('submit', { bubbles: true, cancelable: true }),

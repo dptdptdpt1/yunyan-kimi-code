@@ -32,6 +32,8 @@ import type {
   AppCapabilityInstallOptions,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpServer,
+  AppMcpServerInput,
   AppMcpServerLocator,
   AppPluginCapabilities,
   AppPluginMarketplaceEntry,
@@ -153,6 +155,8 @@ import {
   toAppGoal,
   toAppMcpAuthBeginResult,
   toAppMcpAuthStatus,
+  toAppMcpServer,
+  toWireMcpServerInput,
   toAppModel,
   toAppPluginCapabilities,
   toAppPluginMarketplaceEntry,
@@ -207,6 +211,7 @@ import type {
   WireImportCustomRegistryResult,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpManagedServer,
   WireMcpServerAuthInspection,
   WireManagedWorkspacesResult,
   WireModel,
@@ -1308,6 +1313,21 @@ export class DaemonKimiWebApi implements KimiWebApi {
       `/plugins/${encodeURIComponent(pluginId)}:remove`,
       {},
     );
+  }
+
+  async listMcpServers(): Promise<AppMcpServer[]> {
+    const data = await this.http.get<WireMcpManagedServer[]>('/mcp/servers');
+    return data.map(toAppMcpServer);
+  }
+
+  async addMcpServer(input: AppMcpServerInput): Promise<AppMcpServer[]> {
+    const data = await this.http.post<WireMcpManagedServer[]>('/mcp/servers', toWireMcpServerInput(input));
+    return data.map(toAppMcpServer);
+  }
+
+  async removeMcpServer(name: string): Promise<AppMcpServer[]> {
+    const data = await this.http.delete<WireMcpManagedServer[]>(`/mcp/servers/${encodeURIComponent(name)}`);
+    return data.map(toAppMcpServer);
   }
 
   async getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]> {

@@ -31,6 +31,14 @@ export async function pickWorkspaceDirectory(opts: { title: string }): Promise<P
   }
 }
 
+export async function pickNativeDirectory(opts: { title: string }): Promise<string | undefined> {
+  const result = await (window as unknown as { kimiDesktop: DesktopBridge }).kimiDesktop.showOpenDialog({
+    title: opts.title,
+    properties: ['openDirectory'],
+  });
+  return result.canceled ? undefined : result.filePaths[0];
+}
+
 export async function pickNativeFile(opts: { title: string; defaultPath?: string }): Promise<string | undefined> {
   const result = await (window as unknown as { kimiDesktop: DesktopBridge }).kimiDesktop.showOpenDialog({
     title: opts.title,

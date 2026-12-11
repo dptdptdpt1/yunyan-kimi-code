@@ -1270,6 +1270,23 @@ export interface AppMcpAuthStatus {
   authStatus: AppMcpAuthState;
 }
 
+export type AppMcpServerConfig =
+  | { transport: 'stdio'; command: string; args: string[]; envKeys: string[]; enabled: boolean }
+  | { transport: 'http' | 'sse'; url: string; headerKeys: string[]; oauth: boolean; enabled: boolean };
+
+export interface AppMcpServer {
+  name: string;
+  source: 'global' | 'plugin' | 'caller';
+  origin: string;
+  mutable: boolean;
+  plugin?: { id: string; name: string };
+  config: AppMcpServerConfig;
+}
+
+export type AppMcpServerInput =
+  | { name: string; transport: 'stdio'; command: string; args: string[]; env: Record<string, string> }
+  | { name: string; transport: 'http' | 'sse'; url: string; headers: Record<string, string>; oauth?: boolean };
+
 export type AppMcpServerLocator =
   | { source: 'global'; name: string }
   | { source: 'plugin'; pluginId: string; serverName: string };
@@ -1507,6 +1524,9 @@ export interface KimiWebApi {
   installPlugin(input: string | { marketplaceId: string; expectedVersion?: string; expectedSha256?: string }): Promise<AppPluginSummary>;
   setPluginEnabled(pluginId: string, enabled: boolean): Promise<{ ok: true }>;
   removePlugin(pluginId: string): Promise<{ ok: true }>;
+  listMcpServers(): Promise<AppMcpServer[]>;
+  addMcpServer(input: AppMcpServerInput): Promise<AppMcpServer[]>;
+  removeMcpServer(name: string): Promise<AppMcpServer[]>;
   getMcpAuthStatuses(options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   inspectMcpAuthStatuses(locators: AppMcpServerLocator[], options?: { cwd?: string }): Promise<AppMcpAuthStatus[]>;
   beginMcpAuth(locator: AppMcpServerLocator, options?: { cwd?: string }): Promise<AppMcpAuthBeginResult>;

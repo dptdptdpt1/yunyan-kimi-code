@@ -10,6 +10,8 @@ import type {
   AppGoal,
   AppMcpAuthBeginResult,
   AppMcpAuthStatus,
+  AppMcpServer,
+  AppMcpServerInput,
   AppMcpServerLocator,
   AppModel,
   AppPluginCapabilities,
@@ -60,6 +62,7 @@ import type {
   WireAgentState,
   WireMcpAuthBeginResult,
   WireMcpAuthStatus,
+  WireMcpManagedServer,
   WireMcpServerLocator,
   WirePluginCapabilities,
   WirePluginMarketplaceEntry,
@@ -837,6 +840,27 @@ export function toAppPluginMarketplaceEntry(
           },
     billing: wire.billing,
   };
+}
+
+export function toAppMcpServer(wire: WireMcpManagedServer): AppMcpServer {
+  const config = wire.config;
+  return {
+    name: wire.name,
+    source: wire.source,
+    origin: wire.origin,
+    mutable: wire.mutable,
+    ...(wire.plugin === undefined ? {} : { plugin: wire.plugin }),
+    config: config.transport === 'stdio'
+      ? { transport: 'stdio', command: config.command, args: config.args ?? [], envKeys: config.env_keys ?? [], enabled: config.enabled !== false }
+      : { transport: config.transport, url: config.url, headerKeys: config.header_keys ?? [], oauth: config.auth === 'oauth', enabled: config.enabled !== false },
+  };
+}
+
+export function toWireMcpServerInput(input: AppMcpServerInput): Record<string, unknown> {
+  if (input.transport === 'stdio') {
+    return { name: input.name, transport: 'stdio', command: input.command, args: input.args, ...(Object.keys(input.env).length ? { env: input.env } : {}) };
+  }
+  return { name: input.name, transport: input.transport, url: input.url, ...(Object.keys(input.headers).length ? { headers: input.headers } : {}), ...(input.oauth === true ? { auth: 'oauth' } : {}) };
 }
 
 export function toAppMcpAuthStatus(wire: WireMcpAuthStatus): AppMcpAuthStatus {

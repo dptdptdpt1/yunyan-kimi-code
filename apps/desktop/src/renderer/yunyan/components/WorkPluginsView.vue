@@ -4,7 +4,11 @@ import { usePlugins } from '@moonshot-ai/app-client/composables';
 import { PluginsPanel } from '@moonshot-ai/app-components';
 import { Icon, IconButton } from '@moonshot-ai/app-ui';
 import WorkSkillsView from './WorkSkillsView.vue';
+import WorkConnectorsView from './WorkConnectorsView.vue';
 import { useWorkMode } from '../composables/useWorkMode';
+import { canPickWorkspaceDirectory, pickNativeDirectory } from '../../lib/nativeWorkspacePicker';
+
+const pickPluginDirectory = canPickWorkspaceDirectory() ? () => pickNativeDirectory({ title: '选择插件文件夹' }) : undefined;
 
 defineEmits<{
   switchToCloudPlugins: [];
@@ -15,7 +19,7 @@ const { probeSupport } = usePlugins();
 const { setNavTab } = useWorkMode();
 const panel = ref<InstanceType<typeof PluginsPanel>>();
 const backButton = ref<HTMLButtonElement>();
-const activeCatalog = ref<'plugins' | 'skills'>('plugins');
+const activeCatalog = ref<'plugins' | 'skills' | 'connectors'>('plugins');
 const detailName = ref<string>();
 async function onDetailsChange(name: string | undefined): Promise<void> {
   detailName.value = name;
@@ -40,16 +44,18 @@ onMounted(() => {
       <nav v-else class="catalog-tabs" aria-label="工具目录">
         <button type="button" :class="{ 'current-tab': activeCatalog === 'plugins' }" :aria-pressed="activeCatalog === 'plugins'" @click="activeCatalog = 'plugins'">插件</button>
         <button type="button" :class="{ 'current-tab': activeCatalog === 'skills' }" :aria-pressed="activeCatalog === 'skills'" @click="activeCatalog = 'skills'">技能</button>
+        <button type="button" :class="{ 'current-tab': activeCatalog === 'connectors' }" :aria-pressed="activeCatalog === 'connectors'" @click="activeCatalog = 'connectors'">连接器</button>
       </nav>
       <IconButton size="sm" label="关闭插件" @click="setNavTab('work')"><Icon name="close" /></IconButton>
     </header>
     <div v-show="activeCatalog === 'plugins'" class="work-plugins-body">
       <div class="work-plugins-content">
         <header v-if="detailName === undefined" class="work-plugins-heading"><h1>插件</h1><p>为云研装上你常用的工具，对话中输入 / 即可调用</p></header>
-        <PluginsPanel ref="panel" presentation="work" custom-install-label="自定义插件" @details-change="onDetailsChange" />
+        <PluginsPanel ref="panel" presentation="work" custom-install-label="从链接或文件夹安装" :pick-directory="pickPluginDirectory" @details-change="onDetailsChange" />
       </div>
     </div>
     <WorkSkillsView v-if="activeCatalog === 'skills'" @open-file="$emit('openSkillFile', $event)" />
+    <WorkConnectorsView v-if="activeCatalog === 'connectors'" @open-plugins="activeCatalog = 'plugins'" />
   </section>
 </template>
 
@@ -95,7 +101,7 @@ h1 { margin: 0; font-size: 20px; font-weight: 500; line-height: 28px; }
 .work-plugins-content :deep(.pp-toolbar .ui-seg__item) { height: 36px; padding: 0 12px; border-radius: 999px; font-size: 14px; font-weight: 400; }
 .work-plugins-content :deep(.pp-toolbar .ui-seg__item.is-on) { background: var(--color-well); box-shadow: none; }
 .work-plugins-content :deep(.pp-tools) { position: absolute; top: 8px; right: 0; max-width: 60%; flex-wrap: nowrap; }
-.work-plugins-content :deep(.pp-tools > .ui-button) { border-radius: 999px; background: var(--color-text); color: var(--color-surface); }
+.work-plugins-content :deep(.pp-tools > .ui-button) { border-radius: 999px; background: var(--color-well); color: var(--color-text); }
 .work-plugins-content :deep(.pp-search) { width: 32px; transition: width 0.15s ease; }
 .work-plugins-content :deep(.pp-search:focus-within), .work-plugins-content :deep(.pp-search:has(input:not(:placeholder-shown))) { width: 200px; }
 .work-plugins-content :deep(.pp-search .ui-input) { box-sizing: border-box; width: 100%; min-width: 0; padding-right: 28px; border-color: transparent; border-radius: 12px; background: var(--color-well); font-size: 14px; line-height: 20px; }
