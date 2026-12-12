@@ -42,12 +42,15 @@ function editAsset(widgetId: string, request: string): void {
   if (!widget || !activeBoardId.value) return;
   const displayText = `修改「${widget.title}」：${request}`;
   const text = `${displayText}\n\n这是看板上已有的小组件（widget_id=${widget.id}）。先用 WorkAssets 的 read_widget 读取它，在原组件的 index.html 上修改，保留已有交互和存储，再 validate_widget 并 show_widget 展示；不要新建组件。`;
-  if (props.embedded) emit('taskPrompt', widget.source_session_id, text, true, displayText);
+  if (props.embedded) {
+    generations.recordInExistingSession({ sessionId: widget.source_session_id, boardId: activeBoardId.value, title: displayText, widgetId: widget.id });
+    emit('taskPrompt', widget.source_session_id, text, true, displayText);
+  }
   else emit('createWithPrompt', { boardId: activeBoardId.value, prompt: text, displayText, widgetId: widget.id });
 }
 const pendingTasks = computed(() => tasks.value.filter(task => task.boardId === activeBoardId.value && (!task.published || task.error)));
 const generations = useDashboardGenerations();
-const boardGenerations = computed(() => generations.forBoard(activeBoardId.value ?? undefined));
+const boardBusy = computed(() => generations.boardBusy(activeBoardId.value ?? undefined));
 const taskWidgetId = ref<string>();
 const taskWidget = computed(() => visibleDashboards.value.find(item => item.id === taskWidgetId.value));
 const taskDialogOpen = computed({ get: () => Boolean(taskWidget.value), set: (open: boolean) => { if (!open) taskWidgetId.value = undefined; } });
@@ -301,7 +304,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section class="research-dashboard" :class="{ 'board-expanded': expandedBoard }" aria-label="投研看板" @keydown.esc="expandedBoard = false; showPresets = false">
+  <section class="research-dashboard" :class="{ 'board-expanded': expandedBoard, 'ai-working': boardBusy }" aria-label="投研看板" @keydown.esc="expandedBoard = false; showPresets = false">
     <nav v-if="!embedded" class="board-tabs" aria-label="选择看板" role="tablist">
       <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" :title="board.name" @click="setActiveBoard(board.id)"><Icon name="board" /><span class="tab-name">{{ board.name }}</span></button>
       <button type="button" class="add-board" aria-label="新建看板" title="新建看板" @click="createBoard"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
@@ -310,16 +313,6 @@ onBeforeUnmount(() => {
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
     <div id="active-board-panel" class="board-content" :role="embedded ? 'region' : 'tabpanel'" :aria-label="embedded ? activeBoardName : undefined" :aria-labelledby="embedded ? undefined : `tab-${activeBoardId}`">
       <OriginalPresetBoard v-if="activeBoardPreset" :preset="activeBoardPreset" :refresh-token="financeRefresh" @open-board="openPresetBoard" @create-with-prompt="createWidget" />
-      <div v-if="boardGenerations.length" class="board-tasks" aria-label="正在生成的小组件">
-        <article v-for="item in boardGenerations" :key="item.sessionId" class="board-task">
-          <strong>{{ item.title }}</strong>
-          <p :role="item.running ? 'status' : 'alert'"><span v-if="item.running" class="generation-pulse" aria-hidden="true" />{{ item.running ? '正在生成小组件，完成后会出现在看板上' : '生成失败，打开会话查看原因' }}</p>
-          <div>
-            <Button variant="secondary" size="sm" @click="emit('openTask', item.sessionId)">打开会话</Button>
-            <Button v-if="!item.running" variant="ghost" size="sm" :aria-label="`移除：${item.title}`" @click="generations.dismiss(item.sessionId)">移除</Button>
-          </div>
-        </article>
-      </div>
       <div v-if="pendingTasks.length" class="board-tasks" aria-label="看板生成任务">
         <article v-for="task in pendingTasks" :key="task.sessionId" class="board-task">
           <strong>{{ task.title }}</strong>
@@ -343,8 +336,8 @@ onBeforeUnmount(() => {
 
       </article>
     </div>
-      <WorkCanvasWidgets v-if="activeBoardId" :canvas-id="activeBoardId" @edit="editAsset" @open-task="emit('openTask', $event)" />
-      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length && !boardGenerations.length && !assetCanvas?.placements.length" class="empty-state">
+      <WorkCanvasWidgets v-if="activeBoardId" :canvas-id="activeBoardId" @edit="editAsset" />
+      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length && !assetCanvas?.placements.length" class="empty-state">
         <img class="empty-icon" :src="isDark ? emptyBoardDark : emptyBoard" width="120" height="120" alt="" />
         <p>看板是展示小组件的地方<br>描述一个小组件，让云研做出来放在这里</p>
       </div>
@@ -434,10 +427,9 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 .board-task p { color: var(--color-text-muted); margin: 12px 0; }
 .board-task [role="alert"] { color: var(--color-danger); }
 .board-task > div { display: flex; gap: 8px; }
-.board-task p { display: flex; align-items: center; gap: 8px; }
-.generation-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); animation: generation-pulse 1.4s ease-in-out infinite; }
-@keyframes generation-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
-@media (prefers-reduced-motion: reduce) { .generation-pulse { animation: none; } }
+@keyframes ai-working-board { 0%, 100% { box-shadow: inset 0 0 0 1px #3b82f666, inset 0 0 16px #3b82f633; } 50% { box-shadow: inset 0 0 0 2px #3b82f6cc, inset 0 0 40px #3b82f666; } }
+.research-dashboard.ai-working::after { content: ''; position: absolute; inset: 0; z-index: 30; border-radius: inherit; pointer-events: none; animation: ai-working-board 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .research-dashboard.ai-working::after { animation: none; box-shadow: inset 0 0 0 2px #3b82f6cc, inset 0 0 28px #3b82f659; } }
 .widget-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; margin-top: 16px; gap: 16px; }
 .widget-card { position: relative; min-width: 0; overflow: hidden; background: var(--color-surface-raised); border: .5px solid var(--color-line); border-radius: 16px; }
 .widget-header { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; flex-wrap: nowrap; gap: 4px; padding: 0; opacity: 0; transition: opacity .15s; }

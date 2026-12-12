@@ -11,7 +11,7 @@ import { pushDownOverlaps } from '../composables/canvasLayout';
 import { useDashboardGenerations } from '../composables/useDashboardGenerations';
 import AutomationTaskCard from './AutomationTaskCard.vue';
 const props = defineProps<{ canvasId: string }>();
-const emit = defineEmits<{ edit: [widgetId: string, request: string]; openTask: [sessionId: string] }>();
+const emit = defineEmits<{ edit: [widgetId: string, request: string] }>();
 const generations = useDashboardGenerations();
 const work = useWorkAssets();
 const { tasks, act: actOnAutomation } = useAutomations();
@@ -156,13 +156,9 @@ function createTask(): void {
 <template>
   <div v-if="canvas?.placements.length" ref="grid" class="asset-grid" :class="{ dragging: drag.active.value }" :style="{ height: `${canvasHeight}px` }">
     <div v-if="previewPlacement" class="asset-placeholder" aria-hidden="true" :style="mountStyle(previewPlacement, true)" />
-    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id }" :style="mountStyle(placement)">
+    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id, 'ai-working': generations.widgetBusy(placement.widget_id) }" :style="mountStyle(placement)">
       <button type="button" class="drag-handle" :aria-label="`拖动${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以移动；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: false })" @keydown="keyboardLayout($event, placement, false)"></button>
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
-      <div v-if="generations.forWidget(placement.widget_id)" class="widget-editing" :class="{ failed: generations.forWidget(placement.widget_id)?.failed }" :role="generations.forWidget(placement.widget_id)?.failed ? 'alert' : 'status'">
-        <template v-if="generations.forWidget(placement.widget_id)?.failed">修改失败<button type="button" @click="emit('openTask', generations.forWidget(placement.widget_id)!.sessionId)">打开会话</button><button type="button" :aria-label="`关闭提示：${generations.forWidget(placement.widget_id)!.title}`" @click="generations.dismiss(generations.forWidget(placement.widget_id)!.sessionId)">×</button></template>
-        <template v-else><span class="widget-editing-dot" aria-hidden="true" />AI 正在修改…<button type="button" @click="emit('openTask', generations.forWidget(placement.widget_id)!.sessionId)">查看</button></template>
-      </div>
       <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
         <Button variant="ghost" size="sm" @click="startEdit(placement.widget_id)">让 AI 修改</Button>
         <Button v-if="canPin" variant="ghost" size="sm" @click="pin(placement.widget_id)">固定至桌面</Button>
@@ -211,12 +207,9 @@ summary::-webkit-details-marker { display: none; }
 .asset-placeholder { position: absolute; border: 2px solid color-mix(in srgb, var(--color-accent) 35%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--color-accent) 6%, transparent); pointer-events: none; }
 .asset-mount:hover > button, .asset-mount:focus-within > button, .dragging .asset-mount > button { opacity: 1; }
 .dragging :deep(iframe) { pointer-events: none; }
-.widget-editing { position: absolute; top: 8px; left: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: .5px solid var(--color-line); border-radius: 999px; background: var(--color-surface-raised); box-shadow: var(--shadow-menu); color: var(--color-text-muted); font-size: 12px; }
-.widget-editing.failed { color: var(--color-danger); }
-.widget-editing button { padding: 2px 8px; border: 0; border-radius: 999px; background: var(--color-hover); color: inherit; font: inherit; cursor: pointer; }
-.widget-editing-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); animation: widget-editing-pulse 1.4s ease-in-out infinite; }
-@keyframes widget-editing-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .widget-editing-dot { animation: none; } }
+@keyframes ai-working-widget { 0%, 100% { box-shadow: 0 0 0 1px #3b82f659, 0 0 10px #3b82f633; } 50% { box-shadow: 0 0 0 2px #3b82f6cc, 0 0 28px #3b82f673; } }
+.asset-mount.ai-working { z-index: 6; animation: ai-working-widget 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .asset-mount.ai-working { animation: none; box-shadow: 0 0 0 2px #3b82f6cc, 0 0 20px #3b82f659; } }
 .widget-edit { display: flex; flex-direction: column; gap: 8px; }
 .widget-edit-hint { margin: 0; color: var(--color-text-faint); font-size: 12px; }
 nav { position: absolute; right: 0; top: 34px; display: flex; flex-direction: column; min-width: 112px; padding: 6px; background: var(--color-bg); border: 1px solid var(--color-line); border-radius: 10px; box-shadow: 0 8px 24px #0002; }

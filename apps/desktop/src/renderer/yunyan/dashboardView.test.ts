@@ -658,29 +658,22 @@ it('embeds session tasks inside the task center without a second heading or crea
   expect([...embedded.querySelectorAll('button')].some((button) => button.textContent?.trim() === '新建任务')).toBe(false);
 });
 
-it('shows a generating card only while a board request runs and keeps only real failures', async () => {
+it('glows around the board and its conversation preview only while a new widget is generated there', async () => {
   const boards = useDashboards();
   const board = boards.addBoard('估值观察');
   const session = (overrides: Record<string, unknown>) => ({ id: 'board-session', title: '', workspaceId: 'w', cwd: '/w', busy: false, createdAt: '', updatedAt: '', ...overrides }) as unknown as AppSession;
   sessionsStore().setSessions([session({ busy: true })]);
   useDashboardGenerations().record({ sessionId: 'board-session', boardId: board.id, title: '估值对比小组件' });
-  app = createApp(ResearchDashboardView);
+  app = createApp({ render: () => [h(ResearchDashboardView), h('div', { class: 'preview' }, [h(ResearchDashboardView, { embedded: true })])] });
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
   await nextTick();
-  const card = () => host.querySelector('[aria-label="正在生成的小组件"] .board-task');
-  expect(card()?.textContent).toContain('正在生成小组件');
-  expect(card()?.textContent).not.toContain('移除');
+  expect(host.querySelectorAll('.research-dashboard.ai-working')).toHaveLength(2);
+  expect(host.textContent).not.toContain('正在生成小组件');
 
-  sessionsStore().setSessions([session({ lastTurnReason: 'completed' })]);
-  await vi.waitFor(() => expect(card()).toBeNull());
-
-  useDashboardGenerations().record({ sessionId: 'board-session', boardId: board.id, title: '估值对比小组件' });
   sessionsStore().setSessions([session({ lastTurnReason: 'failed' })]);
-  await vi.waitFor(() => expect(card()?.textContent).toContain('生成失败，打开会话查看原因'));
-  [...card()!.querySelectorAll('button')].find((button) => button.textContent?.trim() === '移除')!.click();
-  await nextTick();
-  expect(card()).toBeNull();
+  await vi.waitFor(() => expect(host.querySelector('.research-dashboard.ai-working')).toBeNull());
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
 it('keeps a legacy widget mounted while refreshing unchanged content', async () => {
@@ -742,13 +735,10 @@ it('asks AI to edit one widget from its menu on the same board', async () => {
   sessionsStore().setSessions([editSession({ busy: true })]);
   useDashboardGenerations().record({ sessionId: 'edit-session', boardId: board.id, title: '修改「估值对比」：改成按行业分组', widgetId: 'valuation' });
   await nextTick();
-  expect(host.querySelector('[data-mount-id="mount"] .widget-editing')?.textContent).toContain('AI 正在修改…');
-  expect(host.querySelector('[aria-label="正在生成的小组件"]')).toBeNull();
-  sessionsStore().setSessions([editSession({ lastTurnReason: 'failed' })]);
-  await vi.waitFor(() => expect(host.querySelector('[data-mount-id="mount"] .widget-editing')?.textContent).toContain('修改失败'));
+  expect(host.querySelector('[data-mount-id="mount"]')?.classList.contains('ai-working')).toBe(true);
+  expect(host.querySelector('.research-dashboard.ai-working')).toBeNull();
   sessionsStore().setSessions([editSession({ lastTurnReason: 'completed' })]);
-  useDashboardGenerations().record({ sessionId: 'edit-session', boardId: board.id, title: 'x', widgetId: 'valuation' });
-  await vi.waitFor(() => expect(host.querySelector('.widget-editing')).toBeNull());
+  await vi.waitFor(() => expect(host.querySelector('.asset-mount.ai-working')).toBeNull());
 });
 
 it('pushes a widget down instead of overlapping it when another widget moves onto it', async () => {
@@ -773,4 +763,39 @@ it('pushes a widget down instead of overlapping it when another widget moves ont
     { operation: 'update_placement', canvas_id: 'board', mount_id: 'top-mount', layout: { mode: 'grid', x: 0, y: 1, w: 6, h: 8 } },
     { operation: 'update_placement', canvas_id: 'board', mount_id: 'below-mount', layout: { mode: 'grid', x: 0, y: 9, w: 6, h: 8 } },
   ]);
+});
+
+it('glows on a widget edited from the conversation preview until that session replies', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  const boards = useDashboards();
+  const board = boards.addBoard('估值观察');
+  const state = {
+    widgets: [{ id: 'valuation', title: '估值对比', source_session_id: 'source', workspace_root: '/widgets/valuation', html: '<html><body>估值</body></html>', revision: 1, html_revision: 1, status: 'idle', storage: {}, created_at: '2026-12-09T00:00:00Z' }],
+    canvases: [{ id: board.id, title: '估值观察', placements: [{ id: 'mount', widget_id: 'valuation', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 6, h: 8 }, view_state: {} }] }], bindings: [], sessions: [],
+  } as AppWorkAssets;
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  await useWorkAssets().refresh(true);
+  const source = (overrides: Record<string, unknown>) => ({ id: 'source', title: '', workspaceId: 'w', cwd: '/w', busy: false, lastTurnReason: 'completed', createdAt: '', updatedAt: 't1', ...overrides }) as unknown as AppSession;
+  sessionsStore().setSessions([source({})]);
+  const taskPrompt = vi.fn();
+  app = createApp(ResearchDashboardView, { embedded: true, onTaskPrompt: taskPrompt });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('.widget-menu')).not.toBeNull());
+  [...host.querySelectorAll<HTMLButtonElement>('.widget-menu button')].find((button) => button.textContent?.trim() === '让 AI 修改')!.click();
+  await nextTick();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+  textarea.value = '加一列成交额';
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  dialog.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await nextTick();
+  expect(taskPrompt).toHaveBeenCalledWith('source', expect.stringContaining('widget_id=valuation'), true, '修改「估值对比」：加一列成交额');
+  expect(host.querySelector('[data-mount-id="mount"]')?.classList.contains('ai-working')).toBe(true);
+  sessionsStore().setSessions([source({ busy: true, updatedAt: 't2' })]);
+  await nextTick();
+  expect(host.querySelector('[data-mount-id="mount"]')?.classList.contains('ai-working')).toBe(true);
+  sessionsStore().setSessions([source({ updatedAt: 't3' })]);
+  await vi.waitFor(() => expect(host.querySelector('.asset-mount.ai-working')).toBeNull());
 });

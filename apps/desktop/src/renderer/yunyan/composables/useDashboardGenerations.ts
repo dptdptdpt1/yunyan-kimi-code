@@ -6,6 +6,7 @@ export interface DashboardGeneration {
   boardId: string;
   title: string;
   widgetId?: string;
+  since?: string;
 }
 
 const generations = ref<DashboardGeneration[]>([]);
@@ -18,9 +19,8 @@ export function summarizeGenerationPrompt(prompt: string): string {
 export function useDashboardGenerations() {
   const views = computed(() => generations.value.map((item) => {
     const session = sessionsStore().sessions.find((entry) => entry.id === item.sessionId);
-    const running = !session || session.busy || session.mainTurnActive || session.lastTurnReason === undefined;
-    const failed = !running && session.lastTurnReason === 'failed';
-    return { ...item, running, failed, finished: !running && !failed };
+    const running = !session || session.busy || session.mainTurnActive || session.lastTurnReason === undefined || session.updatedAt === item.since;
+    return { ...item, finished: !running };
   }));
 
   watch(views, (current) => {
@@ -29,10 +29,13 @@ export function useDashboardGenerations() {
   });
 
   return {
-    forBoard: (boardId: string | undefined) => views.value.filter((item) => item.boardId === boardId && !item.widgetId && !item.finished),
-    forWidget: (widgetId: string) => views.value.find((item) => item.widgetId === widgetId && !item.finished),
+    boardBusy: (boardId: string | undefined) => views.value.some((item) => item.boardId === boardId && !item.widgetId && !item.finished),
+    widgetBusy: (widgetId: string) => views.value.some((item) => item.widgetId === widgetId && !item.finished),
     record: (item: DashboardGeneration) => { generations.value = [...generations.value.filter((entry) => entry.sessionId !== item.sessionId), item]; },
-    dismiss: (sessionId: string) => { generations.value = generations.value.filter((item) => item.sessionId !== sessionId); },
+    recordInExistingSession: (item: DashboardGeneration) => {
+      const since = sessionsStore().sessions.find((entry) => entry.id === item.sessionId)?.updatedAt;
+      generations.value = [...generations.value.filter((entry) => entry.sessionId !== item.sessionId), { ...item, ...(since === undefined ? {} : { since }) }];
+    },
   };
 }
 

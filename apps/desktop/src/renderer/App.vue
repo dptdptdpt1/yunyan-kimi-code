@@ -3500,6 +3500,7 @@ function openPr(url: string): void {
   transition: none;
 }
 .app:not(.mobile):not(.right-panel-open) :deep(.chat-header),
+.app:not(.mobile):not(.right-panel-open) :deep(.conversation-board-link),
 .app:not(.mobile):not(.right-panel-open) :deep(.session-admin .sa-head) {
   padding-right: calc(var(--panel-head-inset) + var(--icon-button-sm) + var(--space-2));
 }
