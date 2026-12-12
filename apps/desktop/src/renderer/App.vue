@@ -1600,12 +1600,12 @@ async function handleOpenDashboardTask(sessionId: string): Promise<void> {
   }
 }
 
-async function handleDashboardPrompt(sessionId: string, prompt: string, send: boolean): Promise<void> {
+async function handleDashboardPrompt(sessionId: string, prompt: string, send: boolean, displayText?: string): Promise<void> {
   await handleOpenDashboardTask(sessionId);
   if (client.activeSessionId.value !== sessionId) return;
-  await handleHandoffToWork(prompt);
+  await handleHandoffToWork(send && displayText ? displayText : prompt);
   if (send && client.activeSessionId.value === sessionId) {
-    pendingDashboardPrompt.value = { sessionId, prompt };
+    pendingDashboardPrompt.value = { sessionId, prompt, ...(displayText ? { displayText } : {}) };
     await dispatchDashboardPrompt();
   }
 }

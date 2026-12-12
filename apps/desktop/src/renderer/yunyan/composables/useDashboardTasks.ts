@@ -11,6 +11,8 @@ import { useWorkTaskWorkspace } from './useWorkTaskWorkspace';
 export interface DashboardTaskRequest {
   boardId: string;
   prompt: string;
+  displayText?: string;
+  widgetId?: string;
 }
 
 export function useDashboardTasks() {
@@ -44,14 +46,15 @@ export function useDashboardTasks() {
       });
       await work.act({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name });
       await work.act({ operation: 'attach_session', canvas_id: board.id, session_id: session.id });
-      generations.record({ sessionId: session.id, boardId: board.id, title: summarizeGenerationPrompt(request.prompt) });
+      const displayText = request.displayText ?? request.prompt;
+      generations.record({ sessionId: session.id, boardId: board.id, title: summarizeGenerationPrompt(displayText), ...(request.widgetId ? { widgetId: request.widgetId } : {}) });
       const mounted = work.assets.value.canvases.find(item => item.id === board.id)?.placements.map(item => ({ mountId: item.id, widgetId: item.widget_id, title: work.assets.value.widgets.find(widget => widget.id === item.widget_id)?.title })) ?? [];
       const prompt = `${request.prompt}\n\n当前本地看板「${board.name}」，canvas_id=${board.id}，已挂载 widget_id=${JSON.stringify(mounted)}。使用 WorkAssets 工具先 list，再按需求创建或编辑现有组件。新增组件调用 create_widget，按返回的 workspace_root 写入 index.html，然后 validate_widget、place_widget 到此 canvas_id，最后 show_widget 在对话中真实展示。编辑现有组件必须复用其 widget_id 并重新 validate_widget。看板名称、组件标题和会话标题分别管理；若当前看板标记 untitled，首个组件挂载时会用组件标题命名，也可按用户需求 rename_canvas，切勿改掉用户已命名的看板。组件交互使用工具描述中的 DaimonWidget 宿主 API；持久保存并订阅输入状态。需要任务时创建 Automation 并 bind；不要自行安装系统级定时任务。无需搜索飞书或其他外部看板。`;
       persistComposerDraftSnapshot(session.id, request.prompt);
       if (client.activeSessionId.value !== beforeCreate) throw new Error('已切换会话，可从看板继续刚创建的任务');
       await client.selectSession(session.id);
       if (client.activeSessionId.value !== session.id) throw new Error('看板会话未打开，请从看板继续任务');
-      return { sessionId: session.id, prompt, displayText: request.prompt };
+      return { sessionId: session.id, prompt, displayText };
     } finally {
       creating.value = false;
     }

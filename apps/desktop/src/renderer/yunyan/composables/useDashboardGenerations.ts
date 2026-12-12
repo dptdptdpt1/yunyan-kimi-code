@@ -5,6 +5,7 @@ export interface DashboardGeneration {
   sessionId: string;
   boardId: string;
   title: string;
+  widgetId?: string;
 }
 
 const generations = ref<DashboardGeneration[]>([]);
@@ -28,7 +29,8 @@ export function useDashboardGenerations() {
   });
 
   return {
-    forBoard: (boardId: string | undefined) => views.value.filter((item) => item.boardId === boardId && !item.finished),
+    forBoard: (boardId: string | undefined) => views.value.filter((item) => item.boardId === boardId && !item.widgetId && !item.finished),
+    forWidget: (widgetId: string) => views.value.find((item) => item.widgetId === widgetId && !item.finished),
     record: (item: DashboardGeneration) => { generations.value = [...generations.value.filter((entry) => entry.sessionId !== item.sessionId), item]; },
     dismiss: (sessionId: string) => { generations.value = generations.value.filter((item) => item.sessionId !== sessionId); },
   };

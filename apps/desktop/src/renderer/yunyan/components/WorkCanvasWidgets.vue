@@ -6,10 +6,13 @@ import { useAutomations, requestAutomationDraft } from '../composables/useAutoma
 import WorkWidgetView from './WorkWidgetView.vue';
 import { pinWidget, widgetPinBridge } from '../composables/useWidgetPin';
 import type { AppWorkLayout, AppWorkPlacement } from '@moonshot-ai/app-core/api';
-import { Button, Dialog } from '@moonshot-ai/app-ui';
+import { Button, Dialog, Textarea } from '@moonshot-ai/app-ui';
+import { pushDownOverlaps } from '../composables/canvasLayout';
+import { useDashboardGenerations } from '../composables/useDashboardGenerations';
 import AutomationTaskCard from './AutomationTaskCard.vue';
 const props = defineProps<{ canvasId: string }>();
-const emit = defineEmits<{ edit: [widgetId: string, prompt: string] }>();
+const emit = defineEmits<{ edit: [widgetId: string, request: string]; openTask: [sessionId: string] }>();
+const generations = useDashboardGenerations();
 const work = useWorkAssets();
 const { tasks, act: actOnAutomation } = useAutomations();
 const { confirm } = useConfirmDialog();
@@ -63,7 +66,7 @@ const drag = usePointerDragSession<{ placement: AppWorkPlacement; resize: boolea
     pointerOffset.value = { x: 0, y: 0 };
     const changed = preview.value;
     if (!dropped || !changed) { preview.value = undefined; return; }
-    void action({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: changed.id, layout: changed.layout }).finally(() => { preview.value = undefined; });
+    void commitLayout(changed.id, changed.layout).finally(() => { preview.value = undefined; });
   },
 });
 function layoutOf(placement: AppWorkPlacement): AppWorkLayout {
@@ -90,7 +93,27 @@ function keyboardLayout(event: KeyboardEvent, placement: AppWorkPlacement, resiz
     else layout.h = Math.max(layout.mode === 'grid' ? 2 : 160, Math.min(layout.mode === 'grid' ? 33 : 4000, layout.h + delta * step));
   } else if (horizontal) layout.x = Math.max(0, Math.min(layout.mode === 'grid' ? 12 - layout.w : 100000, layout.x + delta * step));
   else layout.y = Math.max(0, Math.min(layout.mode === 'grid' ? 10000 : 100000, layout.y + delta * step));
-  void action({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: placement.id, layout });
+  void commitLayout(placement.id, layout);
+}
+async function commitLayout(mountId: string, layout: AppWorkLayout): Promise<void> {
+  const items = (canvas.value?.placements ?? []).map(item => ({ id: item.id, layout: item.id === mountId ? layout : item.layout }));
+  if (!await action({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: mountId, layout })) return;
+  for (const change of pushDownOverlaps(items, mountId)) {
+    if (!await action({ operation: 'update_placement', canvas_id: props.canvasId, mount_id: change.id, layout: change.layout })) return;
+  }
+}
+const editing = ref<string>();
+const editRequest = ref('');
+const editingTitle = computed(() => work.assets.value.widgets.find(item => item.id === editing.value)?.title ?? '小组件');
+function startEdit(widgetId: string): void {
+  editing.value = widgetId;
+  editRequest.value = '';
+}
+function submitEdit(): void {
+  const request = editRequest.value.trim();
+  if (!editing.value || !request) return;
+  emit('edit', editing.value, request);
+  editing.value = undefined;
 }
 function rename(widgetId: string): void {
   renaming.value = widgetId;
@@ -136,8 +159,12 @@ function createTask(): void {
     <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id }" :style="mountStyle(placement)">
       <button type="button" class="drag-handle" :aria-label="`拖动${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以移动；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: false })" @keydown="keyboardLayout($event, placement, false)"></button>
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
+      <div v-if="generations.forWidget(placement.widget_id)" class="widget-editing" :class="{ failed: generations.forWidget(placement.widget_id)?.failed }" :role="generations.forWidget(placement.widget_id)?.failed ? 'alert' : 'status'">
+        <template v-if="generations.forWidget(placement.widget_id)?.failed">修改失败<button type="button" @click="emit('openTask', generations.forWidget(placement.widget_id)!.sessionId)">打开会话</button><button type="button" :aria-label="`关闭提示：${generations.forWidget(placement.widget_id)!.title}`" @click="generations.dismiss(generations.forWidget(placement.widget_id)!.sessionId)">×</button></template>
+        <template v-else><span class="widget-editing-dot" aria-hidden="true" />AI 正在修改…<button type="button" @click="emit('openTask', generations.forWidget(placement.widget_id)!.sessionId)">查看</button></template>
+      </div>
       <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
-        <Button variant="ghost" size="sm" @click="emit('edit', placement.widget_id, `修改现有小组件「${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '未命名组件'}」（组件编号 ${placement.widget_id}），请先读取组件，再按我接下来的要求修改。`)">修改</Button>
+        <Button variant="ghost" size="sm" @click="startEdit(placement.widget_id)">让 AI 修改</Button>
         <Button v-if="canPin" variant="ghost" size="sm" @click="pin(placement.widget_id)">固定至桌面</Button>
         <Button variant="ghost" size="sm" @click="rename(placement.widget_id)">重命名</Button>
         <Button variant="ghost" size="sm" @click="selected = placement.widget_id">关联任务</Button>
@@ -146,6 +173,16 @@ function createTask(): void {
       <button type="button" class="resize-handle" :aria-label="`缩放${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以缩放；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: true })" @keydown="keyboardLayout($event, placement, true)">◢</button>
     </div>
   </div>
+  <Dialog :open="Boolean(editing)" :title="`让 AI 修改「${editingTitle}」`" size="md" initial-focus="input" @update:open="open => { if (!open) editing = undefined; }">
+    <form id="widget-edit-form" class="widget-edit" @submit.prevent="submitEdit">
+      <Textarea v-model="editRequest" :rows="4" aria-label="修改要求" placeholder="想怎么改？例如：改成按行业分组，涨跌幅保留两位小数，加一列成交额" @keydown.enter.meta.prevent="submitEdit" @keydown.enter.ctrl.prevent="submitEdit" />
+      <p class="widget-edit-hint">AI 会读取这个组件并在原组件上修改，不会新建组件。</p>
+    </form>
+    <template #foot>
+      <Button variant="secondary" @click="editing = undefined">取消</Button>
+      <Button type="submit" form="widget-edit-form" variant="primary" :disabled="!editRequest.trim()">发送</Button>
+    </template>
+  </Dialog>
   <Dialog :open="Boolean(renaming)" title="重命名小组件" @update:open="open => { if (!open) renaming = undefined; }">
     <form @submit.prevent="saveName"><input v-model="name" aria-label="小组件名称" maxlength="120" autofocus /><Button type="submit" :disabled="saving || !name.trim()">保存</Button></form><p v-if="error" role="alert">{{ error }}</p>
   </Dialog>
@@ -174,6 +211,14 @@ summary::-webkit-details-marker { display: none; }
 .asset-placeholder { position: absolute; border: 2px solid color-mix(in srgb, var(--color-accent) 35%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--color-accent) 6%, transparent); pointer-events: none; }
 .asset-mount:hover > button, .asset-mount:focus-within > button, .dragging .asset-mount > button { opacity: 1; }
 .dragging :deep(iframe) { pointer-events: none; }
+.widget-editing { position: absolute; top: 8px; left: 8px; z-index: 4; display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: .5px solid var(--color-line); border-radius: 999px; background: var(--color-surface-raised); box-shadow: var(--shadow-menu); color: var(--color-text-muted); font-size: 12px; }
+.widget-editing.failed { color: var(--color-danger); }
+.widget-editing button { padding: 2px 8px; border: 0; border-radius: 999px; background: var(--color-hover); color: inherit; font: inherit; cursor: pointer; }
+.widget-editing-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--color-accent); animation: widget-editing-pulse 1.4s ease-in-out infinite; }
+@keyframes widget-editing-pulse { 0%, 100% { opacity: .35; } 50% { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .widget-editing-dot { animation: none; } }
+.widget-edit { display: flex; flex-direction: column; gap: 8px; }
+.widget-edit-hint { margin: 0; color: var(--color-text-faint); font-size: 12px; }
 nav { position: absolute; right: 0; top: 34px; display: flex; flex-direction: column; min-width: 112px; padding: 6px; background: var(--color-bg); border: 1px solid var(--color-line); border-radius: 10px; box-shadow: 0 8px 24px #0002; }
 [role=alert] { color: var(--color-danger); }
 form { display: flex; gap: 12px; }

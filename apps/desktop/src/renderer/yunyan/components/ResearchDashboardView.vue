@@ -26,7 +26,7 @@ const emit = defineEmits<{
   createWithPrompt: [request: DashboardTaskRequest];
   openTask: [sessionId: string];
   checkTask: [task: DashboardTask];
-  taskPrompt: [sessionId: string, prompt: string, send: boolean];
+  taskPrompt: [sessionId: string, prompt: string, send: boolean, displayText?: string];
 }>();
 const {
   tasks, boardTabs, activeBoardPreset, openPresetBoard, activeBoardId, activeBoardName, visibleDashboards, storageError, addBoard,
@@ -37,10 +37,13 @@ const { tasks: automations, act: actOnAutomation, pending: pendingAutomations, a
 const work = useWorkAssets();
 const assetCanvas = computed(() => work.assets.value.canvases.find(item => item.id === activeBoardId.value));
 const boardActionError = ref('');
-function editAsset(widgetId: string, text: string): void {
+function editAsset(widgetId: string, request: string): void {
   const widget = work.assets.value.widgets.find(item => item.id === widgetId);
-  if (props.embedded && widget) emit('taskPrompt', widget.source_session_id, text, false);
-  else { prompt.value = text; showPrompt.value = true; }
+  if (!widget || !activeBoardId.value) return;
+  const displayText = `修改「${widget.title}」：${request}`;
+  const text = `${displayText}\n\n这是看板上已有的小组件（widget_id=${widget.id}）。先用 WorkAssets 的 read_widget 读取它，在原组件的 index.html 上修改，保留已有交互和存储，再 validate_widget 并 show_widget 展示；不要新建组件。`;
+  if (props.embedded) emit('taskPrompt', widget.source_session_id, text, true, displayText);
+  else emit('createWithPrompt', { boardId: activeBoardId.value, prompt: text, displayText, widgetId: widget.id });
 }
 const pendingTasks = computed(() => tasks.value.filter(task => task.boardId === activeBoardId.value && (!task.published || task.error)));
 const generations = useDashboardGenerations();
@@ -340,7 +343,7 @@ onBeforeUnmount(() => {
 
       </article>
     </div>
-      <WorkCanvasWidgets v-if="activeBoardId" :canvas-id="activeBoardId" @edit="editAsset" />
+      <WorkCanvasWidgets v-if="activeBoardId" :canvas-id="activeBoardId" @edit="editAsset" @open-task="emit('openTask', $event)" />
       <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length && !boardGenerations.length && !assetCanvas?.placements.length" class="empty-state">
         <img class="empty-icon" :src="isDark ? emptyBoardDark : emptyBoard" width="120" height="120" alt="" />
         <p>看板是展示小组件的地方<br>描述一个小组件，让云研做出来放在这里</p>

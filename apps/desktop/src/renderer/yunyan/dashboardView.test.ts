@@ -706,3 +706,71 @@ it('renames synced boards with a suffix instead of failing on a duplicate name',
   expect(boards.boardTabs.value.find((board) => board.id === 'canvas-1')?.name).toBe('每日行情 2');
   expect(boards.boardTabs.value.find((board) => board.id === 'canvas-2')?.name).toBe('看板入门 2');
 });
+
+it('asks AI to edit one widget from its menu on the same board', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  const boards = useDashboards();
+  const board = boards.addBoard('估值观察');
+  const state: AppWorkAssets = {
+    widgets: [{ id: 'valuation', title: '估值对比', source_session_id: 'source', workspace_root: '/widgets/valuation', html: '<html><body>估值</body></html>', revision: 1, html_revision: 1, status: 'idle', storage: {}, created_at: '2026-12-09T00:00:00Z' }],
+    canvases: [{ id: board.id, title: '估值观察', placements: [{ id: 'mount', widget_id: 'valuation', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 6, h: 8 }, view_state: {} }] }], bindings: [], sessions: [],
+  } as AppWorkAssets;
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  await useWorkAssets().refresh(true);
+  const send = vi.fn();
+  app = createApp(ResearchDashboardView, { onCreateWithPrompt: send });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('.widget-menu')).not.toBeNull());
+  [...host.querySelectorAll<HTMLButtonElement>('.widget-menu button')].find((button) => button.textContent?.trim() === '让 AI 修改')!.click();
+  await nextTick();
+  const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+  expect(dialog.textContent).toContain('让 AI 修改「估值对比」');
+  const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;
+  textarea.value = '改成按行业分组';
+  textarea.dispatchEvent(new Event('input', { bubbles: true }));
+  await nextTick();
+  dialog.querySelector<HTMLFormElement>('form')!.dispatchEvent(new Event('submit', { cancelable: true }));
+  await nextTick();
+  expect(send).toHaveBeenCalledWith({
+    boardId: board.id, widgetId: 'valuation', displayText: '修改「估值对比」：改成按行业分组',
+    prompt: expect.stringMatching(/^修改「估值对比」：改成按行业分组[\s\S]*widget_id=valuation[\s\S]*不要新建组件/),
+  });
+  expect(document.querySelector('[role="dialog"]')).toBeNull();
+
+  const editSession = (overrides: Record<string, unknown>) => ({ id: 'edit-session', title: '', workspaceId: 'w', cwd: '/w', busy: false, createdAt: '', updatedAt: '', ...overrides }) as unknown as AppSession;
+  sessionsStore().setSessions([editSession({ busy: true })]);
+  useDashboardGenerations().record({ sessionId: 'edit-session', boardId: board.id, title: '修改「估值对比」：改成按行业分组', widgetId: 'valuation' });
+  await nextTick();
+  expect(host.querySelector('[data-mount-id="mount"] .widget-editing')?.textContent).toContain('AI 正在修改…');
+  expect(host.querySelector('[aria-label="正在生成的小组件"]')).toBeNull();
+  sessionsStore().setSessions([editSession({ lastTurnReason: 'failed' })]);
+  await vi.waitFor(() => expect(host.querySelector('[data-mount-id="mount"] .widget-editing')?.textContent).toContain('修改失败'));
+  sessionsStore().setSessions([editSession({ lastTurnReason: 'completed' })]);
+  useDashboardGenerations().record({ sessionId: 'edit-session', boardId: board.id, title: 'x', widgetId: 'valuation' });
+  await vi.waitFor(() => expect(host.querySelector('.widget-editing')).toBeNull());
+});
+
+it('pushes a widget down instead of overlapping it when another widget moves onto it', async () => {
+  vi.stubGlobal('ResizeObserver', class { observe(): void {} unobserve(): void {} disconnect(): void {} });
+  const widget = (id: string) => ({ id, title: id, source_session_id: 'source', workspace_root: `/widgets/${id}`, html: '<html><body>w</body></html>', revision: 1, html_revision: 1, status: 'idle', storage: {}, created_at: '2026-12-09T00:00:00Z' });
+  const state = {
+    widgets: [widget('top'), widget('below')],
+    canvases: [{ id: 'board', title: 'Board', placements: [
+      { id: 'top-mount', widget_id: 'top', span: 2, layout: { mode: 'grid', x: 0, y: 0, w: 6, h: 8 }, view_state: {} },
+      { id: 'below-mount', widget_id: 'below', span: 2, layout: { mode: 'grid', x: 0, y: 8, w: 6, h: 8 }, view_state: {} },
+    ] }], bindings: [], sessions: [],
+  } as AppWorkAssets;
+  api.listWorkAssets.mockImplementation(async () => structuredClone(state));
+  await useWorkAssets().refresh(true);
+  app = createApp(WorkCanvasWidgets, { canvasId: 'board' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('[aria-label="拖动top"]')).not.toBeNull());
+  host.querySelector<HTMLButtonElement>('[aria-label="拖动top"]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+  await vi.waitFor(() => expect(api.actOnWorkAsset).toHaveBeenCalledTimes(2));
+  expect(api.actOnWorkAsset.mock.calls.map(([action]) => action)).toEqual([
+    { operation: 'update_placement', canvas_id: 'board', mount_id: 'top-mount', layout: { mode: 'grid', x: 0, y: 1, w: 6, h: 8 } },
+    { operation: 'update_placement', canvas_id: 'board', mount_id: 'below-mount', layout: { mode: 'grid', x: 0, y: 9, w: 6, h: 8 } },
+  ]);
+});
