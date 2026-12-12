@@ -24,11 +24,11 @@ function openBoard(target: string): void {
 
 <style scoped>
 .original-preset { container-type: inline-size; display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); grid-auto-rows: max(24px, calc((100cqw / 2.12 - 132px) / 12)); gap: 12px; }
-.original-widget { position: relative; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid #e3e3e3; border-radius: 12px; background: white; }
-.expand-widget { position: absolute; top: 10px; right: 10px; z-index: 2; opacity: 0; border: 0; border-radius: 8px; background: #fffffff2; color: #555; width: 28px; height: 28px; cursor: pointer; }
+.original-widget { position: relative; min-width: 0; min-height: 0; overflow: hidden; border: 1px solid light-dark(#e3e3e3, var(--color-line)); border-radius: 12px; background: light-dark(white, var(--color-surface-raised)); }
+.expand-widget { position: absolute; top: 10px; right: 10px; z-index: 2; opacity: 0; border: 0; border-radius: 8px; background: light-dark(#fffffff2, var(--color-surface-raised)); color: light-dark(#555, var(--color-text-muted)); width: 28px; height: 28px; cursor: pointer; }
 .original-widget:hover .expand-widget, .expand-widget:focus-visible { opacity: 1; }
 .original-preset.expanded { display: block; }
 .original-widget.fullscreen { height: calc(100vh - 180px); min-height: 500px; }
-.close-expanded { margin-bottom: 12px; padding: 8px 12px; border: 1px solid #ddd; border-radius: 8px; background: white; cursor: pointer; }
+.close-expanded { margin-bottom: 12px; padding: 8px 12px; border: 1px solid light-dark(#ddd, var(--color-line)); border-radius: 8px; background: light-dark(white, var(--color-surface-raised)); color: var(--color-text); cursor: pointer; }
 @container (max-width: 650px) { .original-widget { grid-column: 1 / -1 !important; grid-row: auto !important; height: calc(var(--widget-height) * 32px); } }
 </style>

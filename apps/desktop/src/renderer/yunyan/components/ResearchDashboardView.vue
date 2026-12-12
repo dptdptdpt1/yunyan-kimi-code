@@ -10,6 +10,7 @@ import PresetWidgetFrame from './PresetWidgetFrame.vue';
 import TaskCenterView from './TaskCenterView.vue';
 import WorkCanvasWidgets from './WorkCanvasWidgets.vue';
 import { useWorkAssets } from '../composables/useWorkAssets';
+import { useDashboardGenerations } from '../composables/useDashboardGenerations';
 import { useAutomations, requestAutomationDraft } from '../composables/useAutomations';
 import { useIsDark } from '@moonshot-ai/app-core/composables';
 import emptyBoard from '../assets/board-empty.svg';
@@ -42,6 +43,8 @@ function editAsset(widgetId: string, text: string): void {
   else { prompt.value = text; showPrompt.value = true; }
 }
 const pendingTasks = computed(() => tasks.value.filter(task => task.boardId === activeBoardId.value && (!task.published || task.error)));
+const generations = useDashboardGenerations();
+const boardGenerations = computed(() => generations.forBoard(activeBoardId.value ?? undefined));
 const taskWidgetId = ref<string>();
 const taskWidget = computed(() => visibleDashboards.value.find(item => item.id === taskWidgetId.value));
 const taskDialogOpen = computed({ get: () => Boolean(taskWidget.value), set: (open: boolean) => { if (!open) taskWidgetId.value = undefined; } });
@@ -149,7 +152,7 @@ watch(activeBoardId, () => {
 }, { immediate: true });
 async function createBoard(): Promise<void> {
   const board = addBoard();
-  prompt.value = promptPlaceholder;
+  prompt.value = '';
   showPrompt.value = true;
   try { await work.act({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name, untitled: true }); } catch (cause) {
     removeBoard(board.id);
@@ -159,7 +162,7 @@ async function createBoard(): Promise<void> {
 function submitPrompt(): void {
   const text = prompt.value.trim();
   if (!text || props.creating) return;
-  createWidget(text);
+  void createWidget(text);
 }
 async function organize(): Promise<void> {
   if (!activeBoardId.value || organizing.value) return;
@@ -187,9 +190,22 @@ const presets = [
   { title: '产业链事件追踪小组件', description: '上下游事件、影响与跟进日历', prompt: '生成产业链事件追踪小组件，按上游、中游、下游整理事件日期、来源、影响标的和待验证事项，附跟进日历。' },
 ];
 
-function createWidget(prompt: string): void {
+async function createWidget(prompt: string): Promise<void> {
   showPresets.value = false;
-  if (activeBoardId.value) emit('createWithPrompt', { boardId: activeBoardId.value, prompt });
+  if (!activeBoardId.value) return;
+  if (boardEditable.value) {
+    emit('createWithPrompt', { boardId: activeBoardId.value, prompt });
+    return;
+  }
+  const board = addBoard();
+  try {
+    await work.act({ operation: 'ensure_canvas', canvas_id: board.id, title: board.name, untitled: true });
+  } catch (cause) {
+    removeBoard(board.id);
+    boardActionError.value = `新建看板失败：${cause instanceof Error ? cause.message : String(cause)}`;
+    return;
+  }
+  emit('createWithPrompt', { boardId: board.id, prompt });
 }
 
 async function refresh(id: string): Promise<boolean> {
@@ -198,9 +214,8 @@ async function refresh(id: string): Promise<boolean> {
   if (!views.value.has(id)) views.value.set(id, { html: null, error: '', loading: false, version: 0 });
   const view = views.value.get(id)!;
   const version = ++view.version;
-  view.html = null;
   view.error = '';
-  view.loading = true;
+  view.loading = view.html === null;
   try {
     let content: string | null | undefined;
     if (item.sourcePath && props.loadFileHtml) {
@@ -215,7 +230,7 @@ async function refresh(id: string): Promise<boolean> {
     }
     if (views.value.get(id) !== view || version !== view.version) return false;
     if (content === undefined || !content.trim()) throw new Error('小组件暂无 HTML 内容，请先生成或更新源文件。');
-    view.html = content;
+    if (view.html !== content) view.html = content;
     touchRefresh(id);
     return true;
   } catch (cause) {
@@ -285,13 +300,23 @@ onBeforeUnmount(() => {
 <template>
   <section class="research-dashboard" :class="{ 'board-expanded': expandedBoard }" aria-label="投研看板" @keydown.esc="expandedBoard = false; showPresets = false">
     <nav v-if="!embedded" class="board-tabs" aria-label="选择看板" role="tablist">
-      <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" @click="setActiveBoard(board.id)"><Icon name="board" />{{ board.name }}</button>
+      <button v-for="board in boardTabs" :id="`tab-${board.id}`" :key="board.id" type="button" role="tab" :aria-selected="board.id === activeBoardId" aria-controls="active-board-panel" :title="board.name" @click="setActiveBoard(board.id)"><Icon name="board" /><span class="tab-name">{{ board.name }}</span></button>
       <button type="button" class="add-board" aria-label="新建看板" title="新建看板" @click="createBoard"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
     </nav>
     <div v-if="boardActionError" class="storage-error board-action-error" role="alert"><span>{{ boardActionError }}</span><button type="button" aria-label="关闭错误提示" @click="boardActionError = ''"><Icon name="close" size="sm" /></button></div>
     <p v-if="storageError" class="storage-error" role="alert">{{ storageError }}</p>
     <div id="active-board-panel" class="board-content" :role="embedded ? 'region' : 'tabpanel'" :aria-label="embedded ? activeBoardName : undefined" :aria-labelledby="embedded ? undefined : `tab-${activeBoardId}`">
       <OriginalPresetBoard v-if="activeBoardPreset" :preset="activeBoardPreset" :refresh-token="financeRefresh" @open-board="openPresetBoard" @create-with-prompt="createWidget" />
+      <div v-if="boardGenerations.length" class="board-tasks" aria-label="正在生成的小组件">
+        <article v-for="item in boardGenerations" :key="item.sessionId" class="board-task">
+          <strong>{{ item.title }}</strong>
+          <p :role="item.running ? 'status' : 'alert'"><span v-if="item.running" class="generation-pulse" aria-hidden="true" />{{ item.running ? '正在生成小组件，完成后会出现在看板上' : '生成失败，打开会话查看原因' }}</p>
+          <div>
+            <Button variant="secondary" size="sm" @click="emit('openTask', item.sessionId)">打开会话</Button>
+            <Button v-if="!item.running" variant="ghost" size="sm" :aria-label="`移除：${item.title}`" @click="generations.dismiss(item.sessionId)">移除</Button>
+          </div>
+        </article>
+      </div>
       <div v-if="pendingTasks.length" class="board-tasks" aria-label="看板生成任务">
         <article v-for="task in pendingTasks" :key="task.sessionId" class="board-task">
           <strong>{{ task.title }}</strong>
@@ -316,7 +341,7 @@ onBeforeUnmount(() => {
       </article>
     </div>
       <WorkCanvasWidgets v-if="activeBoardId" :canvas-id="activeBoardId" @edit="editAsset" />
-      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length && !assetCanvas?.placements.length" class="empty-state">
+      <div v-if="!activeBoardPreset && !visibleDashboards.length && !pendingTasks.length && !boardGenerations.length && !assetCanvas?.placements.length" class="empty-state">
         <img class="empty-icon" :src="isDark ? emptyBoardDark : emptyBoard" width="120" height="120" alt="" />
         <p>看板是展示小组件的地方<br>描述一个小组件，让云研做出来放在这里</p>
       </div>
@@ -363,21 +388,22 @@ onBeforeUnmount(() => {
 .research-dashboard { position: relative; display: flex; flex-direction: column; height: 100%; min-height: 0; overflow: hidden; color: var(--color-text); background: var(--color-surface); font-family: var(--font-ui); container-type: inline-size; }
 .research-dashboard.board-expanded { position: fixed; inset: 0; z-index: 100; }
 .board-tabs { display: flex; align-items: center; box-sizing: border-box; flex: 0 0 44px; gap: 4px; padding: 6px 16px 6px 10px; border-bottom: .5px solid var(--color-line); -webkit-app-region: drag; overflow-x: auto; scrollbar-width: none; }
-.board-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 6px; background: transparent; border: 0; border-radius: 8px; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; -webkit-app-region: no-drag; cursor: pointer; white-space: nowrap; }
+.board-tabs button { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; gap: 4px; height: 32px; padding: 0 6px; background: transparent; border: 0; border-radius: 8px; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; -webkit-app-region: no-drag; cursor: pointer; white-space: nowrap; max-width: 220px; }
+.board-tabs button > .tab-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .board-tabs button[aria-selected=true] { color: var(--color-text); background: var(--color-hover); }
 .board-tabs svg { width: 16px; height: 16px; }.board-tabs .add-board { width: 32px; padding: 0; }.board-tabs .add-board svg { width: 20px; height: 20px; }
 .board-content { flex: 1; min-height: 0; position: relative; overflow: auto; padding: 16px 16px 88px; scrollbar-width: thin; }
-.board-content.show-grid { background-image: radial-gradient(#c8ced4 1px, transparent 1px); background-size: 20px 20px; }
+.board-content.show-grid { background-image: radial-gradient(light-dark(#c8ced4, var(--color-line)) 1px, transparent 1px); background-size: 20px 20px; }
 .empty-state { position: absolute; inset: 0 0 45px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; pointer-events: none; }
 .empty-icon { width: 120px; height: 120px; user-select: none; }
 .empty-state p { text-align: center; font-size: 14px; line-height: 20px; color: var(--color-text-muted); }
 .floating-controls { position: absolute; z-index: 5; bottom: 20px; left: 50%; display: flex; flex-direction: column; align-items: center; gap: 20px; transform: translateX(-50%); max-width: calc(100% - 24px); }
 .floating-controls.with-prompt { bottom: 20px; }
-.floating-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px; border: .5px solid var(--color-line); border-radius: 16px; box-shadow: 0 2px 10px 2px #0000001a; background: #fffffff2; backdrop-filter: blur(16px); }
-.floating-toolbar button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 4px; border: 0; border-radius: 12px; color: #686e70; background: transparent; cursor: pointer; }.floating-toolbar button.active { color: #fff; background: #222625; }.floating-toolbar button[aria-pressed=true]:not(.active) { background: #e8edef; color: #20282d; }.floating-toolbar svg { width: 20px; height: 20px; }
-.prompt-card { box-sizing: border-box; width: min(768px, calc(100cqw - 32px)); padding: 16px 16px 12px; border: 1px solid #ececec; border-radius: 24px; box-shadow: 0 2px 12px #0000000a; background: #fffffff5; backdrop-filter: blur(16px); }
-.prompt-card textarea { display: block; box-sizing: border-box; width: 100%; min-height: 48px; max-height: 240px; resize: vertical; padding: 0; border: 0; outline: none; background: transparent; color: #42474b; font: inherit; font-size: 16px; line-height: 24px; }.prompt-card textarea::placeholder { color: #a3a5a6; }.prompt-card:focus-within { border-color: #c4cdd6; }
-.prompt-footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; }.prompt-footer button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: #555; cursor: pointer; }.prompt-footer svg { width: 18px; height: 18px; }.prompt-hint { color: var(--color-text-faint); font-size: 14px; }.prompt-footer .send-prompt { margin-left: auto; color: #fff; background: #252a2e; }.prompt-footer .send-prompt:disabled { opacity: 1; background: #d9dbdc; cursor: default; }
+.floating-toolbar { display: flex; align-items: center; gap: 8px; padding: 6px; border: .5px solid var(--color-line); border-radius: 16px; box-shadow: 0 2px 10px 2px #0000001a; background: light-dark(#fffffff2, var(--color-surface-raised)); backdrop-filter: blur(16px); }
+.floating-toolbar button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; padding: 4px; border: 0; border-radius: 12px; color: light-dark(#686e70, var(--color-text-muted)); background: transparent; cursor: pointer; }.floating-toolbar button.active { color: light-dark(#fff, var(--color-bg)); background: light-dark(#222625, var(--color-text)); }.floating-toolbar button[aria-pressed=true]:not(.active) { background: light-dark(#e8edef, var(--color-hover)); color: light-dark(#20282d, var(--color-text)); }.floating-toolbar svg { width: 20px; height: 20px; }
+.prompt-card { box-sizing: border-box; width: min(768px, calc(100cqw - 32px)); padding: 16px 16px 12px; border: 1px solid light-dark(#ececec, var(--color-line)); border-radius: 24px; box-shadow: 0 2px 12px #0000000a; background: light-dark(#fffffff5, var(--color-surface-raised)); backdrop-filter: blur(16px); }
+.prompt-card textarea { display: block; box-sizing: border-box; width: 100%; min-height: 48px; max-height: 240px; resize: vertical; padding: 0; border: 0; outline: none; background: transparent; color: light-dark(#42474b, var(--color-text)); font: inherit; font-size: 16px; line-height: 24px; }.prompt-card textarea::placeholder { color: light-dark(#a3a5a6, var(--color-text-faint)); }.prompt-card:focus-within { border-color: light-dark(#c4cdd6, var(--color-text-faint)); }
+.prompt-footer { display: flex; align-items: center; gap: 8px; margin-top: 12px; }.prompt-footer button { display: flex; align-items: center; justify-content: center; width: 32px; height: 32px; border: 0; border-radius: 50%; background: transparent; color: light-dark(#555, var(--color-text-muted)); cursor: pointer; }.prompt-footer svg { width: 18px; height: 18px; }.prompt-hint { color: var(--color-text-faint); font-size: 14px; }.prompt-footer .send-prompt { margin-left: auto; color: light-dark(#fff, var(--color-bg)); background: light-dark(#252a2e, var(--color-text)); }.prompt-footer .send-prompt:disabled { opacity: 1; background: light-dark(#d9dbdc, var(--color-line)); cursor: default; }
 h2, p { margin: 0; }
 h2 { font-size: var(--text-sm); line-height: 1.5; font-weight: 600; }
 .widget-card.wide { grid-column: span 2; }
@@ -390,8 +416,8 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 .widget-grid.focused { grid-template-columns: minmax(0, 1fr); flex: 1; }
 .widget-card.expanded { grid-column: 1 / -1; display: flex; flex-direction: column; height: 100%; }
 .expanded .viewer { flex: 1; height: auto; min-height: 420px; }
-.presets { position: absolute; bottom: calc(100% + 12px); display: grid; width: 280px; max-width: calc(100cqw - 32px); padding: 6px; border: 1px solid #e5e7e9; border-radius: 12px; background: #fff; box-shadow: 0 6px 30px #0002; }
-.presets button { display: flex; flex-direction: column; gap: 5px; padding: 12px; border: 0; border-radius: 7px; text-align: left; background: #fff; color: #353b40; font: inherit; cursor: pointer; }.presets button:hover { background: #f4f6f8; }
+.presets { position: absolute; bottom: calc(100% + 12px); display: grid; width: 280px; max-width: calc(100cqw - 32px); padding: 6px; border: 1px solid light-dark(#e5e7e9, var(--color-line)); border-radius: 12px; background: light-dark(#fff, var(--color-surface-raised)); box-shadow: 0 6px 30px #0002; }
+.presets button { display: flex; flex-direction: column; gap: 5px; padding: 12px; border: 0; border-radius: 7px; text-align: left; background: light-dark(#fff, var(--color-surface-raised)); color: light-dark(#353b40, var(--color-text)); font: inherit; cursor: pointer; }.presets button:hover { background: light-dark(#f4f6f8, var(--color-hover)); }
 .presets strong { font-size: var(--text-sm); }
 .presets span { color: var(--color-text-muted); font-size: var(--text-xs); }
 .viewer-message { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: var(--space-4); padding: var(--space-6); text-align: center; color: var(--color-text-muted); }
@@ -405,6 +431,10 @@ iframe { display: block; width: 100%; height: 100%; border: 0; }
 .board-task p { color: var(--color-text-muted); margin: 12px 0; }
 .board-task [role="alert"] { color: var(--color-danger); }
 .board-task > div { display: flex; gap: 8px; }
+.board-task p { display: flex; align-items: center; gap: 8px; }
+.generation-pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--color-accent); animation: generation-pulse 1.4s ease-in-out infinite; }
+@keyframes generation-pulse { 0%, 100% { opacity: .35; transform: scale(.8); } 50% { opacity: 1; transform: scale(1); } }
+@media (prefers-reduced-motion: reduce) { .generation-pulse { animation: none; } }
 .widget-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; margin-top: 16px; gap: 16px; }
 .widget-card { position: relative; min-width: 0; overflow: hidden; background: var(--color-surface-raised); border: .5px solid var(--color-line); border-radius: 16px; }
 .widget-header { position: absolute; z-index: 1; top: 8px; right: 8px; display: flex; flex-wrap: nowrap; gap: 4px; padding: 0; opacity: 0; transition: opacity .15s; }

@@ -124,6 +124,7 @@ await test('mirrors release bytes, verifies anonymous downloads, and publishes t
   }
   assert.equal(remote.calls.at(-1).method, 'PATCH');
   assert.equal(JSON.parse(remote.calls.at(-1).body).release_status, 'latest');
+  assert.match(JSON.parse(remote.calls.at(-1).body).body, /^## 安装说明[\s\S]*「更多信息」，再点「仍要运行」[\s\S]*Mirror of https:\/\/github\.com\/dptdptdpt1\/yunyan-kimi-code\/releases\/tag\//);
 });
 
 await test('rejects drafts, prereleases, invalid tags, missing digests, and corrupted local assets', async (t) => {

@@ -32,6 +32,11 @@ export function presetRuntime(config: PresetRuntimeConfig): void {
   function report(error: unknown): void {
     parent.postMessage({ type: 'kimi-preset-error', token: config.token, message: error instanceof Error ? error.message : String(error) }, '*');
   }
+  const applyTheme = (theme: string) => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme === 'dark' ? 'dark' : 'light';
+  };
+  applyTheme(config.theme ?? 'light');
   const widget = {
     widgetId: config.widgetId,
     title: config.title,
@@ -112,7 +117,7 @@ export function presetRuntime(config: PresetRuntimeConfig): void {
       const previous = { ...storage };
       for (const key of Object.keys(storage)) delete storage[key];
       Object.assign(storage, updated);
-      if ((response.theme === 'light' || response.theme === 'dark') && widget.theme !== response.theme) { widget.theme = response.theme; themeListeners.forEach(callback => callback(widget.theme)); }
+      if ((response.theme === 'light' || response.theme === 'dark') && widget.theme !== response.theme) { widget.theme = response.theme; applyTheme(widget.theme); themeListeners.forEach(callback => callback(widget.theme)); }
       const input = config.asset ? response.input as Record<string, unknown> | undefined : storage['__widget_input__'] ? JSON.parse(storage['__widget_input__']) as Record<string, unknown> : undefined;
       if (JSON.stringify(widget.inputState.currentInput) !== JSON.stringify(input)) {
         widget.inputState.currentInput = input;

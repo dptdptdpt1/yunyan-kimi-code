@@ -164,12 +164,14 @@ summary { list-style: none; cursor: pointer; border: 1px solid var(--color-line)
 summary::-webkit-details-marker { display: none; }
 .asset-mount:hover summary, .widget-menu:focus-within summary, .widget-menu[open] summary { opacity: 1; }
 .drag-handle, .resize-handle { position: absolute; z-index: 3; border: 0; background: transparent; color: var(--color-text-muted); touch-action: none; user-select: none; opacity: 0; }
-.drag-handle { left: 4px; right: 4px; top: 0; height: 32px; cursor: grab; border-radius: 14px 14px 0 0; }
+.drag-handle { left: 50%; top: 2px; width: 72px; height: 16px; transform: translateX(-50%); cursor: grab; border-radius: 8px; }
+.drag-handle::before { content: ''; position: absolute; left: 22px; right: 22px; top: 6px; height: 4px; border-radius: 2px; background: var(--color-text-faint); }
+.drag-handle:hover { background: var(--color-hover); }
 .resize-handle { bottom: 0; right: 0; width: 24px; height: 24px; cursor: nwse-resize; border-radius: 0 0 12px; }
-.asset-mount:has(.drag-handle:hover), .asset-mount.moving { outline: 2px solid #cfe3ff; }
-.asset-mount.moving { box-shadow: 0 12px 32px #0002; cursor: grabbing; }
+.asset-mount:has(.drag-handle:hover), .asset-mount.moving { outline: 2px solid color-mix(in srgb, var(--color-accent) 35%, transparent); }
+.asset-mount.moving { box-shadow: var(--shadow-menu); cursor: grabbing; }
 .asset-mount.moving .drag-handle { cursor: grabbing; }
-.asset-placeholder { position: absolute; border: 2px solid #cfe3ff; border-radius: 16px; background: #f5f9ff; pointer-events: none; }
+.asset-placeholder { position: absolute; border: 2px solid color-mix(in srgb, var(--color-accent) 35%, transparent); border-radius: 16px; background: color-mix(in srgb, var(--color-accent) 6%, transparent); pointer-events: none; }
 .asset-mount:hover > button, .asset-mount:focus-within > button, .dragging .asset-mount > button { opacity: 1; }
 .dragging :deep(iframe) { pointer-events: none; }
 nav { position: absolute; right: 0; top: 34px; display: flex; flex-direction: column; min-width: 112px; padding: 6px; background: var(--color-bg); border: 1px solid var(--color-line); border-radius: 10px; box-shadow: 0 8px 24px #0002; }

@@ -274,10 +274,19 @@ function setActiveBoard(name: string): void {
   }
 }
 
-function registerBoard(id: string, name: string): void {
+function availableBoardName(title: string, id: string): string {
+  const base = title.trim() || '未命名看板';
+  const taken = new Set(boardTabs.value.filter(item => item.id !== id).map(item => item.name));
+  let name = base;
+  for (let suffix = 2; taken.has(name); suffix += 1) name = `${base} ${suffix}`;
+  return name;
+}
+
+function registerBoard(id: string, title: string): void {
   initialize();
   if (builtInBoards.some(item => item.id === id)) return;
   const existing = customBoards.value.find(item => item.id === id);
+  const name = availableBoardName(title, id);
   if (existing) {
     if (existing.name !== name) renameBoard(id, name);
     existing.serverOwned = true;

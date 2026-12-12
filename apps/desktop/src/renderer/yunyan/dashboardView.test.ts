@@ -13,11 +13,13 @@ import { useWorkAssets } from './composables/useWorkAssets';
 import TaskCenterView from './components/TaskCenterView.vue';
 import AutomationTaskCard from './components/AutomationTaskCard.vue';
 import ArtifactsDrawerPanel from './components/ArtifactsDrawerPanel.vue';
-import type { AppWorkAssets, AppAutomation } from '@moonshot-ai/app-core/api';
+import type { AppWorkAssets, AppAutomation, AppSession } from '@moonshot-ai/app-core/api';
 import { resetWorkModeForTest, useWorkMode } from './composables/useWorkMode';
 import { presetCatalog } from './presets/catalog';
 import { readPresetStorage } from './presets/storage';
 import { resetDashboardsForTest, useDashboards } from './composables/useDashboards';
+import { resetDashboardGenerationsForTest, useDashboardGenerations } from './composables/useDashboardGenerations';
+import { sessionsStore } from '@moonshot-ai/app-client/stores';
 
 let app: App | undefined;
 let host: HTMLDivElement;
@@ -38,6 +40,8 @@ beforeEach(async () => {
   api.listCronTasks.mockResolvedValue({ schedulerEnabled: true, timezone: 'Asia/Shanghai', tasks: [{ id: 'daily', prompt: '更新行情', cron: '0 17 * * 1-5', recurring: true, nextFireAt: '2026-12-10T09:00:00Z', lastFiredAt: '2026-12-09T09:00:00Z' }] });
   vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
   resetDashboardsForTest();
+  resetDashboardGenerationsForTest();
+  sessionsStore().setSessions([]);
   resetWorkModeForTest();
   localStorage.clear();
   host = document.createElement('div');
@@ -157,7 +161,8 @@ it('creates a board with an unsent draft, then renames and removes it from the b
   host.querySelector<HTMLButtonElement>('[aria-label="新建看板"]')!.click();
   await nextTick();
   const input = host.querySelector<HTMLTextAreaElement>('[aria-label="描述你想搭建的小组件"]')!;
-  expect(input.value).toContain('先问我几个问题');
+  expect(input.value).toBe('');
+  expect(input.placeholder).toContain('先问我几个问题');
   expect(send).not.toHaveBeenCalled();
   const state = useDashboards();
   const id = state.activeBoardId.value;
@@ -272,7 +277,7 @@ it('reads a bound widget from the latest completed run and runs its task directl
   await vi.waitFor(() => expect(api.actOnAutomation).toHaveBeenCalledWith(task.id, 'run', undefined));
 });
 
-it('submits from the onboarding board without replacing it and shows generated widgets alongside its content', async () => {
+it('creates a new board when a widget is requested from the built-in onboarding board', async () => {
   const boards = useDashboards();
   boards.addDashboard({ title: '学习提醒', htmlContent: '<html><body><button>打卡</button></body></html>', boardName: '看板入门', select: false });
   const send = vi.fn();
@@ -285,11 +290,14 @@ it('submits from the onboarding board without replacing it and shows generated w
   input.value = '添加一个每日学习提醒';
   input.dispatchEvent(new Event('input', { bubbles: true }));
   await nextTick();
-  host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
-  expect(send).toHaveBeenCalledWith({ boardId: 'onboarding', prompt: input.value });
-  expect(boards.activeBoardId.value).toBe('onboarding');
   await vi.waitFor(() => expect(host.querySelector<HTMLIFrameElement>('.widget-grid iframe')?.srcdoc).toContain('打卡'));
-  expect(host.querySelectorAll('iframe').length).toBeGreaterThan(1);
+  host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
+  const created = boards.activeBoardId.value;
+  expect(created).not.toBe('onboarding');
+  expect(send).toHaveBeenCalledWith({ boardId: created, prompt: '添加一个每日学习提醒' });
+  expect(api.actOnWorkAsset).toHaveBeenCalledWith(expect.objectContaining({ operation: 'ensure_canvas', canvas_id: created, untitled: true }));
+  expect(boards.boardTabs.value.find((board) => board.id === 'onboarding')).toBeDefined();
 });
 
 it('persists widget input and broadcasts it to the same widget mounted in conversation and board', async () => {
@@ -528,19 +536,19 @@ it('keeps an unsent widget request after a failed create and clears it once the 
   input().dispatchEvent(new Event('input', { bubbles: true }));
   await nextTick();
   host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
+  await vi.waitFor(() => expect(send).toHaveBeenCalledOnce());
   props.creating = true;
   await nextTick();
   props.creating = false;
   await nextTick();
-  expect(send).toHaveBeenCalledOnce();
   expect(input().value).toBe('做一个估值小组件');
   app?.unmount();
   mount();
-  host.querySelector<HTMLButtonElement>('[aria-label="编辑看板"]')!.click();
   await nextTick();
+  expect(useDashboards().activeBoardId.value).not.toBe('onboarding');
   expect(input().value).toBe('做一个估值小组件');
   host.querySelector<HTMLButtonElement>('[aria-label="发送小组件需求"]')!.click();
-  expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '做一个估值小组件' }));
+  await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ prompt: '做一个估值小组件' })));
   expect(useDashboards().promptDraft.value).toBe('做一个估值小组件');
 });
 
@@ -648,4 +656,53 @@ it('embeds session tasks inside the task center without a second heading or crea
   expect(embedded.querySelector('.heading')).toBeNull();
   expect(embedded.querySelector('img')).toBeNull();
   expect([...embedded.querySelectorAll('button')].some((button) => button.textContent?.trim() === '新建任务')).toBe(false);
+});
+
+it('shows a generating card only while a board request runs and keeps only real failures', async () => {
+  const boards = useDashboards();
+  const board = boards.addBoard('估值观察');
+  const session = (overrides: Record<string, unknown>) => ({ id: 'board-session', title: '', workspaceId: 'w', cwd: '/w', busy: false, createdAt: '', updatedAt: '', ...overrides }) as unknown as AppSession;
+  sessionsStore().setSessions([session({ busy: true })]);
+  useDashboardGenerations().record({ sessionId: 'board-session', boardId: board.id, title: '估值对比小组件' });
+  app = createApp(ResearchDashboardView);
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await nextTick();
+  const card = () => host.querySelector('[aria-label="正在生成的小组件"] .board-task');
+  expect(card()?.textContent).toContain('正在生成小组件');
+  expect(card()?.textContent).not.toContain('移除');
+
+  sessionsStore().setSessions([session({ lastTurnReason: 'completed' })]);
+  await vi.waitFor(() => expect(card()).toBeNull());
+
+  useDashboardGenerations().record({ sessionId: 'board-session', boardId: board.id, title: '估值对比小组件' });
+  sessionsStore().setSessions([session({ lastTurnReason: 'failed' })]);
+  await vi.waitFor(() => expect(card()?.textContent).toContain('生成失败，打开会话查看原因'));
+  [...card()!.querySelectorAll('button')].find((button) => button.textContent?.trim() === '移除')!.click();
+  await nextTick();
+  expect(card()).toBeNull();
+});
+
+it('keeps a legacy widget mounted while refreshing unchanged content', async () => {
+  const boards = useDashboards();
+  boards.addBoard('行情');
+  boards.addDashboard({ title: '行情', htmlContent: '<html><body>行情</body></html>' });
+  app = createApp(ResearchDashboardView);
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('.widget-grid iframe')).not.toBeNull());
+  const frame = host.querySelector('.widget-grid iframe');
+  host.querySelector<HTMLButtonElement>('[aria-label="刷新看板"]')!.click();
+  await nextTick();
+  expect(host.querySelector('.viewer-message')).toBeNull();
+  await nextTick();
+  expect(host.querySelector('.widget-grid iframe')).toBe(frame);
+});
+
+it('renames synced boards with a suffix instead of failing on a duplicate name', () => {
+  const boards = useDashboards();
+  boards.addBoard('每日行情');
+  boards.syncBoards([{ id: 'canvas-1', title: '每日行情' }, { id: 'canvas-2', title: '看板入门' }]);
+  expect(boards.boardTabs.value.find((board) => board.id === 'canvas-1')?.name).toBe('每日行情 2');
+  expect(boards.boardTabs.value.find((board) => board.id === 'canvas-2')?.name).toBe('看板入门 2');
 });

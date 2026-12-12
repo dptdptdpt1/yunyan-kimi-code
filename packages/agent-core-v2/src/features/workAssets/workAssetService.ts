@@ -10,6 +10,8 @@ import { workAssetsSchema, canvasSchema, placementSchema, layoutSchema, assetObj
 
 import { firstCanvasSpace, tidyCanvas } from './workCanvasLayout';
 
+const EXTERNAL_RESOURCE = /<(?:script|iframe|frame|embed|object)\b[^>]*\bsrc\s*=\s*["']?(?:https?:)?\/\/|<link\b[^>]*\bhref\s*=\s*["']?(?:https?:)?\/\/|@import\s+(?:url\()?\s*["']?(?:https?:)?\/\//i;
+
 const FILE = 'work-assets.json';
 const storedAssetsSchema = workAssetsSchema.extend({ canvases: canvasSchema.extend({ placements: placementSchema.extend({ layout: layoutSchema.optional() }).array() }).array() });
 function readAssets(raw: unknown): WorkAssets {
@@ -140,6 +142,7 @@ export class WorkAssetService implements IWorkAssetService {
         if (!stat.isFile() || stat.size > 10_485_760) throw new Error('组件必须是小于 10 MB 的普通 HTML 文件');
         const html = await readFile(path, 'utf8');
         if (!/<html[\s>]/i.test(html) || !/<\/html\s*>/i.test(html)) throw new Error('组件 HTML 不完整，保留上次有效版本');
+        if (EXTERNAL_RESOURCE.test(html)) throw new Error('组件不能引用外部脚本、样式或网页（运行时禁止联网，会显示空白），请把需要的代码内联到 index.html 后重新校验');
         if (html !== widget.html) { widget.html = html; widget.html_revision += 1; widget.revision += 1; }
         return { widget_id: widget.id, html_revision: widget.html_revision, validated: true };
       }
@@ -153,7 +156,7 @@ export class WorkAssetService implements IWorkAssetService {
         if (!canvas) throw new Error('目标看板不存在');
         const mounted = canvas.placements.find(item => item.widget_id === widget.id);
         if (mounted) return mounted;
-        const placement = { id: randomUUID(), widget_id: widget.id, span: action.span ?? 2, view_state: {}, layout: action.layout ? layoutSchema.parse(action.layout) : firstCanvasSpace(canvas.placements.map(item => item.layout), action.span ? action.span * 6 : 5, 8) };
+        const placement = { id: randomUUID(), widget_id: widget.id, span: action.span ?? 2, view_state: {}, layout: action.layout ? layoutSchema.parse(action.layout) : firstCanvasSpace(canvas.placements.map(item => item.layout), action.span ? action.span * 6 : 6, 8) };
         canvas.placements.push(placement);
         if (canvas.untitled) {
           let title = widget.title;

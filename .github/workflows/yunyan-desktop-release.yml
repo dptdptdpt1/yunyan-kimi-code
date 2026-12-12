@@ -226,7 +226,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
-        run: >-
-          gh release create "v${VERSION}" dist-yunyan/*
-          --draft --target "$GITHUB_SHA" --title "Yunyan Work ${VERSION}"
-          --notes-file dist-yunyan/changelog.zh.md
+        run: |
+          { cat dist-yunyan/changelog.zh.md; printf '\n'; cat scripts/yunyan-install-guide.zh.md; } > "$RUNNER_TEMP/release-body.md"
+          gh release create "v${VERSION}" dist-yunyan/* \
+            --draft --target "$GITHUB_SHA" --title "Yunyan Work ${VERSION}" \
+            --notes-file "$RUNNER_TEMP/release-body.md"

@@ -51,7 +51,7 @@ function act(action: Record<string, unknown>): Promise<unknown> {
       return result.result;
     } finally {
       mutations -= 1;
-      await refresh();
+      await refresh(true);
     }
   });
   queue = work.then(() => undefined, () => undefined);

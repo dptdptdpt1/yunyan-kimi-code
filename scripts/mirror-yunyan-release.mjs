@@ -225,7 +225,8 @@ export async function publishMirror(plan, { token, commit, request = fetch, repo
     }
   }
   let release = await api('GET', `/releases/tags/${encodeURIComponent(plan.tag)}`, undefined, true);
-  const details = { name: `Yunyan Work ${plan.version}`, body: `Mirror of https://github.com/dptdptdpt1/yunyan-kimi-code/releases/tag/${plan.tag}` };
+  const guide = await readFile(new URL('./yunyan-install-guide.zh.md', import.meta.url), 'utf8');
+  const details = { name: `Yunyan Work ${plan.version}`, body: `${guide.trim()}\n\nMirror of https://github.com/dptdptdpt1/yunyan-kimi-code/releases/tag/${plan.tag}` };
   if (!release) {
     release = await api('POST', '/releases', {
       ...details, tag_name: plan.tag, target_commitish: commit, release_status: 'pre',

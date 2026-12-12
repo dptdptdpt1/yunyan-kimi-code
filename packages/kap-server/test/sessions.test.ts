@@ -5687,6 +5687,7 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   expect(JSON.stringify(await kap.turns(source.id))).toContain('widget_view');
   expect(JSON.stringify(await kap.turns(source.id))).toContain(widget.id);
   const placements = (await list()).canvases.map(canvas => canvas.placements[0]!);
+  expect(placements[0]!.layout).toMatchObject({ mode: 'grid', w: 6 });
   await action({ operation: 'update_placement', canvas_id: 'board-a', mount_id: placements[0]!.id, layout: { mode: 'grid', x: 4, y: 5, w: 6, h: 9 } });
   await action({ operation: 'update_placement', canvas_id: 'board-b', mount_id: placements[1]!.id, layout: { mode: 'free', x: 120, y: 160, w: 420, h: 320 } });
   await expect(action({ operation: 'update_placement', canvas_id: 'board-a', mount_id: placements[0]!.id, layout: { mode: 'grid', x: 10, y: 0, w: 6, h: 9 } })).rejects.toThrow();
@@ -5707,6 +5708,9 @@ kapTest('persists independent widget assets, placements and schema-validated tas
   expect((await list()).widgets[0]).toMatchObject({ html_revision: 2, input: { count: 2 } });
   await writeFile(htmlPath, '<html>incomplete');
   await expect(action({ operation: 'validate_widget', widget_id: widget.id })).rejects.toThrow();
+  expect((await list()).widgets[0]!.html).toContain('Updated');
+  await writeFile(htmlPath, '<html><head><script src="https://cdn.example.test/chart.js"></script></head><body>Chart</body></html>');
+  await expect(action({ operation: 'validate_widget', widget_id: widget.id })).rejects.toThrow(/外部脚本/);
   expect((await list()).widgets[0]!.html).toContain('Updated');
   model.script(reply(call('Automation', { operation: 'create', task: { title: 'Counter update', description: 'Compute counter total', prompt: 'Return the total from input count.', kind: 'widget', widget_path: htmlPath, board_name: 'Board A', enabled: false, schedule: { kind: 'manual' } } })), say('Created paused task.'));
   await kap.prompt(source.id, 'Create the task.', { permissionMode: 'yolo' });

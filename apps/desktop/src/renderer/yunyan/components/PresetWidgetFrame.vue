@@ -160,6 +160,6 @@ onBeforeUnmount(() => { disposed = true; window.removeEventListener('message', o
 <style scoped>
 .preset-frame { position: relative; width: 100%; height: 100%; }
 iframe { display: block; border: 0; width: 100%; height: 100%; background: transparent; }
-.preset-error { position: absolute; bottom: 8px; left: 8px; right: 8px; padding: 8px 12px; border: 1px solid #e6b7b7; border-radius: 8px; background: #fff5f5f5; color: #a32929; font-size: 12px; line-height: 18px; }
+.preset-error { position: absolute; bottom: 8px; left: 8px; right: 8px; padding: 8px 12px; border: 1px solid color-mix(in srgb, var(--color-danger) 35%, transparent); border-radius: 8px; background: color-mix(in srgb, var(--color-danger) 8%, var(--color-surface-raised)); color: var(--color-danger); font-size: 12px; line-height: 18px; }
 button { margin-left: 12px; border: 0; border-radius: 4px; padding: 3px 6px; cursor: pointer; font: inherit; }
 </style>
