@@ -715,8 +715,16 @@ it('asks AI to edit one widget from its menu on the same board', async () => {
   app.use(createKimiI18n({ locale: 'zh' }));
   app.mount(host);
   await vi.waitFor(() => expect(host.querySelector('.widget-menu')).not.toBeNull());
-  [...host.querySelectorAll<HTMLButtonElement>('.widget-menu button')].find((button) => button.textContent?.trim() === '让 AI 修改')!.click();
+  const openEdit = async () => {
+    [...host.querySelectorAll<HTMLButtonElement>('.widget-menu button')].find((button) => button.textContent?.trim() === '让 AI 修改')!.click();
+    await nextTick();
+  };
+  await openEdit();
+  expect(host.querySelector('[data-mount-id="mount"]')?.classList.contains('ai-working')).toBe(true);
+  [...document.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === '取消')!.click();
   await nextTick();
+  expect(host.querySelector('[data-mount-id="mount"]')?.classList.contains('ai-working')).toBe(false);
+  await openEdit();
   const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
   expect(dialog.textContent).toContain('让 AI 修改「估值对比」');
   const textarea = dialog.querySelector<HTMLTextAreaElement>('textarea')!;

@@ -10,9 +10,11 @@ import {
   saveStickyPermission,
   saveStickyPermissionAt,
 } from '@moonshot-ai/app-core/lib';
-import { safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
+import { isDesktop, safeGetString, safeRemove, safeSetString, STORAGE_KEYS } from '@moonshot-ai/app-core/lib';
 import { sessionsStore } from './sessions';
 import { clientPinia } from './pinia';
+
+const FALLBACK_PERMISSION_MODE: PermissionMode = isDesktop ? 'auto' : 'manual';
 import type { PersistSessionProfilePatch } from '../client/useModelProviderState';
 
 safeRemove(STORAGE_KEYS.permissionExplicit);
@@ -68,7 +70,7 @@ export const usePermissionsStore = defineStore('kimi.permissions', () => {
 
   const resolvedDefault = computed<PermissionMode>(() => {
     if (stickyAt.value > 0 && stickyAt.value >= daemonDefaultAt.value) return sticky.value;
-    return daemonDefault.value ?? 'manual';
+    return daemonDefault.value ?? FALLBACK_PERMISSION_MODE;
   });
 
   function forSession(sid: string): PermissionMode | undefined {
@@ -84,7 +86,7 @@ export const usePermissionsStore = defineStore('kimi.permissions', () => {
     if (stickyAt.value >= runStartedAt) return sticky.value;
     if (!daemonDefaultSeen.value) return undefined;
     if (stickyAt.value > 0 && stickyAt.value >= daemonDefaultAt.value) return sticky.value;
-    return daemonDefault.value ?? 'manual';
+    return daemonDefault.value ?? FALLBACK_PERMISSION_MODE;
   }
 
   function forActive(): PermissionMode | undefined {

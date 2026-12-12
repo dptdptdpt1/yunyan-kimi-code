@@ -17,7 +17,7 @@ import {
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
 import { IConfigService } from '#/app/config/config';
 import { ISessionEventBus } from '#/app/event/eventBus';
-import { DEFAULT_PERMISSION_MODE_SECTION } from '#/agent/permissionMode/configSection';
+import { DEFAULT_PERMISSION_MODE_SECTION, initialPermissionMode } from '#/agent/permissionMode/configSection';
 import { IManagedPolicyService } from '#/app/managedPolicy/managedPolicy';
 import { IKosongConfigService } from '#/features/providerCatalog/config/kosongConfig';
 import { permissionModeConfiguredKey } from '#/agent/permissionMode/permissionModeOps';
@@ -391,7 +391,10 @@ export class AgentLifecycleService extends Disposable implements IAgentLifecycle
     } else if (opts.initialProfile !== undefined) {
       initialProfile = profile.applyBindingSnapshot(opts.initialProfile);
     }
-    const permissionMode = this.config.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION);
+    const permissionMode: PermissionMode | undefined = initialPermissionMode(
+      this.config.get<PermissionMode>(DEFAULT_PERMISSION_MODE_SECTION),
+      this.bootstrap.args.experimentalProfile,
+    );
     const hasManagedModeConstraint =
       this.managedPolicy?.managedConfig?.[DEFAULT_PERMISSION_MODE_SECTION] !== undefined ||
       this.managedPolicy?.policy?.permission?.allowedModes !== undefined;

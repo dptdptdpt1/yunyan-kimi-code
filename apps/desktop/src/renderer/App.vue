@@ -1603,11 +1603,21 @@ async function handleOpenDashboardTask(sessionId: string): Promise<void> {
 async function handleDashboardPrompt(sessionId: string, prompt: string, send: boolean, displayText?: string): Promise<void> {
   await handleOpenDashboardTask(sessionId);
   if (client.activeSessionId.value !== sessionId) return;
-  await handleHandoffToWork(send && displayText ? displayText : prompt);
-  if (send && client.activeSessionId.value === sessionId) {
-    pendingDashboardPrompt.value = { sessionId, prompt, ...(displayText ? { displayText } : {}) };
-    await dispatchDashboardPrompt();
+  if (!send) {
+    await handleHandoffToWork(prompt);
+    return;
   }
+  setNavTab('work');
+  client.closeSessionAdmin();
+  artifactsDrawerOpen.value = false;
+  if (panel.panelExpanded.value) panel.toggleExpanded();
+  const pending = { sessionId, prompt, ...(displayText ? { displayText } : {}) };
+  pendingDashboardPrompt.value = pending;
+  await dispatchDashboardPrompt();
+  if (pendingDashboardPrompt.value !== pending) return;
+  pendingDashboardPrompt.value = undefined;
+  await handleHandoffToWork(prompt);
+  client.notify({ severity: 'info', title: '当前对话还在处理中，修改要求已填入输入框，稍后发送即可' });
 }
 
 async function handleOpenDashboardSource(path: string, sessionId?: string): Promise<void> {

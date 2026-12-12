@@ -156,7 +156,7 @@ function createTask(): void {
 <template>
   <div v-if="canvas?.placements.length" ref="grid" class="asset-grid" :class="{ dragging: drag.active.value }" :style="{ height: `${canvasHeight}px` }">
     <div v-if="previewPlacement" class="asset-placeholder" aria-hidden="true" :style="mountStyle(previewPlacement, true)" />
-    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id, 'ai-working': generations.widgetBusy(placement.widget_id) }" :style="mountStyle(placement)">
+    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id, 'ai-working': editing === placement.widget_id || generations.widgetBusy(placement.widget_id) }" :style="mountStyle(placement)">
       <button type="button" class="drag-handle" :aria-label="`拖动${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以移动；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: false })" @keydown="keyboardLayout($event, placement, false)"></button>
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
       <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
