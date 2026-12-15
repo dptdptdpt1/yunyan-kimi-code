@@ -38,7 +38,7 @@ import {
   createKimiDefaultHeaders,
   KIMI_CODE_PROVIDER_NAME,
   type KimiHostIdentity,
-} from '@moonshot-ai/kimi-code-oauth';
+} from '@moonshot-ai/kimi-code-account';
 import type { ServiceClassRecipe } from '@moonshot-ai/agent-core-v2/_base/di/fiber';
 import { RemoteEnvironmentProviderFactory } from '@moonshot-ai/agent-core-v2/remote';
 import { IAutomationService } from '@moonshot-ai/agent-core-v2/features/cron/automationService';
@@ -48,7 +48,7 @@ import Fastify, { type FastifyInstance } from 'fastify';
 import { installErrorHandler } from './error-handler';
 import { trackHttpConnections } from './httpConnections';
 import { createInstanceRegistry, type InstanceRegistration } from './instanceRegistry';
-import { transformOpenApiDocument } from './openapi/transforms';
+import { transformAsyncApiDocument, transformOpenApiDocument } from './openapi/transforms';
 import { registerRequestLogging } from './requestLogging';
 import { resolveRequestId } from './request-id';
 import { registerApiV1Routes } from './routes/registerApiV1Routes';
@@ -70,7 +70,6 @@ import {
 import { extractWsBearerToken } from './transport/ws/bearerProtocol';
 import { SessionEventBroadcaster, toConfigWarningItems } from './transport/ws/v1/sessionEventBroadcaster';
 import { registerWsV1, WS_PATH as WS_PATH_V1 } from './transport/ws/v1/registerWsV1';
-import { registerWsDebug, WS_DEBUG_PATH } from './transport/ws/debug/registerWsDebug';
 import { startUnixRpcServer } from './transport/stdioRpc';
 import { getServerVersion } from './version';
 import { classify } from './security/bindClassify';
@@ -127,7 +126,6 @@ export interface ServerStartOptions {
   readonly skipInstanceRegistry?: boolean;
   readonly logLevel?: ServerLogLevel;
   readonly logger?: ServerLogger;
-  readonly debugEndpoints?: boolean;
   readonly bindClass?: 'lan' | 'public';
   readonly allowedHosts?: readonly string[];
   readonly corsOrigins?: readonly string[];
@@ -183,7 +181,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     await assertWebAssets(opts.webAssetsDir);
   }
   const enableShutdown = exposureClass === 'loopback' || opts.allowRemoteShutdown === true;
-  const debugEndpoints = exposureClass === 'loopback' && opts.debugEndpoints === true;
   const logger = opts.logger ?? createServerLogger({ level: opts.logLevel ?? 'info' });
   const onUnhandledRejection = (reason: unknown): void => {
     logger.error(
@@ -341,7 +338,18 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   }
 
   try {
-    await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
+    const startedAt = Date.now();
+    const indexStatus = await core.accessor.get(ISessionIndex).prepare({ deadlineMs: 3000 });
+    if (indexStatus.state === 'preparing' || indexStatus.state === 'degraded') {
+      logger.warn(
+        {
+          state: indexStatus.state,
+          reason: indexStatus.reason,
+          elapsedMs: Date.now() - startedAt,
+        },
+        'session index not ready within startup budget; serving authoritative reads until ready',
+      );
+    }
   } catch (error) {
     logger.warn(
       { err: error instanceof Error ? error.message : String(error) },
@@ -402,9 +410,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   const close = async (): Promise<void> => {
     await core.accessor.get(IAutomationService).dispose();
     await rpcServer?.close();
-    if (wssDebug !== undefined) {
-      for (const client of wssDebug.clients) client.terminate();
-    }
     configChangedPublisher.close();
     await remoteControlManager.close();
     await worktrees.close();
@@ -477,7 +482,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
           requestClose,
         );
   const conversations = new ConversationService(core);
-  const sessionRating = createServerSessionRating(core, { debugEndpoints, logger });
+  const sessionRating = createServerSessionRating(core, logger);
   const broadcaster = new SessionEventBroadcaster({
     core,
     logger,
@@ -564,7 +569,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     registry: connectionRegistry,
     broadcaster,
   });
-  const wssDebug = debugEndpoints ? registerWsDebug() : undefined;
 
   const handleUpgrade = async (
     req: IncomingMessage,
@@ -573,10 +577,8 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   ): Promise<void> => {
     const url = req.url ?? '';
     const isV1 = url === WS_PATH_V1 || url.startsWith(`${WS_PATH_V1}?`);
-    const isDebug = url === WS_DEBUG_PATH || url.startsWith(`${WS_DEBUG_PATH}?`);
-    const wss = isV1 ? wssV1 : isDebug ? wssDebug : undefined;
     const hostProxyTarget = matchHostProxyPath(url);
-    if (wss === undefined && hostProxyTarget === undefined) {
+    if (!isV1 && hostProxyTarget === undefined) {
       socket.destroy();
       return;
     }
@@ -638,12 +640,12 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     }
 
     (socket as Socket).setNoDelay(true);
-    if (wss === undefined) {
+    if (!isV1) {
       await proxyHostWebSocket(hostBridges, hostProxyTarget!, req, socket, head, opts.clientKind);
       return;
     }
-    if (isV1) hostBridges.activate();
-    wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
+    hostBridges.activate();
+    wssV1.handleUpgrade(req, socket, head, (ws) => wssV1.emit('connection', ws, req));
   };
   app.server.on('upgrade', (req, socket, head) => {
     void handleUpgrade(req, socket, head).catch((error: unknown) =>
@@ -654,7 +656,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
   app.addHook('preClose', async () => {
     connectionRegistry.closeAll('server shutting down');
     wssV1.close();
-    wssDebug?.close();
     httpConnections.closeWhenIdle();
   });
   app.addHook('onClose', async () => {
@@ -674,7 +675,6 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
       serverId: registration.serverId,
       serverVersion,
       hostIdentity: opts.hostIdentity,
-      debugEndpoints,
       enableShutdown,
       remoteControl: {
         service: remoteControlManager,
@@ -707,7 +707,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
     app.get('/asyncapi.json', async (_req, reply) => {
       return reply
         .type('application/json')
-        .send(createAsyncApiDocument({ version: serverVersion, serverHost: host }));
+        .send(transformAsyncApiDocument(createAsyncApiDocument({ version: serverVersion, serverHost: host })));
     });
 
     app.get('/openapi.json', async (_req, reply) => {
@@ -721,7 +721,7 @@ export async function startServer(opts: ServerStartOptions): Promise<RunningServ
 
     if (opts.socketPath !== undefined) {
       await app.ready();
-      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1, wssDebug });
+      rpcServer = await startUnixRpcServer(opts.socketPath, { app, wssV1 });
       boundPort = 0;
     } else {
       await listenWithPortRetry({

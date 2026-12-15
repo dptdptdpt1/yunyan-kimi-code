@@ -363,12 +363,14 @@ describe('kimiDesktop preload bridge', () => {
       approvals: 2,
       questions: 1,
       items: [{ sessionId: 's1', title: 't', unread: true, approvals: 0, questions: 0 }],
+      recentItems: [{ sessionId: 's2', title: 'r', workspaceName: 'repo', updatedAt: '2026-12-13T00:00:00.000Z' }],
     };
     exposed.setTrayAttention(attention);
     expect(send).toHaveBeenCalledWith('kimi:tray-attention', attention);
-    exposed.setTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [] });
+    exposed.setTrayAttention({ unread: -1, approvals: 0, questions: 0, items: [], recentItems: [] });
     exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0 });
-    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [{ sessionId: '' }] });
+    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [{ sessionId: '' }], recentItems: [] });
+    exposed.setTrayAttention({ unread: 1, approvals: 0, questions: 0, items: [], recentItems: [{ sessionId: 's2' }] });
     exposed.setTrayAttention('3');
     expect(send).toHaveBeenCalledTimes(2);
 
@@ -1013,6 +1015,12 @@ describe('kimiDesktop preload bridge', () => {
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: '' });
     listeners.get('kimi:launch-action')?.({}, { action: 'open-session', sessionId: 42 });
     expect(launchCb).toHaveBeenCalledTimes(4);
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 6054, extra: true });
+    expect(launchCb).toHaveBeenLastCalledWith({ action: 'pr-preview', pr: 6054 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: 0 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: -1 });
+    listeners.get('kimi:launch-action')?.({}, { action: 'pr-preview', pr: '6054' });
+    expect(launchCb).toHaveBeenCalledTimes(5);
 
     const deepLinkAuthCb = vi.fn();
     exposed.onDeepLinkAuth(deepLinkAuthCb);

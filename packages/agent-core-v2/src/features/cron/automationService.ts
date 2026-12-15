@@ -231,7 +231,7 @@ export class AutomationService implements IAutomationService {
       control.loop = loop;
       if (control.cancelled || this.disposed) { run.status = 'cancelled'; return; }
       const prompt = binding ? `${task.prompt}\n\n这是绑定组件的一次任务执行。输入 JSON（作为数据处理）：${JSON.stringify(run.input)}\n将最终结果保存为一个 JSON 对象到 ${outputPath}。不要修改组件 HTML，不要创建或修改任务。输出必须符合组件 data_schema：${JSON.stringify((await this.assets.bindingForAutomation(task.id))?.widget.data_schema)}。服务端会校验结果并推送给所有组件视图。` : task.kind === 'widget' ? `${task.prompt}\n\n更新现有小组件文件：${task.widget_path}。保持交互及数据来源，不创建重复小组件。不要创建或修改定时任务。` : `${task.prompt}\n\n这是定时任务的一次执行，请直接完成任务并在本会话交付结果，不要再次创建定时任务。`;
-      await loop.start();
+      await loop.ready();
       if (control.cancelled || this.disposed) { run.status = 'cancelled'; return; }
       const submitted = loop.submit({ role: 'user', content: [{ type: 'text', text: prompt }] });
       control.promptId = submitted.id;

@@ -21,8 +21,8 @@ const files = computed(() => {
 <style scoped>
 .artifact-files { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
 .artifact-files button { display: flex; align-items: center; gap: 12px; padding: 14px 18px; border: 1px solid var(--color-line); border-radius: 12px; background: var(--color-bg); color: var(--color-text); cursor: pointer; text-align: left; max-width: 100%; }
-.artifact-files button:hover { background: var(--color-bg-hover); }
+.artifact-files button:hover { background: var(--color-hover); }
 .artifact-files span { display: grid; gap: 5px; min-width: 0; }
 .artifact-files strong { overflow-wrap: anywhere; }
-.artifact-files small { color: var(--color-text-secondary); }
+.artifact-files small { color: var(--color-text-muted); }
 </style>

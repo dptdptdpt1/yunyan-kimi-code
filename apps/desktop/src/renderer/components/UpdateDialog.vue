@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import { useI18n } from 'vue-i18n';
-import { Button, Checkbox, Dialog } from '@moonshot-ai/app-ui';
+import { Button, Checkbox, Dialog, Link } from '@moonshot-ai/app-ui';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { useUpdateStatus } from '@moonshot-ai/app-client/composables';
 import { configStore } from '@moonshot-ai/app-client/stores';
@@ -116,7 +116,7 @@ async function onRestartNow(): Promise<void> {
       <div class="upd-foot">
         <div class="upd-foot-actions">
           <template v-if="status.state === 'available'">
-            <Button variant="ghost" @click="onSkip">{{ t('sidebar.updateSkip') }}</Button>
+            <Link variant="muted" class="upd-skip" @click="onSkip">{{ t('sidebar.updateSkip') }}</Link>
             <Button @click="onDownload">{{ t('sidebar.updateDownloadNow') }}</Button>
           </template>
           <template v-else-if="status.state === 'downloading'">
@@ -124,11 +124,11 @@ async function onRestartNow(): Promise<void> {
             <Button disabled>{{ t('sidebar.updateDownloadingButton', { percent }) }}</Button>
           </template>
           <template v-else-if="status.state === 'downloaded'">
-            <Button variant="ghost" @click="open = false">{{ t('sidebar.updateRestartLater') }}</Button>
+            <Button variant="secondary" @click="open = false">{{ t('sidebar.updateRestartLater') }}</Button>
             <Button @click="onRestartNow">{{ t('sidebar.updateRestartNow') }}</Button>
           </template>
           <template v-else-if="status.state === 'error'">
-            <Button variant="danger" @click="onDownload">{{ t('sidebar.updateRetry') }}</Button>
+            <Button variant="primary" @click="onDownload">{{ t('sidebar.updateRetry') }}</Button>
           </template>
         </div>
         <Checkbox
@@ -215,6 +215,9 @@ async function onRestartNow(): Promise<void> {
   align-items: center;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+.upd-skip {
+  margin-right: auto;
 }
 .upd-auto {
   align-self: flex-end;

@@ -7,9 +7,9 @@ import { createFakeKimiWebApi } from '../src/testing/fakeKimiWebApi';
 import { resetKimiClientDeps, setKimiClientDeps } from '../src/client/deps';
 import { createSessionSelection } from '../src/client/sessionSelection';
 import { createConversationPool } from '../src/composables/useConversations';
+import { useWorkspaceNavigation } from '../src/composables/useWorkspaceNavigation';
 import { noopProductTracker, setProductTracker } from '../src/contracts';
 import { sessionsStore } from '../src/stores/sessions';
-import { setWorkspacesHooks, workspacesStore } from '../src/stores/workspaces';
 
 function session(id: string): AppSession {
   return {
@@ -52,7 +52,6 @@ describe('session selection transcript prefetch', () => {
   });
 
   afterEach(() => {
-    setWorkspacesHooks(null);
     resetClientApi();
     resetKimiClientDeps();
     setProductTracker(noopProductTracker);
@@ -105,17 +104,18 @@ describe('session selection transcript prefetch', () => {
       setMainView: vi.fn(),
       setSessionLoading: setLoading,
     });
-    setWorkspacesHooks({
+    const { openWorkspaceDraft } = useWorkspaceNavigation({
       selectSession: selection.selectSession,
-      setActiveSessionId,
-      setSessionLoading: setLoading,
-      setMainView: vi.fn(),
-      writeSessionUrl: vi.fn(),
+      openDraft: () => {
+        setActiveSessionId(undefined);
+        setLoading(false);
+      },
+      leaveToDraft: vi.fn(),
     });
 
     await selection.selectSession('a', { urlMode: 'none' });
     expect(loading).toBe(true);
-    workspacesStore().openWorkspaceDraft('workspace', { entry: 'newChat' });
+    openWorkspaceDraft('workspace', { entry: 'newChat' });
     expect(sessionsStore().activeSessionId).toBeUndefined();
     expect(loading).toBe(false);
 

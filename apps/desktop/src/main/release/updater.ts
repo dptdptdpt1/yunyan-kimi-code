@@ -12,6 +12,7 @@ import { log } from '../diagnostics/log';
 import { isPreviewVersion } from './release-channel';
 import { isPrPreviewActive } from './pr-preview-runtime';
 import { whenServerRegionSource } from '../server/region';
+import { restoreRuntimeEnvironmentForRelaunch } from '../app/runtime-environment';
 import { markQuitting, sendToRenderer } from '../window/window-registry';
 import { trackDesktopEvent } from '../diagnostics/track';
 import { isUpdateRolloutEligible, type UpdateRolloutInfo } from './update-rollout';
@@ -519,6 +520,7 @@ export function startAutoUpdater(deps: StartAutoUpdaterDeps): UpdateController |
         await runBeforeRestart(deps.beforeRestart);
         log.info(`[kimi-desktop] installing update ${current.version ?? 'unknown'} (quitAndInstall)`);
         markQuitting();
+        restoreRuntimeEnvironmentForRelaunch();
         updater.quitAndInstall(true, true);
       } catch (error) {
         setStatus({ ...current, state: 'error', message: error instanceof Error ? error.message : String(error) });

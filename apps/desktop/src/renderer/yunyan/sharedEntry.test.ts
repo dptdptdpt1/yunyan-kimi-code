@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { compile, computed, createApp, defineComponent, effectScope, h, nextTick, ref, type App } from 'vue';
+import { compile, createApp, defineComponent, effectScope, h, nextTick, ref, type App } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { ConversationStatus } from '@moonshot-ai/app-core/client/types';
@@ -26,7 +26,7 @@ import { panelLauncherItems } from '../lib/panelLauncher';
 import { FINANCE_P0_SCENARIOS, KHA_FEATURED_FINANCE_AGENTS, YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from './config/brand';
 import { resetKhaChatForTest, useKhaChat } from './composables/useKhaChat';
 import { resetWorkModeForTest, useWorkMode, useWorkUiAppearance } from './composables/useWorkMode';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useWorkspaceNavigation, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 
 const mocks = vi.hoisted(() => ({ client: null as unknown, probePluginSupport: vi.fn(async () => {}), copyText: vi.fn(async () => true) }));
 vi.mock('@moonshot-ai/app-client/client', () => ({
@@ -53,7 +53,10 @@ vi.mock('@moonshot-ai/app-core/lib', async (importOriginal) => ({
   hasDesktopBridge: () => true,
   copyTextToClipboard: mocks.copyText,
 }));
-vi.mock('@moonshot-ai/app-client/trace', () => ({ isTraceEnabled: () => true }));
+vi.mock('@moonshot-ai/app-client/trace', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@moonshot-ai/app-client/trace')>()),
+  isTraceEnabled: () => true,
+}));
 vi.mock('@moonshot-ai/app-components', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@moonshot-ai/app-components')>()),
   ChatPane: { render: () => null },
@@ -132,6 +135,7 @@ beforeEach(() => {
   workspacesStore().clearWorkspaces();
   workspacesStore().storedActiveWorkspaceId = null;
   filesStore().fileTreeRootByWorkspace = {};
+  const workspaceViews = useWorkspaceViews();
   mocks.client = {
     flatSessions: ref([]), doneSessions: ref([]), backend: ref('local'),
     onboarded: ref(true), dangerousBypassAuth: ref(false), turns: ref([]), pendingApprovals: ref([]),
@@ -139,10 +143,10 @@ beforeEach(() => {
     isStartingFirstPrompt: ref(false), compaction: ref({ state: 'idle' }), sessionLoading: ref(false),
     hasMoreMessages: ref(false), loadingMoreMessages: ref(false),
     historyWindowState: ref({ startIndex: 0, totalCount: 0 }), sessionPlans: ref([]),
-    workspacesView: computed(() => workspacesStore().workspacesView),
-    activeWorkspaceId: computed(() => workspacesStore().activeWorkspaceId),
+    workspacesView: workspaceViews.workspacesView,
+    activeWorkspaceId: workspaceViews.activeWorkspaceId,
     draftEntry: ref('workspace'), draftEntryNonce: ref(0),
-    visibleWorkspace: computed(() => workspacesStore().visibleWorkspace),
+    visibleWorkspace: workspaceViews.visibleWorkspace,
     status: ref({ cwd: '' }), activeTurnError: ref(null), activeTurnRetry: ref(null), activeTurnEnd: ref(null),
     recentSessionsForWorkspace: () => [], activeSessionId: ref(''), activeSessionArchived: ref(false),
     activeSessionEnvironment: ref('local'), sessionById: () => undefined,
@@ -166,13 +170,17 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+function workspaceNavigation() {
+  return useWorkspaceNavigation({ selectSession: async () => {}, openDraft: () => {}, leaveToDraft: () => {} });
+}
+
 function mountPane(): void {
   app = createApp({
     render: () => h(ConversationPane, {
       ref: pane, status: { cwd: '' } as ConversationStatus, supportsReplyFeedback: false,
       enabledPluginLabels: enabledPluginLabels.value, khaConnected: khaConnected.value,
       onLaunchKhaAgent: launchKhaAgent,
-      onSelectWorkspace: (id: string | null) => id === null ? workspacesStore().openUnscopedDraft() : workspacesStore().openWorkspaceDraft(id),
+      onSelectWorkspace: (id: string | null) => id === null ? workspaceNavigation().openUnscopedDraft() : workspaceNavigation().openWorkspaceDraft(id),
       artifactsCount: 2, artifactsOpen: true, onToggleArtifacts: toggleArtifacts, onSubmit: submit,
     }),
   });
@@ -369,7 +377,7 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.ws-unscoped')?.textContent).toContain('不使用项目');
     host.querySelector<HTMLButtonElement>('.ws-unscoped')!.click();
     await nextTick();
-    expect(workspacesStore().activeWorkspaceId).toBeNull();
+    expect(useWorkspaceViews().activeWorkspaceId.value).toBeNull();
     expect(host.querySelector('.ws-chip-name')?.textContent).toBe('选择项目');
     expect(submit).not.toHaveBeenCalled();
     useWorkMode().setEngineeringMode(true);
@@ -1481,6 +1489,6 @@ describe('shared research entry integration', () => {
     expect(items()).not.toEqual(expect.arrayContaining(['term']));
     expect(items()).not.toEqual(expect.arrayContaining(['inspector']));
     useWorkMode().setEngineeringMode(true);
-    expect(items()).toEqual(expect.arrayContaining(['diff', 'term', 'inspector']));
+    expect(items()).toEqual(expect.arrayContaining(['diff', 'term']));
   });
 });

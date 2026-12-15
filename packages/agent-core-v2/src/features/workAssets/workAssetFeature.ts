@@ -1,5 +1,4 @@
 import { Feature } from '#/features/feature';
-import { registerFeature } from '#/features/featureRegistry';
 import { ScopeActivation } from '#/_base/di/instantiation';
 import { LifecycleScope } from '#/app/scopes';
 import { IBootstrapService } from '#/app/bootstrap/bootstrap';
@@ -16,4 +15,3 @@ export class WorkAssetFeature extends Feature {
     this.contributeTool(IWorkAssetTool, WorkAssetTool, { name: 'WorkAssets', domain: 'work-assets', when: accessor => ['desktop', 'web'].includes(accessor.get(IBootstrapService).args.surface ?? '') });
   }
 }
-registerFeature(WorkAssetFeature);

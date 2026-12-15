@@ -242,11 +242,11 @@ onScopeDispose(() => { generation += 1; viewportObserver?.disconnect(); });
 
 <style scoped>
 .office-preview { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-ui, var(--font-sans)); }
-.office-status { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; color: var(--color-text-secondary); font-size: 13px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
+.office-status { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 32px; color: var(--color-text-muted); font-size: 13px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
 .office-status > span { max-width: 360px; }
-.office-status--error :deep(svg) { color: var(--color-text-faint, var(--color-text-secondary)); }
+.office-status--error :deep(svg) { color: var(--color-text-faint); }
 .office-status strong { color: var(--color-text); font-size: 14px; font-weight: 550; }
-.office-status-detail { max-width: 420px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--color-hover); color: var(--color-text-secondary); font: 11px/16px var(--font-mono, monospace); text-align: left; overflow-wrap: anywhere; }
+.office-status-detail { max-width: 420px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--color-hover); color: var(--color-text-muted); font: 11px/16px var(--font-mono, monospace); text-align: left; overflow-wrap: anywhere; }
 .office-document-viewport { position: relative; flex: 1; min-height: 0; overflow: hidden; background: #f6f7f9; }
 .office-document { display: block; width: 100%; height: 100%; border: 0; background: #f6f7f9; }
 .office-grid { flex: 1; min-height: 0; overflow: auto; background: #fff; color: #1f2328; }
@@ -257,9 +257,9 @@ th { position: sticky; left: 0; z-index: 1; padding: 3px 4px; border-right: 1px 
 td.office-spill { overflow: visible; text-overflow: clip; }
 thead th { top: 0; z-index: 2; }
 thead th.office-corner { z-index: 3; }
-.office-sheetbar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-top: 1px solid var(--color-line); background: var(--color-surface, var(--color-bg)); font-size: 12px; color: var(--color-text-secondary); }
+.office-sheetbar { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border-top: 1px solid var(--color-line); background: var(--color-surface, var(--color-bg)); font-size: 12px; color: var(--color-text-muted); }
 .office-sheet-tabs { display: flex; flex: 1; min-width: 0; gap: 2px; overflow-x: auto; scrollbar-width: none; }
-.office-sheet-tab { flex: none; max-width: 160px; padding: 6px 12px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-secondary); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.office-sheet-tab { flex: none; max-width: 160px; padding: 6px 12px; overflow: hidden; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-muted); font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .office-sheet-tab:hover { background: var(--color-hover); color: var(--color-text); }
 .office-sheet-tab[aria-selected='true'] { background: var(--color-hover); color: var(--color-text); font-weight: 550; box-shadow: inset 0 -2px 0 var(--color-accent); }
 .office-sheet-meta { flex: none; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -202,7 +202,7 @@ it('reports damaged documents and keeps cloud files out of local native open act
   expect(host.textContent).not.toContain('Open in default app');
   file.value = { ...file.value, path: 'legacy.doc' };
   await nextTick();
-  expect(host.textContent).toContain("Can't preview this file");
+  expect(host.textContent).toContain("This file format can't be previewed yet");
   expect(nativeOpen).not.toHaveBeenCalled();
 });
 

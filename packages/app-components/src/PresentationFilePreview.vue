@@ -131,15 +131,15 @@ onScopeDispose(() => { generation += 1; bytes = undefined; window.removeEventLis
 
 <style scoped>
 .presentation-preview { display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; overflow: hidden; font-family: var(--font-ui, var(--font-sans)); }
-.presentation-status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: 0; padding: 32px; color: var(--color-text-secondary); font-size: 13px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
+.presentation-status { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; margin: 0; padding: 32px; color: var(--color-text-muted); font-size: 13px; line-height: 20px; text-align: center; overflow-wrap: anywhere; }
 .presentation-status > span { max-width: 360px; }
 .presentation-status strong { color: var(--color-text); font-size: 14px; font-weight: 550; }
-.presentation-status-detail { max-width: 420px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--color-hover); color: var(--color-text-secondary); font: 11px/16px var(--font-mono, monospace); text-align: left; overflow-wrap: anywhere; }
+.presentation-status-detail { max-width: 420px; margin-top: 4px; padding: 8px 12px; border-radius: 8px; background: var(--color-hover); color: var(--color-text-muted); font: 11px/16px var(--font-mono, monospace); text-align: left; overflow-wrap: anywhere; }
 .presentation-status--block { flex: 1; }
 .presentation-status--overlay { position: absolute; inset: 0; z-index: 3; background: var(--color-surface, var(--color-bg)); }
 .presentation-preview { position: relative; }
 .presentation-stage.is-hidden { visibility: hidden; }
-.presentation-warning { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--color-text-secondary); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
+.presentation-warning { margin: 0; padding: 6px 12px; font-size: 12px; color: var(--color-text-muted); border-bottom: 1px solid var(--color-line); overflow-wrap: anywhere; }
 .presentation-stage { position: relative; display: flex; flex: 1; min-height: 0; }
 .presentation-frame { flex: 1; width: 100%; min-height: 0; border: 0; background: #f6f7f9; }
 </style>

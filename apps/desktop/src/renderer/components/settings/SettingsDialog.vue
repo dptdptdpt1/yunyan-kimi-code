@@ -5,7 +5,7 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { AppSession } from '../../api/types';
 import { serverEndpointLabel } from '../../api/config';
 import { useDialogFocus } from '@moonshot-ai/app-components';
-import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
+import { useConfirmDialog, useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import LanguageSwitcher from './LanguageSwitcher.vue';
 import YunyanSettingsSection from '../../yunyan/components/YunyanSettingsSection.vue';
 import { BrowserTabTitleSetting, FontSettingsPage, FontSettingsRow, GlobalAgentsMdSetting, useSettingsSubpage } from '@moonshot-ai/app-components';
@@ -20,15 +20,8 @@ import { saveDefaultOpenInTarget, useDefaultOpenInTarget } from '@moonshot-ai/ap
 import { canSetDockIconChoice, useDockIconChoice, type DockIconChoice } from '../../lib/dockIconChoice';
 import {
   buildSecondaryModelPatch,
-  commitLevel,
-  defaultThinkingLevelFor,
-  effortLabel,
   logWarn,
-  modelThinkingAvailability,
   nativePath,
-  segmentsFor,
-  thinkingLevelFromConfig,
-  thinkingLevelToConfig,
   workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { track } from '../../lib/track';
@@ -37,15 +30,15 @@ import BrowserSettingsTab from '../browser/BrowserSettingsTab.vue';
 import { copyTextToClipboard, hasDesktopBridge, isLinuxDesktop, isMacosDesktop, isRcLocation, prefersNativeTitleBar, providerDisplayName } from '@moonshot-ai/app-core/lib';
 import { useContextInspector, useSessionMentions, useSidebarTabs } from '@moonshot-ai/app-core/composables';
 import { configStore, hostsStore, workspacesStore, modelsStore } from '@moonshot-ai/app-client/stores';
-import { useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
+import { runningSendModeOptions, useActivityRunFolding, useInlineSlashTrigger, usePasteImageAutoMention, useRunningSendMode, useTurnFolding, type RunningSendMode, type SettingsHighlightKey } from '@moonshot-ai/app-client';
 import { useVibrancy } from '../../composables/useVibrancy';
 import { usePreventSystemSleep } from '../../composables/usePreventSystemSleep';
 import { useTerminalScreenReader } from '../../composables/useTerminalScreenReader';
 import { isSleepPreventionMode } from '../../../shared/prevent-sleep';
-import { downloadTraceLog, isTraceEnabled, setTraceEnabled } from '@moonshot-ai/app-client/trace';
-import { useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
+import { debugModeLockSource, downloadTraceLog, isDebugModeEnabled, setDebugModeEnabled } from '@moonshot-ai/app-client/trace';
+import { useDebugContextOverlay, useUpdateStatus, type UpdateCheckResult } from '@moonshot-ai/app-client/composables';
 import type { ColorScheme, FontScale } from '@moonshot-ai/app-client/client';
-import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo, ThinkingLevel } from '../../api/types';
+import type { AppConfig, AppModel, ManagedQuotaResult, ManagedUserInfo } from '../../api/types';
 import PlanUsageCard from './PlanUsageCard.vue';
 import { SecondaryModelPicker } from '@moonshot-ai/app-components';
 import { PlanUpgradeCard } from '@moonshot-ai/app-components';
@@ -71,6 +64,7 @@ const { sidebarTabs } = useSidebarTabs();
 const { contextInspectorEnabled } = useContextInspector();
 
 const { turnFolding, setTurnFolding } = useTurnFolding();
+const { workspaceById } = useWorkspaceViews();
 const { activityRunFolding, setActivityRunFolding } = useActivityRunFolding();
 const { pasteImageAutoMention, setPasteImageAutoMention } = usePasteImageAutoMention();
 const { inlineSlashTrigger, setInlineSlashTrigger } = useInlineSlashTrigger();
@@ -81,6 +75,8 @@ function onRunningSendModeChange(mode: RunningSendMode): void {
   setRunningSendMode(mode);
   track('settings_changed', { key: 'running-send-mode', value: mode, source_panel: 'settings' });
 }
+
+const runningSendOptions = computed(() => runningSendModeOptions(t));
 
 const { sessionMentions } = useSessionMentions();
 const desktopBridge = hasDesktopBridge();
@@ -167,9 +163,6 @@ const towerToggleEnabled = computed(
 );
 const towerLockedByEnv = computed(() => towerFeature.value?.source === 'env');
 const towerLocked = computed(() => towerLockedByEnv.value || labProfilePending.value);
-const towerPendingRestart = computed(
-  () => towerFeature.value?.enabled === true && !towerFeature.value.active,
-);
 
 async function onBetaMasterChange(on: boolean): Promise<void> {
   if (on) {
@@ -562,6 +555,7 @@ function copyServerAddress(): void {
 }
 
 const updateTracker = useUpdateStatus();
+const { debugContextVisible, setDebugContextVisible } = useDebugContextOverlay();
 const checkingUpdate = ref(false);
 const checkResult = ref<UpdateCheckResult | null>(null);
 
@@ -689,36 +683,6 @@ async function setSecondaryModel(value: { model: string | null; effort?: string 
   });
 }
 
-const defaultModelInfo = computed(() =>
-  props.config?.defaultModel ? modelInfoById.value[props.config.defaultModel] : undefined,
-);
-const defaultThinkingAvailability = computed(() => modelThinkingAvailability(defaultModelInfo.value));
-const defaultThinkingSegments = computed(() => segmentsFor(defaultModelInfo.value));
-
-function defaultThinkingLevel(): ThinkingLevel {
-  return (
-    thinkingLevelFromConfig(props.config?.thinking, defaultModelInfo.value) ??
-    defaultThinkingLevelFor(defaultModelInfo.value)
-  );
-}
-
-const activeDefaultThinkingSegment = computed(() => {
-  const segs = defaultThinkingSegments.value;
-  const level = defaultThinkingLevel();
-  return segs.includes(level) ? level : '';
-});
-
-const defaultThinkingOptions = computed(() =>
-  defaultThinkingSegments.value.map((seg) => ({ value: seg, label: effortLabel(seg) })),
-);
-
-function setDefaultThinkingSegment(draft: string): void {
-  const level = commitLevel(defaultModelInfo.value, draft);
-  emit('updateConfig', {
-    thinking: thinkingLevelToConfig(level),
-  } as Partial<AppConfig>);
-}
-
 function toggleTelemetry(): void {
   const enabled = props.config?.telemetry !== false;
   track('telemetry_consent_changed', { enabled: !enabled });
@@ -802,7 +766,7 @@ function archiveWorkspaceOf(session: AppSession): { id: string; label: string; p
   const id = workspacesStore().workspaceIdForSession(session);
   const workspace = workspacesStore().workspaces.find((w) => w.id === id);
   if (workspace === undefined) return { id: workspaceRootKey(session.cwd), label: nativePath(session.cwd) };
-  const shortPath = workspacesStore().workspaceById.get(id)?.shortPath ?? nativePath(workspace.root);
+  const shortPath = workspaceById.value.get(id)?.shortPath ?? nativePath(workspace.root);
   return { id, label: workspace.name, path: hostsStore().workspacePathLabel({ shortPath, hostId: workspace.hostId }, t) };
 }
 
@@ -937,7 +901,7 @@ defineExpose({ confirmDiscard });
               <LanguageSwitcher />
             </div>
             <BrowserTabTitleSetting v-if="!desktopBridge" source-panel="settings" />
-            <div v-if="isMacosDesktop" class="row">
+            <label v-if="isMacosDesktop" class="row">
               <span class="rlabel">
                 {{ t('settings.vibrancy') }}
                 <span class="hint">{{ t('settings.vibrancyHint') }}</span>
@@ -947,8 +911,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.vibrancy')"
                 @update:model-value="onVibrancyChange"
               />
-            </div>
-            <div v-if="isLinuxDesktop" class="row">
+            </label>
+            <label v-if="isLinuxDesktop" class="row">
               <span class="rlabel">
                 {{ t('settings.nativeTitleBar') }}
                 <span class="hint">{{ t('settings.nativeTitleBarHint') }}</span>
@@ -958,7 +922,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.nativeTitleBar')"
                 @update:model-value="onNativeTitleBarChange"
               />
-            </div>
+            </label>
             <div v-if="showDockIconRow" class="row">
               <span class="rlabel">
                 {{ t('settings.appIcon') }}
@@ -1019,7 +983,7 @@ defineExpose({ confirmDiscard });
                 />
               </div>
             </div>
-            <div v-if="lidSettingsVisible" class="row">
+            <label v-if="lidSettingsVisible" class="row">
               <span class="rlabel">
                 {{ t('settings.preventLidSleep') }}
                 <span class="hint">{{ preventLidSleepHint }}</span>
@@ -1030,12 +994,12 @@ defineExpose({ confirmDiscard });
                 :disabled="!preventSleepState.lidSupported || preventSleepBusy"
                 @update:model-value="onPreventLidSleepChange"
               />
-            </div>
+            </label>
             <div v-if="lidSettingsVisible && preventSleepState.lidNeedsRepair" class="row">
               <span class="rlabel">
                 <span class="hint">{{ t('settings.preventLidSleepNeedsRepair') }}</span>
               </span>
-              <Button variant="secondary" size="sm" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
+              <Button variant="secondary" :disabled="preventSleepBusy" @click="onPreventLidSleepRepair">
                 {{ t('settings.preventLidSleepRepair') }}
               </Button>
             </div>
@@ -1045,7 +1009,7 @@ defineExpose({ confirmDiscard });
           <section class="sec notification-settings">
             <h3 class="sec-title">{{ t('settings.notifications') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.notifyEnabled') }}
                 <span class="hint">{{ t('settings.notifyEnabledHint') }}</span>
@@ -1057,8 +1021,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.notifyEnabled')"
                 @update:model-value="onNotifyChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.notifySound') }}
                 <span class="hint">{{ t('settings.notifySoundHint') }}</span>
@@ -1068,7 +1032,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.notifySound')"
                 @update:model-value="emit('setNotifySound', $event)"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1095,7 +1059,7 @@ defineExpose({ confirmDiscard });
           <section v-if="config" class="sec">
             <h3 class="sec-title">{{ t('settings.privacy') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.telemetry') }}
                 <span class="hint">{{ t('settings.telemetryHint') }}</span>
@@ -1106,8 +1070,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.telemetry')"
                 @update:model-value="toggleTelemetry()"
               />
-            </div>
-            <div v-if="desktopBridge" class="row">
+            </label>
+            <label v-if="desktopBridge" class="row">
               <span class="rlabel">
                 {{ t('settings.sessionRatingPrompts') }}
                 <span class="hint">{{ t('settings.sessionRatingPromptsHint') }}</span>
@@ -1118,7 +1082,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.sessionRatingPrompts')"
                 @update:model-value="setSessionRatingPrompts"
               />
-            </div>
+            </label>
             </div>
           </section>
           </div>
@@ -1159,8 +1123,8 @@ defineExpose({ confirmDiscard });
                 </span>
                 <span class="account-sub">{{ accountSubtitle }}</span>
               </span>
-              <Button v-if="signedIn && !rcMode" variant="danger" size="sm" @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
-              <Button v-else-if="!signedIn" variant="primary" size="sm" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
+              <Button v-if="signedIn && !rcMode" variant="secondary" danger @click="emit('logout')">{{ t('sidebar.signOut') }}</Button>
+              <Button v-else-if="!signedIn" variant="primary" @click="emit('login')">{{ t('sidebar.signIn') }}</Button>
             </div>
             </div>
           </section>
@@ -1173,45 +1137,6 @@ defineExpose({ confirmDiscard });
         </section>
 
         <section v-show="activeTab === 'agent'" class="panel">
-          <div v-show="!globalAgentsMdOpen">
-          <section class="sec">
-            <div class="sec-head">
-              <h3 class="sec-title">{{ t('settings.agentDefaults') }}</h3>
-            </div>
-
-            <div class="settings-group">
-            <template v-if="config">
-              <div class="row">
-                <span class="rlabel">
-                  {{ t('settings.defaultThinking') }}
-                  <span class="hint">{{ t('settings.defaultThinkingHint') }}</span>
-                </span>
-                <span
-                  v-if="!config.defaultModel"
-                  class="rvalue mono"
-                >{{ t('settings.noDefaultModel') }}</span>
-                <span
-                  v-else-if="defaultThinkingAvailability === 'unsupported'"
-                  class="rvalue mono"
-                >{{ t('status.modeNotSupported') }}</span>
-                <SegmentedControl
-                  v-else-if="defaultThinkingSegments.length > 1"
-                  :model-value="activeDefaultThinkingSegment"
-                  :options="defaultThinkingOptions"
-                  :aria-label="t('settings.defaultThinking')"
-                  @update:model-value="setDefaultThinkingSegment"
-                />
-                <span v-else class="rvalue mono">{{ effortLabel(defaultThinkingSegments[0] ?? 'on') }}</span>
-              </div>
-            </template>
-
-            <div v-else class="empty-config">
-              {{ t('settings.configUnavailable') }}
-            </div>
-            </div>
-          </section>
-          </div>
-
           <GlobalAgentsMdSetting ref="globalAgentsMdSettingRef" @open-change="globalAgentsMdOpen = $event" />
 
           <div v-show="!globalAgentsMdOpen">
@@ -1255,15 +1180,12 @@ defineExpose({ confirmDiscard });
               </span>
               <SegmentedControl
                 :model-value="runningSendMode"
-                :options="[
-                  { value: 'steer', label: t('settings.runningSendSteer') },
-                  { value: 'queue', label: t('settings.runningSendQueue') },
-                ]"
+                :options="runningSendOptions"
                 :aria-label="t('settings.runningSendMode')"
                 @update:model-value="onRunningSendModeChange($event as RunningSendMode)"
               />
             </div>
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.pasteImageAutoMention') }}
                 <span class="hint">{{ t('settings.pasteImageAutoMentionHint') }}</span>
@@ -1273,8 +1195,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.pasteImageAutoMention')"
                 @update:model-value="setPasteImageAutoMention"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.inlineSlashTrigger') }}
                 <span class="hint">{{ t('settings.inlineSlashTriggerHint') }}</span>
@@ -1284,7 +1206,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.inlineSlashTrigger')"
                 @update:model-value="setInlineSlashTrigger"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1294,7 +1216,7 @@ defineExpose({ confirmDiscard });
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.messageFolding') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.turnFolding') }}
                 <span class="hint">{{ t('settings.turnFoldingHint') }}</span>
@@ -1304,8 +1226,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.turnFolding')"
                 @update:model-value="setTurnFolding"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.activityRunFolding') }}
                 <span class="hint">{{ t('settings.activityRunFoldingHint') }}</span>
@@ -1315,14 +1237,14 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.activityRunFolding')"
                 @update:model-value="setActivityRunFolding"
               />
-            </div>
+            </label>
             </div>
           </section>
 
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.sessionTitleSection') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.autoSessionTitle') }}
                 <span class="hint">{{ t('settings.autoSessionTitleHint') }}</span>
@@ -1332,7 +1254,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.autoSessionTitle')"
                 @update:model-value="toggleAutoSessionTitle"
               />
-            </div>
+            </label>
             </div>
           </section>
           </div>
@@ -1392,11 +1314,11 @@ defineExpose({ confirmDiscard });
                 <span v-if="checkResultText" class="hint">{{ checkResultText }}</span>
                 <span v-else class="hint">{{ t('settings.checkUpdateHint') }}</span>
               </span>
-              <Button variant="secondary" size="sm" :disabled="checkingUpdate" @click="onCheckUpdate">
+              <Button variant="secondary" :disabled="checkingUpdate" @click="onCheckUpdate">
                 {{ checkingUpdate ? t('settings.updateChecking') : t('settings.checkUpdateBtn') }}
               </Button>
             </div>
-            <div v-if="updateTracker.canToggleAutoDownload" class="row">
+            <label v-if="updateTracker.canToggleAutoDownload" class="row">
               <span class="rlabel">
                 {{ t('settings.autoDownloadUpdate') }}
                 <span class="hint">{{ t('settings.autoDownloadUpdateHint') }}</span>
@@ -1406,30 +1328,48 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.autoDownloadUpdate')"
                 @update:model-value="onAutoDownloadChange"
               />
-            </div>
+            </label>
             </div>
           </section>
 
           <section class="sec">
             <h3 class="sec-title">{{ t('settings.diagnostics') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.debugMode') }}
                 <span class="hint">{{ t('settings.debugModeHint') }}</span>
+                <span v-if="debugModeLockSource() === 'KIMI_CODE_DEBUG'" class="hint">
+                  {{ t('settings.lab.lockedByEnv', { env: 'KIMI_CODE_DEBUG' }) }}
+                </span>
+                <span v-else-if="debugModeLockSource() === '?debug=1'" class="hint">
+                  {{ t('settings.debugModeLockedByUrl') }}
+                </span>
               </span>
               <Switch
-                :model-value="isTraceEnabled()"
+                :model-value="isDebugModeEnabled()"
+                :disabled="debugModeLockSource() !== null"
                 :label="t('settings.debugMode')"
-                @update:model-value="setTraceEnabled"
+                @update:model-value="setDebugModeEnabled"
               />
-            </div>
+            </label>
+            <label v-if="isDebugModeEnabled()" class="row debug-context-row">
+              <span class="rlabel">
+                {{ t('settings.debugContext') }}
+                <span class="hint">{{ t('settings.debugContextHint') }}</span>
+              </span>
+              <Switch
+                :model-value="debugContextVisible"
+                :label="t('settings.debugContext')"
+                @update:model-value="setDebugContextVisible"
+              />
+            </label>
             <div class="row">
               <span class="rlabel">
                 {{ t('settings.exportLog') }}
                 <span class="hint">{{ t('settings.exportLogHint') }}</span>
               </span>
-              <Button variant="secondary" size="sm" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
+              <Button variant="secondary" @click="exportLog">{{ t('settings.exportLogBtn') }}</Button>
             </div>
             </div>
           </section>
@@ -1437,7 +1377,7 @@ defineExpose({ confirmDiscard });
           <section v-if="desktopBridge" class="sec">
             <h3 class="sec-title">{{ t('settings.accessibility') }}</h3>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.terminalScreenReader') }}
                 <span class="hint">{{ t('settings.terminalScreenReaderHint') }}</span>
@@ -1447,7 +1387,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.terminalScreenReader')"
                 @update:model-value="setTerminalScreenReader"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1503,7 +1443,7 @@ defineExpose({ confirmDiscard });
               </Tooltip>
             </div>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.contextInspector') }}
                 <span class="hint">{{ t('settings.lab.contextInspectorHint') }}</span>
@@ -1517,8 +1457,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.contextInspector')"
                 @update:model-value="onContextInspectorChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.promptPrediction') }}
                 <span class="hint">{{ t('settings.lab.promptPredictionHint') }}</span>
@@ -1532,7 +1472,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.promptPrediction')"
                 @update:model-value="onPromptPredictionChange"
               />
-            </div>
+            </label>
             </div>
           </section>
 
@@ -1544,7 +1484,7 @@ defineExpose({ confirmDiscard });
               </div>
             </div>
             <div class="settings-group">
-            <div class="row">
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.notifyUser') }}
                 <span class="hint">{{ t('settings.lab.notifyUserHint') }}</span>
@@ -1558,8 +1498,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.notifyUser')"
                 @update:model-value="onNotifyUserChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.waitFor') }}
                 <span class="hint">{{ t('settings.lab.waitForHint') }}</span>
@@ -1573,8 +1513,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.waitFor')"
                 @update:model-value="onWaitForChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.readMediaMerged') }}
                 <span class="hint">{{ t('settings.lab.readMediaMergedHint') }}</span>
@@ -1588,8 +1528,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.readMediaMerged')"
                 @update:model-value="onReadMediaMergedChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.sessionMentions') }}
                 <span class="hint">{{ t('settings.lab.sessionMentionsHint') }}</span>
@@ -1603,8 +1543,8 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.sessionMentions')"
                 @update:model-value="onSessionMentionsChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.sidebarTabs') }}
                 <span class="hint">{{ t('settings.sidebarTabsHint') }}</span>
@@ -1618,16 +1558,13 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.sidebarTabs')"
                 @update:model-value="onSidebarTabsChange"
               />
-            </div>
-            <div class="row">
+            </label>
+            <label class="row">
               <span class="rlabel">
                 {{ t('settings.lab.tower') }}
                 <span class="hint">{{ t('settings.lab.towerHint') }}</span>
                 <span v-if="towerLockedByEnv && towerFeature" class="hint">
                   {{ t('settings.lab.lockedByEnv', { env: towerFeature.env }) }}
-                </span>
-                <span v-else-if="towerPendingRestart" class="hint">
-                  {{ t('settings.lab.towerPendingRestart') }}
                 </span>
               </span>
               <Switch
@@ -1636,7 +1573,7 @@ defineExpose({ confirmDiscard });
                 :label="t('settings.lab.tower')"
                 @update:model-value="onTowerChange"
               />
-            </div>
+            </label>
             </div>
           </section>
         </section>
@@ -1691,11 +1628,11 @@ defineExpose({ confirmDiscard });
                       <div class="archive-name">{{ s.title }}</div>
                       <div class="archive-time">{{ t('settings.archivedAt', { time: archiveTime(s.archivedAt ?? s.updatedAt) }) }}</div>
                     </div>
-                    <Button variant="secondary" size="sm" @click="onRestore(s.id)">
+                    <Button variant="secondary" @click="onRestore(s.id)">
                       <Icon name="undo" size="sm" />
                       <span>{{ t('settings.archivedRestore') }}</span>
                     </Button>
-                    <Button variant="danger" size="sm" @click="onDeleteArchived(s)">
+                    <Button variant="secondary" danger @click="onDeleteArchived(s)">
                       <Icon name="trash" size="sm" />
                       <span>{{ t('admin.delete') }}</span>
                     </Button>
@@ -1742,6 +1679,9 @@ defineExpose({ confirmDiscard });
 <style scoped src="@moonshot-ai/app-components/settings-common.css"></style>
 
 <style scoped>
+.settings-group > .row.debug-context-row {
+  padding-left: calc(var(--space-4) + var(--space-6));
+}
 .sd {
   display: grid;
   grid-template-columns: 184px 1fr;
@@ -1871,7 +1811,6 @@ defineExpose({ confirmDiscard });
 
 
 
-.settings-group > .empty-config { padding: var(--space-3); }
 .account-row {
   display: flex;
   align-items: center;
@@ -1944,13 +1883,6 @@ defineExpose({ confirmDiscard });
 }
 
 
-
-.empty-config {
-  font-family: var(--font-ui);
-  font-size: var(--text-sm);
-  color: var(--color-text-muted);
-  padding: var(--space-1) 0;
-}
 
 @media (max-width: 640px) {
   .sd {

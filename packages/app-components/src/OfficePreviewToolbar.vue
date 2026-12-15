@@ -33,7 +33,7 @@ const { t } = useI18n();
 </template>
 
 <style scoped>
-.office-toolbar-float { position: absolute; left: 50%; bottom: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px; transform: translateX(-50%); border: 1px solid var(--color-line); border-radius: 999px; background: var(--color-surface-raised, var(--color-bg)); box-shadow: 0 6px 24px rgb(0 0 0 / 12%); color: var(--color-text-secondary); font-family: var(--font-ui, var(--font-sans)); font-size: 12px; white-space: nowrap; }
+.office-toolbar-float { position: absolute; left: 50%; bottom: 16px; z-index: 2; display: inline-flex; align-items: center; gap: 2px; padding: 4px 6px; transform: translateX(-50%); border: 1px solid var(--color-line); border-radius: 999px; background: var(--color-surface-raised, var(--color-bg)); box-shadow: 0 6px 24px rgb(0 0 0 / 12%); color: var(--color-text-muted); font-family: var(--font-ui, var(--font-sans)); font-size: 12px; white-space: nowrap; }
 .office-toolbar-page { min-width: 44px; text-align: center; font-variant-numeric: tabular-nums; color: var(--color-text); }
 .office-toolbar-zoom { min-width: 48px; padding: 4px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text); font: inherit; font-variant-numeric: tabular-nums; cursor: pointer; }
 .office-toolbar-zoom:hover:not(:disabled) { background: var(--color-hover); }

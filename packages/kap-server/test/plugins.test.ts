@@ -10,8 +10,8 @@ import {
   KimiOAuthToolkit,
   OAuthUnauthorizedError,
   resolveKimiCodeOAuthRef,
-} from '@moonshot-ai/kimi-code-oauth';
-import { zipArchive } from '@moonshot-ai/testkit/fixtures';
+} from '@moonshot-ai/kimi-code-account';
+import { removeDirectory, zipArchive } from '@moonshot-ai/testkit/fixtures';
 import {
   serviceError,
   startKimiServices,
@@ -215,7 +215,7 @@ describe('server-v2 /api/v1 plugins', () => {
     await services.close();
     await cdn.close();
     if (home !== undefined) {
-      await rm(home, { recursive: true, force: true, maxRetries: 3, retryDelay: 25 } as never);
+      await removeDirectory(home);
       home = undefined;
     }
   });

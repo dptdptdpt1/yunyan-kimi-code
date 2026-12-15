@@ -20,7 +20,6 @@ import { IEventDispatcher } from '#/state/eventDispatcher';
 import { EventDispatcherService } from '#/state/eventDispatcherService';
 import { AgentTodoService, IAgentTodoService } from '#/features/todo/todoService';
 import { AgentGoalService, IAgentGoalService } from '#/features/goal/goalService';
-import '#/agent/loop/turnOps';
 import {
   IWireService,
   type IWireService as AgentWire,
@@ -55,7 +54,8 @@ const noopLog: IAppendLogStore = {
 
 const noopBlob: IAgentBlobService = {
   _serviceBrand: undefined,
-  offloadParts: async (parts) => parts,
+  dehydrateParts: (parts) => ({ parts, blobs: [] }),
+  writeBlobs: async () => {},
   loadParts: async (parts) => parts,
   isBlobRef: () => false,
 };
@@ -106,15 +106,12 @@ export function registerTestAgentWire(
   ix.set(IAppendLogStore, dependencies.log ?? noopLog);
   ix.set(IAgentBlobService, dependencies.blob ?? noopBlob);
   ix.set(IEventBus, dependencies.eventBus ?? noopEventBus);
-  if (dependencies.storage !== undefined) {
-    ix.stub(IFileSystemStorageService, dependencies.storage);
-  }
-  if (dependencies.logger !== undefined) {
-    ix.stub(ILogService, dependencies.logger);
-  }
-  if (dependencies.telemetry !== undefined) {
-    ix.stub(ITelemetryService, dependencies.telemetry);
-  }
+  if (dependencies.storage !== undefined) ix.stub(IFileSystemStorageService, dependencies.storage);
+  else if (!ix.get(IFileSystemStorageService)) ix.set(IFileSystemStorageService, new InMemoryStorageService());
+  if (dependencies.logger !== undefined) ix.stub(ILogService, dependencies.logger);
+  else if (!ix.get(ILogService)) ix.set(ILogService, noopLogger);
+  if (dependencies.telemetry !== undefined) ix.stub(ITelemetryService, dependencies.telemetry);
+  else if (!ix.get(ITelemetryService)) ix.set(ITelemetryService, noopTelemetryService);
   const previousContext = ix.set(ISessionContext, stubSessionContext());
   if (previousContext !== undefined) {
     ix.set(ISessionContext, previousContext as ISessionContext);
@@ -151,6 +148,7 @@ export function registerTestAgentWireServices(
 }
 
 export function registerTestEventDispatcher(ix: TestInstantiationService): IEventDispatcher {
+  if (!ix.get(ILogService)) ix.set(ILogService, noopLogger);
   const previous = ix.set(IAgentStateService, new AgentStateService());
   if (previous !== undefined) {
     ix.set(IAgentStateService, previous as IAgentStateService);
@@ -176,6 +174,7 @@ export async function restoreTestEventDispatcher(
   records: readonly WireRecord[],
 ): Promise<void> {
   await log.rewrite(scope, AGENT_WIRE_RECORD_KEY, records);
+  await (dispatcher as unknown as { wire?: IWireService }).wire?.open();
   await dispatcher.restore();
 }
 
@@ -185,10 +184,13 @@ export function stubAgentWire(
   return {
     _serviceBrand: undefined,
     seal: async () => {},
+    open: async () => {},
+    ensureOpened: async () => {},
     appendRecord: () => {},
     readJournal: async function* () {},
-    readRestorable: async function* () {},
-    readRestoreChains: async () => ({ restorable: [], journal: [] }),
+    readRestoreChains: () => ({ restorable: [], journal: [] }),
+    readRestorableChain: () => [],
+    readJournalChain: () => [],
     readTaskRestore: async () => ({ restorable: [], journal: [] }),
     readHumanChain: () => [],
     readLoopChain: () => [],
@@ -224,10 +226,9 @@ export function stubWireJournal(journal: WireRecord[]): AgentWire {
     readJournal: async function* () {
       for (const record of journal) yield record;
     },
-    readRestorable: async function* () {
-      for (const record of journal) yield record;
-    },
-    readRestoreChains: async () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestoreChains: () => ({ restorable: [...journal], journal: [...journal] }),
+    readRestorableChain: () => [...journal],
+    readJournalChain: () => [...journal],
     readTaskRestore: async () => {
       const tasks = journal.filter((record) => record.type.startsWith('task.'));
       return { restorable: tasks, journal: tasks };

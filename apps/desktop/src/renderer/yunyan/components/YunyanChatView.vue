@@ -3,7 +3,7 @@ import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { KimiCodeWordmark, KimiMascot, WorkingIndicator } from '@moonshot-ai/app-components';
-import { Button, Icon, IconButton, Select, Spinner, Textarea, useImeComposition } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, Select, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import { khaBalanceText, type KhaArtifact } from '../../api/khaClient';
 import { isKhaAuthFailureText, isKhaQuotaError } from '../../api/khaErrors';
 import { useKhaChat, type KhaChatMessage } from '../composables/useKhaChat';
@@ -29,7 +29,6 @@ const {
 } = useKhaChat();
 const { setNavTab, engineeringMode } = useWorkMode();
 const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
-const { handleCompositionStart, handleCompositionEnd, isComposingKeyEvent } = useImeComposition();
 const composerInput = ref<InstanceType<typeof Textarea>>();
 const messageList = ref<HTMLElement>();
 const followLatest = ref(true);
@@ -152,7 +151,7 @@ async function submit() {
 }
 
 function onKeydown(event: KeyboardEvent) {
-  if (event.key !== 'Enter' || event.shiftKey || isComposingKeyEvent(event)) return;
+  if (event.key !== 'Enter' || event.shiftKey || isImeKeyEvent(event)) return;
   event.preventDefault();
   void submit();
 }
@@ -304,8 +303,6 @@ watch(() => {
         aria-label="研究任务"
         :placeholder="composerPlaceholder"
         @keydown="onKeydown"
-        @compositionstart="handleCompositionStart"
-        @compositionend="handleCompositionEnd"
       />
       <div class="composer-actions">
         <div class="agent-picker">

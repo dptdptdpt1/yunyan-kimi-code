@@ -4,7 +4,7 @@ import { hasDesktopBridge } from '@moonshot-ai/app-core/lib';
 import { panelLauncherOrder, panelRegistry, type PanelLauncherType } from '@moonshot-ai/app-client/panel';
 import { useWorkMode } from '../yunyan/composables/useWorkMode';
 import { resolvedBindingKeys } from '../composables/useShortcuts';
-import { isTraceEnabled } from '@moonshot-ai/app-client/trace';
+import { isDebugModeEnabled } from '@moonshot-ai/app-client/trace';
 
 export function panelLauncherShortcutKeys(type: PanelLauncherType): string[] {
   switch (type) {
@@ -37,7 +37,7 @@ export function panelLauncherItems(
 ): PanelLauncherItem[] {
   const { engineeringMode } = useWorkMode();
   const desktop = hasDesktopBridge();
-  const debug = isTraceEnabled();
+  const debug = isDebugModeEnabled();
   return panelLauncherOrder
     .filter((type) => engineeringMode.value || (type !== 'diff' && type !== 'term' && type !== 'inspector'))
     .filter((type) => desktop || (type !== 'browser' && type !== 'term'))

@@ -184,8 +184,7 @@ it('creates a board with an unsent draft, then renames and removes it from the b
   expect(state.activeBoardId.value).toBe(id);
   expect(useConfirmDialog().current.value?.title).toBe('删除「季度观察」？');
   useConfirmDialog().settle(true);
-  await nextTick();
-  expect(state.activeBoardId.value).toBe('onboarding');
+  await vi.waitFor(() => expect(state.activeBoardId.value).toBe('onboarding'));
   expect(state.boardTabs.value.some((board) => board.id === id)).toBe(false);
 });
 

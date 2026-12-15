@@ -192,6 +192,7 @@ interface MessageDriver {
   switchToSession(session: Session, statusMessage: string): Promise<void>;
   reloadCurrentSessionView(session: Session, statusMessage: string): Promise<void>;
   createNewSession(): Promise<void>;
+  waitForSessionAssembly(): Promise<void>;
   syncRuntimeState(session?: unknown): Promise<void>;
   refreshEnvironmentSlot(session?: unknown): Promise<void>;
   getCurrentSessionId(): string;
@@ -606,7 +607,7 @@ async function makeTempHome(): Promise<string> {
 }
 
 function stagedImage(imageStore: ImageAttachmentStore, fileId: string) {
-  return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, undefined, fileId);
+  return imageStore.addImage(new Uint8Array([0xaa, 0xbb]), 'image/png', 1, 1, fileId);
 }
 
 function emitTurn(driver: MessageDriver, turnId: number, between?: () => void): void {
@@ -4522,7 +4523,6 @@ command = "vim"
       'image/png',
       1,
       1,
-      undefined,
       'file-expired',
       1,
     );
@@ -4541,41 +4541,20 @@ command = "vim"
     );
   });
 
-  it.each([false, true])('registers pasted originals before dispatch (goal=%s)', async (goalActive) => {
+  it.each([false, true])('dispatches pasted images without registering separate originals (goal=%s)', async (goalActive) => {
     const attachFile = vi.fn(async () => 'kimi-file://f_original');
     const { driver, session } = await makeDriver(makeSession({ attachFile }));
     const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    });
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
     if (goalActive) driver.state.appState.goal = makeActiveGoalSnapshot();
     driver.handleUserInput(attachment.placeholder);
     const dispatch = goalActive ? session.steer : session.prompt;
     await vi.waitFor(() => { expect(dispatch).toHaveBeenCalled(); });
-    expect(attachFile).toHaveBeenCalledWith(expect.any(Uint8Array), { name: 'original.png', mimeType: 'image/png' });
-    expect(dispatch).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ type: 'text', text: expect.stringContaining('kimi-file://f_original') }),
-    ]), ...(goalActive ? [] : [expect.anything()]));
-  });
-
-  it.each([false, true])('cancels pending original registration before dispatch (goal=%s)', async (goalActive) => {
-    let finish!: (reference: string) => void;
-    const attachFile = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
-    const { driver, session } = await makeDriver(makeSession({ attachFile }));
-    const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    });
-    if (goalActive) driver.state.appState.goal = makeActiveGoalSnapshot();
-    driver.handleUserInput(attachment.placeholder);
-    await vi.waitFor(() => { expect(attachFile).toHaveBeenCalled(); });
-    driver.state.editor.handleInput(goalActive ? '\u001B' : '\u0003');
-    await vi.waitFor(() => { expect(driver.state.appState.streamingPhase).toBe('idle'); });
-    finish('kimi-file://f_original');
-    await new Promise((resolve) => setImmediate(resolve));
-    expect(session.prompt).not.toHaveBeenCalled();
-    expect(session.steer).not.toHaveBeenCalled();
-    expect(session.cancel).toHaveBeenCalled();
+    expect(attachFile).not.toHaveBeenCalled();
+    expect(dispatch).toHaveBeenCalledWith(
+      [{ type: 'image_url', imageUrl: { url: 'data:image/png;base64,AQ==' } }],
+      ...(goalActive ? [] : [expect.anything()]),
+    );
   });
 
   it('sends pasted image placeholders as image content parts', async () => {
@@ -4782,8 +4761,8 @@ command = "vim"
     vi.stubEnv('KIMI_CODE_HOME', await makeTempHome());
     const { driver, session } = await makeDriver();
     const imageStore = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const first = imageStore.addImage(new Uint8Array([1]), 'image/png', 1, 1, undefined, 'file-first');
-    const second = imageStore.addImage(new Uint8Array([2]), 'image/png', 1, 1, undefined, 'file-second');
+    const first = imageStore.addImage(new Uint8Array([1]), 'image/png', 1, 1, 'file-first');
+    const second = imageStore.addImage(new Uint8Array([2]), 'image/png', 1, 1, 'file-second');
     const input = `/skill:review ${first.placeholder} ${second.placeholder}`;
     const extraction = extractMediaAttachments(input, imageStore);
     imageStore.remove(first.id);
@@ -7769,7 +7748,6 @@ command = "vim"
       'image/png',
       1,
       1,
-      undefined,
       'file-expired',
       1,
     );
@@ -9055,15 +9033,15 @@ capabilities = ["image_in", "video_in"]
       driver.handleUserInput('watch clip.mp4');
       await vi.waitFor(() => {
         expect(model.uploads()).toHaveLength(1);
-      });
+      }, { timeout: 10_000 });
       driver.state.editor.onEscape?.();
 
       await vi.waitFor(() => {
         expect(driver!.state.appState.streamingPhase).toBe('idle');
-      });
+      }, { timeout: 10_000 });
       await vi.waitFor(() => {
         expect(model.uploads()[0]?.state).toBe('aborted');
-      });
+      }, { timeout: 10_000 });
       expect(driver.state.activitySpinner).toBeNull();
       const previousSessionId = driver.getCurrentSessionId();
 
@@ -9071,13 +9049,15 @@ capabilities = ["image_in", "video_in"]
 
       await vi.waitFor(() => {
         expect(driver!.getCurrentSessionId()).not.toBe(previousSessionId);
-      });
+      }, { timeout: 10_000 });
+      await driver.waitForSessionAssembly();
       expect(driver.state.appState.streamingPhase).toBe('idle');
       expect(driver.state.livePane.mode).toBe('idle');
       expect(driver.state.activitySpinner).toBeNull();
       model.verify();
     } finally {
       driver?.state.activitySpinner?.instance.stop();
+      await driver?.waitForSessionAssembly().catch(() => {});
       await driver?.closeSession('test').catch(() => {});
       await harness?.close();
       await model.close();
@@ -11156,30 +11136,31 @@ capabilities = ["image_in", "video_in"]
     expect(harness.createSession).toHaveBeenCalledTimes(2);
   });
 
-  it('cancels a BTW skill prompt during original registration and releases its media', async () => {
-    let finish!: (reference: string) => void;
-    const attachFile = vi.fn(() => new Promise<string>((resolve) => { finish = resolve; }));
+  it('cancels a BTW skill prompt while its image upload is pending', async () => {
+    let finish!: () => void;
     const session = makeSession({
-      attachFile,
       listSkills: vi.fn(async () => [
         { name: 'review', description: 'Review skill', path: '/tmp/review', source: 'user' },
       ]),
     });
-    const { driver, harness } = await makeDriver(session);
+    const { driver } = await makeDriver(session);
     await (driver as unknown as { refreshSkillCommands(s: unknown): Promise<void> }).refreshSkillCommands(session);
     await openBtwPanel(driver, session);
     getMountedBtwPanel(driver).markDone();
     const store = (driver as unknown as { imageStore: ImageAttachmentStore }).imageStore;
-    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1, {
-      bytes: new Uint8Array([9]), width: 2, height: 2, byteLength: 1, mime: 'image/png',
-    }, 'file-btw-original');
+    const attachment = store.addImage(new Uint8Array([1]), 'image/png', 1, 1);
+    attachment.pending = new Promise<void>((resolve) => {
+      finish = () => {
+        attachment.fileId = 'file-btw-upload';
+        attachment.pending = undefined;
+        resolve();
+      };
+    });
     driver.handleUserInput(`inspect /skill:review ${attachment.placeholder}`);
-    await vi.waitFor(() => { expect(attachFile).toHaveBeenCalled(); });
     expect(driver.btwPanelController.cancelRunning()).toBe(true);
-    finish('kimi-file://f_original');
+    finish!();
     await vi.waitFor(() => { expect(getMountedBtwPanel(driver).isRunning()).toBe(false); });
     expect(session.promptWithSkills).not.toHaveBeenCalled();
-    await vi.waitFor(() => { expect(harness.deleteFile).toHaveBeenCalledWith('file-btw-original'); });
   });
 
   it('cancels a BTW skill prompt still waiting for media ingestion', async () => {
@@ -13802,7 +13783,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).toContain('Note: This plugin consumes your quota.');
+      expect(transcript).toContain('Note: This plugin consumes membership credits based on usage.');
     });
   });
 
@@ -13839,7 +13820,7 @@ capabilities = ["image_in", "video_in"]
       expect(transcript).toContain('Installed Kimi Datasource');
     });
     expect(stripSgr(renderTranscript(driver))).not.toContain(
-      'Note: This plugin consumes your quota.',
+      'Note: This plugin consumes membership credits based on usage.',
     );
   });
 
@@ -13913,7 +13894,7 @@ capabilities = ["image_in", "video_in"]
       const transcript = stripSgr(renderTranscript(driver));
       expect(transcript).toContain('Installed Demo');
       expect(transcript).toContain('Run /new or /reload to apply plugin changes.');
-      expect(transcript).not.toContain('Note: This plugin consumes your quota.');
+      expect(transcript).not.toContain('Note: This plugin consumes membership credits based on usage.');
     });
     await vi.waitFor(() => {
       expect(driver.state.editorContainer.children[0]).toBe(driver.state.editor);
@@ -14094,11 +14075,14 @@ capabilities = ["image_in", "video_in"]
     expect(session.activateSkill).not.toHaveBeenCalled();
   });
 
-  it('installs default marketplace entries through plain install', async () => {
-    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-oauth');
+  it('installs default marketplace entries after confirming membership credits', async () => {
+    const { KimiOAuthToolkit } = await import('@moonshot-ai/kimi-code-account');
     const tokenProvider = vi.spyOn(KimiOAuthToolkit.prototype, 'tokenProvider').mockReturnValue({
       getAccessToken: async () => 'managed-token',
     });
+    const cachedToken = vi
+      .spyOn(KimiOAuthToolkit.prototype, 'ensureFresh')
+      .mockResolvedValue('managed-token');
     const services = kimiServices();
     const earlierCatalogRequests = services.requests('plugin-marketplace').length;
     services.pluginMarketplace({
@@ -14132,6 +14116,15 @@ capabilities = ["image_in", "video_in"]
       panel.handleInput('\r');
 
       await vi.waitFor(() => {
+        expect(driver.state.editorContainer.children[0]).toBeInstanceOf(
+          PluginInstallTrustConfirmComponent,
+        );
+      });
+      const confirm = driver.state.editorContainer.children[0] as PluginInstallTrustConfirmComponent;
+      confirm.handleInput('\u001B[B');
+      confirm.handleInput('\r');
+
+      await vi.waitFor(() => {
         expect(session.installPlugin).toHaveBeenCalledWith({
           marketplaceId: 'kimi-datasource',
           expectedVersion: '1.0.0',
@@ -14147,6 +14140,7 @@ capabilities = ["image_in", "video_in"]
         expect(request.authorization).toBe('Bearer managed-token');
       }
     } finally {
+      cachedToken.mockRestore();
       tokenProvider.mockRestore();
     }
   });
@@ -14683,7 +14677,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('does not write config when re-confirming the current effort in the picker', async () => {
+  it('does not write config when re-confirming the effort the config already holds', async () => {
     const session = makeSession({
       getStatus: vi.fn(async () => ({
         model: 'k2',
@@ -14710,7 +14704,7 @@ capabilities = ["image_in", "video_in"]
           },
         },
         defaultModel: 'k2',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       })),
       setConfig,
     });
@@ -14729,7 +14723,7 @@ capabilities = ["image_in", "video_in"]
     expect(session.setThinking).not.toHaveBeenCalled();
   });
 
-  it('persists only the model when a switch keeps the same effort', async () => {
+  it('persists the effort together with the model when a switch keeps the same effort', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -14784,7 +14778,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'turbo',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'high' },
       });
     });
   });
@@ -14839,7 +14833,57 @@ capabilities = ["image_in", "video_in"]
     expect(driver.state.appState.thinkingEffort).toBe('max');
   });
 
-  it('keeps an xhigh pick session-only for a Claude model via the profile inference', async () => {
+  it('persists the model default for a pick above it on a Kimi subscription model while the session keeps the pick', async () => {
+    let switched = false;
+    const session = makeSession({
+      getStatus: vi.fn(async () => ({
+        model: 'k2',
+        thinkingEffort: switched ? 'max' : 'low',
+        permission: 'manual',
+        planMode: false,
+        contextTokens: 0,
+        maxContextTokens: 100,
+        contextUsage: 0,
+      })),
+      setThinking: vi.fn(async () => {
+        switched = true;
+      }),
+    });
+    const setConfig = vi.fn(async () => ({ providers: {} }));
+    const { driver } = await makeDriver(session, {
+      getConfig: vi.fn(async () => ({
+        models: {
+          k2: {
+            provider: 'managed:kimi-code',
+            model: 'kimi-k2',
+            maxContextSize: 100,
+            displayName: 'Kimi K2',
+            capabilities: ['thinking'],
+            supportEfforts: ['low', 'high', 'max'],
+            defaultEffort: 'high',
+          },
+        },
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'low' },
+      })),
+      setConfig,
+    });
+
+    driver.handleUserInput('/effort max');
+
+    await vi.waitFor(() => {
+      expect(session.setThinking).toHaveBeenCalledWith('max');
+    });
+    await vi.waitFor(() => {
+      expect(setConfig).toHaveBeenCalledWith({
+        defaultModel: 'k2',
+        thinking: { enabled: true, effort: 'high' },
+      });
+    });
+    expect(driver.state.appState.thinkingEffort).toBe('max');
+  });
+
+  it('persists an xhigh pick as picked for a Claude model via the profile inference', async () => {
     let switched = false;
     const session = makeSession({
       getStatus: vi.fn(async () => ({
@@ -14882,7 +14926,7 @@ capabilities = ["image_in", "video_in"]
     await vi.waitFor(() => {
       expect(setConfig).toHaveBeenCalledWith({
         defaultModel: 'opus',
-        thinking: { enabled: true },
+        thinking: { enabled: true, effort: 'xhigh' },
       });
     });
     expect(driver.state.appState.thinkingEffort).toBe('xhigh');
@@ -16649,6 +16693,30 @@ describe('activity bar', () => {
       expect(activityRows()).toEqual(['']);
     });
   });
+
+  it.each(['fullscreen', 'regular'] as const)(
+    'shows the finished turn summary again after /sessions closes, even if the session was named while it was open (%s)',
+    async (tuiMode) => {
+      await withFixedClock(async () => {
+        const { driver, emit, activityRows } = await makeActivityDriver(tuiMode);
+        driver.handleUserInput('hello');
+        emit({ type: 'turn.started', origin: { kind: 'user' } });
+        vi.advanceTimersByTime(3_000);
+        emit({ type: 'turn.ended', reason: 'completed' });
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+
+        await (driver as unknown as { showSessionPicker(): Promise<void> }).showSessionPicker();
+        emit({ type: 'session.meta.updated', title: 'Parser walkthrough' });
+        const { sessionPickerComponent: picker } = driver as unknown as {
+          sessionPickerComponent: { handleInput(data: string): void };
+        };
+        picker.handleInput('\u001B');
+
+        expect(driver.state.activeDialog).toBeNull();
+        expect(activityRows()).toEqual(['', 'Worked for 3s · done 4:31 AM']);
+      });
+    },
+  );
 });
 
 describe('KimiTUI session rating survey', () => {

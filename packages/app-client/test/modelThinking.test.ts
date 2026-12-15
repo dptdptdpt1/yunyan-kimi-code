@@ -33,6 +33,7 @@ import {
   thinkingLevelForModelSwitch,
   thinkingLevelFromConfig,
   thinkingLevelToConfig,
+  thinkingLevelToPersist,
 } from '@moonshot-ai/app-core/lib';
 import type { ModelThinkingInfo } from '@moonshot-ai/app-core/lib';
 
@@ -47,6 +48,7 @@ const apiMock = {
   deleteProvider: vi.fn(),
   importCatalogProvider: vi.fn(),
   importCustomRegistry: vi.fn(),
+  fetchProviderModels: vi.fn(),
   setConfig: vi.fn(),
   activateSkill: vi.fn(),
 };
@@ -253,6 +255,42 @@ describe('modelThinking', () => {
 
     it('passes concrete efforts through', () => {
       expect(commitLevel(effortModel, 'max')).toBe('max');
+    });
+  });
+
+  describe('thinkingLevelToPersist', () => {
+    const subscription = (partial: ModelThinkingInfo) => ({ ...partial, provider: 'managed:kimi-code' });
+    const fiveEfforts = ['low', 'medium', 'high', 'xhigh', 'max'];
+
+    it.each([
+      ['low', 'low'],
+      ['medium', 'medium'],
+      ['high', 'high'],
+      ['xhigh', 'high'],
+      ['max', 'high'],
+      ['off', 'off'],
+    ])('persists %s as %s for a Kimi subscription model whose default is high', (level, expected) => {
+      const target = subscription({ capabilities: ['thinking'], supportEfforts: fiveEfforts, defaultEffort: 'high' });
+      expect(thinkingLevelToPersist(target, level)).toBe(expected);
+    });
+
+    it('keeps the top effort when it is the declared default', () => {
+      const target = subscription({ capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'max' });
+      expect(thinkingLevelToPersist(target, 'max')).toBe('max');
+    });
+
+    it('uses the middle effort as the ceiling when the default is missing or not listed', () => {
+      const missing = subscription({ capabilities: ['thinking'], supportEfforts: fiveEfforts });
+      const unlisted = subscription({ capabilities: ['thinking'], supportEfforts: fiveEfforts, defaultEffort: 'ultra' });
+      expect(thinkingLevelToPersist(missing, 'max')).toBe('high');
+      expect(thinkingLevelToPersist(missing, 'medium')).toBe('medium');
+      expect(thinkingLevelToPersist(unlisted, 'xhigh')).toBe('high');
+    });
+
+    it('persists the pick unchanged for boolean thinking and other providers', () => {
+      expect(thinkingLevelToPersist(subscription({ capabilities: ['thinking'] }), 'on')).toBe('on');
+      const other = { capabilities: ['thinking'], supportEfforts: fiveEfforts, defaultEffort: 'high', provider: 'openai' };
+      expect(thinkingLevelToPersist(other, 'max')).toBe('max');
     });
   });
 
@@ -1228,6 +1266,26 @@ describe('useModelProviderState provider refresh failures', () => {
     await provider.refreshAllProviders();
 
     expect(pushOperationFailure).toHaveBeenCalledTimes(6);
+  });
+
+  it('delegates web model list fetches to the daemon client', async () => {
+    apiMock.fetchProviderModels.mockResolvedValue({ ok: true, models: [{ id: 'example-model' }] });
+    const { provider } = createRefreshHarness();
+
+    const result = await provider.fetchProviderModels({
+      type: 'openai',
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: 'sk-test',
+      providerId: 'local-llm',
+    });
+
+    expect(result).toEqual({ ok: true, models: [{ id: 'example-model' }] });
+    expect(apiMock.fetchProviderModels).toHaveBeenCalledWith({
+      type: 'openai',
+      baseUrl: 'http://127.0.0.1:11434',
+      apiKey: 'sk-test',
+      providerId: 'local-llm',
+    });
   });
 
   it('refreshes the active SSH host catalog and account instead of the local catalog', async () => {
