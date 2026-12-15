@@ -237,7 +237,9 @@ describe('shared research entry integration', () => {
     app.mount(host);
     expect(host.querySelectorAll('.expert-chip')).toHaveLength(0);
     expect(host.querySelector('.chat-toolbar')).toBeNull();
-    expect(host.querySelector('.composer .agent-select')).not.toBeNull();
+    expect(host.querySelector('.composer .agent-select')).toBeNull();
+    expect(host.querySelector('.composer .expert-tag')).toBeNull();
+    expect(host.querySelector<HTMLTextAreaElement>('.composer textarea')?.placeholder).toBe('有什么可以帮你？');
     expect(host.querySelector('.chat-wordmark')?.getAttribute('aria-label')).toBe('Kimi');
     expect(host.querySelector('.chat-wordmark svg')?.getAttribute('aria-label')).toBe('Kimi');
     expect(host.querySelector('.mode-pill')).toBeNull();
@@ -321,7 +323,7 @@ describe('shared research entry integration', () => {
     host.querySelector<HTMLFormElement>('.connection-settings')!.dispatchEvent(new Event('submit', { cancelable: true }));
     await vi.waitFor(() => expect(host.querySelector('.connection-result')?.textContent).toContain('1 位专家 · 1 个插件'));
     expect(JSON.parse(localStorage.getItem('yunyan.kha.config')!)).toEqual({ baseUrl: 'https://saved.example.test', apiKey: 'SAVED_API_KEY' });
-    expect(host.querySelector('.agent-select')?.textContent).toContain('金融分析');
+    expect(host.querySelector('.composer .expert-tag')).toBeNull();
     expect(host.querySelector('.connection-notice')).toBeNull();
     const savedCalls = fetchImpl.mock.calls.filter(([url]) => typeof url === 'string' && url.startsWith('https://saved.example.test/'));
     expect(savedCalls.length).toBeGreaterThanOrEqual(4);
@@ -470,7 +472,7 @@ describe('shared research entry integration', () => {
     app.mount(host);
     expect(host.querySelector('.thinking summary')?.textContent).toBe('思考中…');
     expect(host.querySelector('.turn-activity')?.textContent).toContain('思考中…');
-    expect(host.querySelector<HTMLButtonElement>('button.agent-select')?.disabled).toBe(true);
+    expect(host.querySelector('.composer .expert-tag')).toBeNull();
     expect(host.querySelector('.message-actions')).toBeNull();
     chat.messages.value[0]!.toolCalls.push({ name: 'search', status: 'running' });
     await nextTick();
@@ -516,6 +518,39 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.retry-status')).toBeNull();
     expect(host.querySelector('.message-error')?.textContent).toBe('已取消自动等待。');
     expect(host.querySelector('.error-banner')).toBeNull();
+  });
+
+  it('starts with the assistant, lets a chosen expert be cleared, and labels who answers', async () => {
+    useWorkMode().setAppMode('chat');
+    const chat = useKhaChat();
+    chat.agents.value = KHA_FEATURED_FINANCE_AGENTS.map((agent) => ({ ...agent }));
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const input = host.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    expect(input.placeholder).toBe('有什么可以帮你？');
+    expect(host.querySelector('.expert-tag')).toBeNull();
+    const expert = KHA_FEATURED_FINANCE_AGENTS[0]!;
+    host.querySelector<HTMLButtonElement>('.expert-chip')!.click();
+    await nextTick();
+    expect(host.querySelector('.expert-tag')?.textContent).toContain(expert.name);
+    expect(input.placeholder).toBe(`向${expert.name}描述你的任务…`);
+    host.querySelector<HTMLButtonElement>('.expert-chip')!.click();
+    await nextTick();
+    expect(chat.selectedAgentId.value).toBe('');
+    host.querySelectorAll<HTMLButtonElement>('.expert-chip')[1]!.click();
+    await nextTick();
+    host.querySelector<HTMLButtonElement>('.expert-tag-clear')!.click();
+    await nextTick();
+    expect(chat.selectedAgentId.value).toBe('');
+    expect(host.querySelector('.expert-tag')).toBeNull();
+    chat.sessionId.value = 'session-1';
+    chat.sessionAgentId.value = 'agent-yunyan';
+    chat.assistantAgentId.value = 'agent-yunyan';
+    chat.messages.value = [{ id: 'user-1', role: 'user', text: '做 PPT', thinking: '', toolCalls: [], artifacts: [] }];
+    await nextTick();
+    expect(host.querySelector('.conversation-responder')?.textContent).toBe('云研助手');
+    expect(host.querySelector('.composer .expert-tag')).toBeNull();
   });
 
   it('selects each official finance expert and keeps Chat mode when opening plugins', async () => {
@@ -1018,7 +1053,7 @@ describe('shared research entry integration', () => {
     await nextTick();
     expect(host.querySelector<HTMLButtonElement>('.send-button')?.disabled).toBe(true);
     expect(host.querySelector<HTMLTextAreaElement>('.composer textarea')?.placeholder).toBe('正在加载会话历史…');
-    expect(host.querySelector<HTMLButtonElement>('button.agent-select')?.disabled).toBe(true);
+    expect(host.querySelector('.composer .expert-tag')).toBeNull();
     resolveHistory(Response.json({ items: [
       { id: 'sevt-user', type: 'user.message', data: { content: [{ type: 'text', text: '历史研究问题' }] } },
       { id: 'sevt-thinking', type: 'agent.thinking', data: { thinking: '核对历史来源' } },

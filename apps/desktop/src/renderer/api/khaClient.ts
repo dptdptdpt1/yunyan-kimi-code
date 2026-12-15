@@ -24,6 +24,16 @@ export interface KhaAgent {
   skills?: { skill_id: string; version?: string }[];
 }
 
+export interface KhaAgentInput {
+  name: string;
+  description: string;
+  model: { id: string; provider?: string };
+  system: string;
+  tools: NonNullable<KhaAgent['tools']>;
+  skills: NonNullable<KhaAgent['skills']>;
+  plugins: NonNullable<KhaAgent['plugins']>;
+}
+
 export interface KhaBalance {
   available: number;
   voucher: number;
@@ -137,6 +147,11 @@ export interface KhaSseEvent {
   eventId?: string;
   type: string;
   data: Record<string, unknown>;
+}
+
+function parseAgent(body: unknown): KhaAgent {
+  if (!isRecord(body) || typeof body.id !== 'string' || typeof body.name !== 'string') throw new Error('KHA Agent 格式无效');
+  return body as unknown as KhaAgent;
 }
 
 export const KHA_DEFAULT_BASE_URL = 'https://api.moonshot.cn';
@@ -484,6 +499,21 @@ export function createKhaClient(config: KhaClientConfig) {
           reader.releaseLock();
         }
       }
+    },
+
+    async createAgent(input: KhaAgentInput): Promise<KhaAgent> {
+      const response = await request('/v1/agents', { method: 'POST', body: JSON.stringify(input) });
+      return parseAgent(await response.json());
+    },
+
+    async updateAgent(agentId: string, input: KhaAgentInput & { version?: string }): Promise<KhaAgent> {
+      const { version, ...fields } = input;
+      const numeric = version === undefined ? undefined : Number(version);
+      const response = await request(`/v1/agents/${encodeURIComponent(agentId)}`, {
+        method: 'POST',
+        body: JSON.stringify({ ...fields, ...(numeric !== undefined && Number.isInteger(numeric) ? { version: numeric } : {}) }),
+      });
+      return parseAgent(await response.json());
     },
 
     async sendUserMessage(sessionId: string, text: string): Promise<void> {

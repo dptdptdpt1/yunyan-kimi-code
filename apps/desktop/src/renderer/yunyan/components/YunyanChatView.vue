@@ -3,11 +3,11 @@ import { computed, nextTick, onScopeDispose, ref, watch } from 'vue';
 import { Markdown } from '@moonshot-ai/app-markdown';
 import { copyTextToClipboard } from '@moonshot-ai/app-core/lib';
 import { KimiCodeWordmark, KimiMascot, WorkingIndicator } from '@moonshot-ai/app-components';
-import { Button, Icon, IconButton, isImeKeyEvent, Select, Spinner, Textarea } from '@moonshot-ai/app-ui';
+import { Button, Icon, IconButton, isImeKeyEvent, Spinner, Textarea } from '@moonshot-ai/app-ui';
 import { khaBalanceText, type KhaArtifact } from '../../api/khaClient';
 import { isKhaAuthFailureText, isKhaQuotaError } from '../../api/khaErrors';
 import { useKhaChat, type KhaChatMessage } from '../composables/useKhaChat';
-import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
+import { YUNYAN_ASSISTANT_NAME } from '../config/assistant';
 import { useKhaExperts } from '../composables/useKhaExperts';
 import { useWorkMode } from '../composables/useWorkMode';
 
@@ -26,6 +26,7 @@ const {
   messages, draft, artifacts, artifactError, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
+  sessionAgentId, agentName,
 } = useKhaChat();
 const { setNavTab, engineeringMode } = useWorkMode();
 const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
@@ -33,20 +34,11 @@ const composerInput = ref<InstanceType<typeof Textarea>>();
 const messageList = ref<HTMLElement>();
 const followLatest = ref(true);
 const busyArtifacts = ref(new Map<string, 'preview' | 'download'>());
-const { rankedAgents, featuredAgents } = useKhaExperts();
-const agentOptions = computed(() => {
-  const options = rankedAgents.value.map((agent) => ({
-    value: agent.id, label: agent.name, description: agent.description,
-  }));
-  if (selectedAgentId.value && !options.some((option) => option.value === selectedAgentId.value)) {
-    const metadata = KHA_FEATURED_FINANCE_AGENTS.find((agent) => agent.id === selectedAgentId.value);
-    options.unshift({ value: selectedAgentId.value, label: metadata?.name ?? '所选专家', description: '当前账号尚未加载此专家' });
-  }
-  return options;
-});
-const selectedAgent = computed({
-  get: () => selectedAgentId.value,
-  set: (id: string) => selectAgent(id),
+const { featuredAgents } = useKhaExperts();
+const selectedExpertName = computed(() => selectedAgentId.value ? agentName(selectedAgentId.value) : '');
+const responderName = computed(() => {
+  const id = sessionAgentId.value || selectedAgentId.value;
+  return id ? agentName(id) : YUNYAN_ASSISTANT_NAME;
 });
 const bannerError = computed(() => error.value && !messages.value.some((message) => message.error === error.value) ? error.value : '');
 const needsSettings = computed(() => !apiKey.value.trim() || isKhaAuthFailureText(error.value));
@@ -56,7 +48,8 @@ const canSend = computed(() => Boolean(draft.value.trim()) && !sending.value && 
 const composerPlaceholder = computed(() => {
   if (loadingHistory.value) return '正在加载会话历史…';
   if (awaitingRecovery.value) return `上一轮输出状态未确认，请先点击「${recoveryLabel.value}」`;
-  return hasConversation.value ? '继续追问…' : '输入研究问题，或选择下方金融专家…';
+  if (hasConversation.value) return '继续追问…';
+  return selectedExpertName.value ? `向${selectedExpertName.value}描述你的任务…` : '有什么可以帮你？';
 });
 const toolLabels = { running: '执行中', done: '已完成', error: '失败 / 中断' };
 const copiedMessageId = ref('');
@@ -97,7 +90,7 @@ function activityLabel(message: KhaChatMessage): string {
   if (message.text) return '正在生成回复…';
   if (message.thinking) return '思考中…';
   if (message.toolCalls.length) return '正在整理结果…';
-  return sessionId.value ? '已提交，等待云端专家响应…' : '正在创建云端会话…';
+  return sessionId.value ? '已提交，等待云端响应…' : '正在创建云端会话…';
 }
 
 const TOOL_LABELS: Record<string, string> = {
@@ -139,7 +132,11 @@ watch(sessionId, () => {
 onScopeDispose(() => { copyGeneration += 1; clearTimeout(copyResetTimer); });
 
 function selectAgent(id: string) {
-  selectedAgentId.value = id;
+  selectedAgentId.value = selectedAgentId.value === id ? '' : id;
+}
+
+function clearExpert() {
+  selectedAgentId.value = '';
 }
 
 async function submit() {
@@ -213,7 +210,12 @@ watch(() => {
 <template>
   <section class="kha-chat" :class="{ 'chat-home': !hasConversation }" aria-label="Kimi 对话">
     <header v-if="hasConversation" class="chat-toolbar">
-      <h1 class="conversation-title">{{ sessionTitle || agentOptions.find((agent) => agent.value === selectedAgentId)?.label || '云端对话' }}</h1>
+      <div class="conversation-heading">
+        <h1 class="conversation-title">{{ sessionTitle || responderName }}</h1>
+        <p class="conversation-responder">
+          <span>{{ responderName }}</span>
+        </p>
+      </div>
       <Button variant="ghost" size="sm" icon="plus" @click="startNewSession">新会话</Button>
     </header>
     <h1 v-else class="chat-wordmark" aria-label="Kimi"><KimiCodeWordmark brand-only /></h1>
@@ -300,22 +302,16 @@ watch(() => {
         :rows="1"
         autosize
         :resize="false"
-        aria-label="研究任务"
+        aria-label="对话输入"
         :placeholder="composerPlaceholder"
         @keydown="onKeydown"
       />
       <div class="composer-actions">
         <div class="agent-picker">
-        <Select
-          v-model="selectedAgent"
-          class="agent-select"
-          :options="agentOptions"
-          :disabled="sending || hasConversation"
-          :title="hasConversation ? '专家在会话创建后固定，新建会话可切换' : undefined"
-          :placeholder="loadingAgents ? '加载专家…' : '选择金融专家'"
-          aria-label="选择云端专家"
-          size="sm"
-        />
+          <span v-if="selectedExpertName && !hasConversation" class="expert-tag">
+            <span>{{ selectedExpertName }}</span>
+            <button type="button" class="expert-tag-clear" :aria-label="`不使用${selectedExpertName}`" :disabled="sending" @click="clearExpert"><Icon name="close" size="sm" /></button>
+          </span>
         </div>
         <Button v-if="sending" variant="secondary" size="sm" icon="stop" :loading="stopping" :disabled="stopping" @click="stopTurn">{{ stopping ? '停止中…' : '停止' }}</Button>
         <button v-else type="submit" class="send-button" aria-label="发送" :disabled="!canSend"><Icon name="arrow-up" size="md" /></button>
@@ -329,7 +325,7 @@ watch(() => {
           <Icon v-else name="plugin" size="sm" /><span>{{ expertPluginLabels?.length ? `专家内置 ${expertPluginLabels.length} 个插件` : '插件' }}</span>
         </button>
       </div>
-      <nav class="expert-shortcuts" aria-label="金融专家">
+      <nav class="expert-shortcuts" aria-label="专家">
         <button
           v-for="agent in featuredAgents"
           :key="agent.id"
@@ -369,6 +365,12 @@ button:disabled { opacity: 0.5; cursor: default; }
 .plugin-icons { display: flex; padding-left: 4px; }
 .plugin-icons img { width: 16px; height: 16px; box-sizing: content-box; padding: 1px; margin-left: -3px; border: 1px solid var(--color-line); border-radius: 6px; background: var(--color-surface-raised); object-fit: contain; }
 .expert-shortcuts { display: flex; justify-content: safe center; gap: 12px; max-width: calc(100% - 40px); margin: 32px auto 0; padding: 2px; overflow-x: auto; }
+.conversation-heading { min-width: 0; }
+.conversation-responder { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--color-text-muted); font-size: 12px; line-height: 16px; }
+.expert-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--color-well); color: var(--color-text); font-size: 13px; line-height: 20px; }
+.expert-tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.expert-tag-clear { display: inline-flex; padding: 2px; border: 0; border-radius: 999px; background: transparent; color: var(--color-text-muted); cursor: pointer; }
+.expert-tag-clear:hover { background: var(--color-hover); color: var(--color-text); }
 .expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: .5px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
 .history-notice { margin-bottom: 16px; font-size: 12px; }

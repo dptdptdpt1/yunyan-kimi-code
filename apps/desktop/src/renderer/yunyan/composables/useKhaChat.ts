@@ -1,6 +1,6 @@
 import { computed, effectScope, onScopeDispose, ref, watch } from 'vue';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { KHA_FEATURED_FINANCE_AGENTS } from '../config/brand';
+import { YUNYAN_ASSISTANT_CONFIG, YUNYAN_ASSISTANT_NAME, assistantNeedsUpdate, isYunyanAssistant } from '../config/assistant';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
 import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaBalance, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
@@ -95,6 +95,8 @@ function createKhaChat() {
   const apiKey = ref('');
   const agents = ref<KhaAgent[]>([]);
   const selectedAgentId = ref('');
+  const assistantAgentId = ref('');
+  const sessionAgentId = ref('');
   const environments = ref<KhaEnvironment[]>([]);
   const selectedEnvironmentId = ref(KHA_DEFAULT_ENVIRONMENT_ID);
   const sessionId = ref<string | null>(null);
@@ -198,6 +200,7 @@ function createKhaChat() {
     setRecovery('');
     draft.value = '';
     sessionId.value = null;
+    sessionAgentId.value = '';
     sessionTitle.value = '';
     lastUsage.value = null;
     lastEventId = undefined;
@@ -248,7 +251,8 @@ function createKhaChat() {
     }
     startNewSession();
     const cached = sessionCache.get(id);
-    selectedAgentId.value = session.agentId;
+    selectedAgentId.value = isAssistantAgent(session.agentId) ? '' : session.agentId;
+    sessionAgentId.value = session.agentId;
     if (cached) selectedEnvironmentId.value = cached.environmentId;
     sessionTitle.value = session.title;
     sessionId.value = id;
@@ -338,7 +342,7 @@ function createKhaChat() {
     const previous = sessions.value.find((item) => item.id === id);
     sessions.value = [{
       id, title: sessionTitle.value || previous?.title || '新会话',
-      agentId: selectedAgentId.value, updatedAt: new Date().toISOString(), status: sessionStatus.value,
+      agentId: sessionAgentId.value || selectedAgentId.value, updatedAt: new Date().toISOString(), status: sessionStatus.value,
     }, ...sessions.value.filter((item) => item.id !== id)];
   }
 
@@ -461,6 +465,7 @@ function createKhaChat() {
     environments.value = [];
     selectedEnvironmentId.value = KHA_DEFAULT_ENVIRONMENT_ID;
     selectedAgentId.value = '';
+    assistantAgentId.value = '';
   }, { flush: 'sync' });
 
   function saveConfig(cfg: { baseUrl: string; apiKey: string }): boolean {
@@ -506,6 +511,7 @@ function createKhaChat() {
       const [result, availableEnvironments] = await Promise.all([client.listAgents(), client.listEnvironments()]);
       if (controller.signal.aborted) return;
       agents.value = result;
+      assistantAgentId.value = result.find(isYunyanAssistant)?.id ?? assistantAgentId.value;
       environments.value = availableEnvironments;
       if (messages.value.length || sessionId.value) return;
       if (selectedEnvironmentId.value === KHA_DEFAULT_ENVIRONMENT_ID
@@ -513,11 +519,6 @@ function createKhaChat() {
         selectedEnvironmentId.value = availableEnvironments.find((environment) => environment.name.includes('20261101'))?.id
           ?? availableEnvironments.find((environment) => environment.id === KHA_DEFAULT_ENVIRONMENT_ID)?.id
           ?? KHA_DEFAULT_ENVIRONMENT_ID;
-      }
-      if (!result.some((agent) => agent.id === selectedAgentId.value)) {
-        selectedAgentId.value = result.find((agent) => KHA_FEATURED_FINANCE_AGENTS.some((featured) => featured.id === agent.id))?.id
-          ?? result.find((agent) => /金融|投研|financial|finance/i.test([agent.name, agent.description, ...(agent.tags ?? [])].join(' ')))?.id
-          ?? result[0]?.id ?? '';
       }
     } catch (reason) {
       if (!controller.signal.aborted) {
@@ -607,7 +608,6 @@ function createKhaChat() {
       error.value = '请先配置 KIMI_API_KEY';
       return;
     }
-    if (!selectedAgentId.value) selectedAgentId.value = KHA_FEATURED_FINANCE_AGENTS[0].id;
     const turn = ++generation;
     const controller = new AbortController();
     const artifactController = new AbortController();
@@ -646,9 +646,11 @@ function createKhaChat() {
         ...config, signal: controller.signal,
       });
       if (!sessionId.value) {
+        const agentId = selectedAgentId.value || await ensureAssistant(client);
+        if (turn !== generation) return;
         const session = await retryKhaRateLimit(async () => {
           setRecovery('');
-          try { return await client.createSession({ agentId: selectedAgentId.value, environmentId: selectedEnvironmentId.value }); }
+          try { return await client.createSession({ agentId, environmentId: selectedEnvironmentId.value }); }
           catch (reason) {
             if (turn === generation && !controller.signal.aborted && reason instanceof KhaError && reason.details.status === 429) setRecovery('send', retrySend);
             throw reason;
@@ -656,6 +658,7 @@ function createKhaChat() {
         }, controller.signal, onWait);
         if (turn !== generation) return;
         sessionId.value = session.id;
+        sessionAgentId.value = agentId;
         sessionTitle.value = prompt.slice(0, 80);
         updateSessionSummary();
       }
@@ -742,6 +745,7 @@ function createKhaChat() {
         eventArtifactIds(data).forEach(collectArtifact);
       }
 
+
       stream = (async () => {
         const delays = [5000, 15000, 30000];
         let opened = false;
@@ -822,6 +826,34 @@ function createKhaChat() {
     }
   }
 
+  function isAssistantAgent(agentId: string): boolean {
+    if (agentId && agentId === assistantAgentId.value) return true;
+    const agent = agents.value.find((item) => item.id === agentId);
+    return agent !== undefined && isYunyanAssistant(agent);
+  }
+
+  function agentName(agentId: string): string {
+    if (isAssistantAgent(agentId)) return YUNYAN_ASSISTANT_NAME;
+    return agents.value.find((agent) => agent.id === agentId)?.name ?? '专家';
+  }
+
+  async function ensureAssistant(client: ReturnType<typeof createKhaClient>): Promise<string> {
+    const list = await client.listAgents();
+    agents.value = list;
+    const existing = list.find(isYunyanAssistant);
+    try {
+      const agent = !existing ? await client.createAgent(YUNYAN_ASSISTANT_CONFIG)
+        : assistantNeedsUpdate(existing) ? await client.updateAgent(existing.id, { ...YUNYAN_ASSISTANT_CONFIG, ...(existing.version === undefined ? {} : { version: existing.version }) })
+        : existing;
+      assistantAgentId.value = agent.id;
+      if (!agents.value.some((item) => item.id === agent.id)) agents.value = [...agents.value, agent];
+      return agent.id;
+    } catch (reason) {
+      throw new Error(`无法${existing ? '更新' : '初始化'}${YUNYAN_ASSISTANT_NAME}：${errorText(reason)}`, { cause: reason });
+    }
+  }
+
+
   async function stopTurn() {
     if (!sending.value || stopping.value) return;
     const stop = activeStop;
@@ -876,7 +908,7 @@ function createKhaChat() {
   });
 
   return {
-    configRevision, baseUrl, apiKey, agents, selectedAgentId, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
+    configRevision, baseUrl, apiKey, agents, selectedAgentId, assistantAgentId, sessionAgentId, isAssistantAgent, agentName, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, renameSession, deleteSession, confirmLeaveCurrentTurn, launchCatalogConversation,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
     balance, balanceError, checkingBalance, refreshBalance,

@@ -4,7 +4,7 @@ import { createKhaClient, createKhaSseParser, khaBalanceText, KHA_DEFAULT_ENVIRO
 import { KhaError, isKhaAuthFailureText, khaErrorText, khaHttpError, retryKhaRateLimit } from './khaErrors';
 import { useKhaTasks } from '../yunyan/composables/useKhaTasks';
 import { resetKhaChatForTest, useKhaChat } from '../yunyan/composables/useKhaChat';
-import { KHA_FEATURED_FINANCE_AGENTS } from '../yunyan/config/brand';
+import { YUNYAN_ASSISTANT_CONFIG, YUNYAN_ASSISTANT_NAME } from '../yunyan/config/assistant';
 
 vi.mock('../yunyan/composables/useKhaCatalog', () => ({
   useKhaCatalog: () => ({ loadCatalog: vi.fn().mockResolvedValue(undefined) }),
@@ -537,6 +537,7 @@ describe('KHA chat state', () => {
     }));
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     if (mode === 'live') await chat.sendMessage('研究公司');
     else {
       chat.sessions.value = [{ id: session.id, agentId: 'research', title: '研究公司', status: 'idle', updatedAt: '' }];
@@ -847,45 +848,81 @@ describe('KHA chat state', () => {
     expect(chat.error.value).toContain('KIMI_API_KEY');
   });
 
-  it('sends immediately with the featured agent while catalogs are pending and preserves the active conversation', async () => {
-    const catalogResponse = deferred<void>();
-    const created = deferred<Response>();
-    const fetchImpl = vi.fn<typeof fetch>(async (input) => {
-      const url = requestUrl(input);
-      if (url.endsWith('/sessions')) return created.promise;
-      await catalogResponse.promise;
-      return Response.json({ items: url.endsWith('/agents') ? agents : [{ id: 'env-loaded', name: 'agent_toolset_20261101' }] });
-    });
-    vi.stubGlobal('fetch', fetchImpl);
-    const chat = startChat();
-    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
-    const loading = chat.refreshAgents();
-    const turn = chat.sendMessage('research now');
-    const creation = fetchImpl.mock.calls.find(([url]) => requestUrl(url).endsWith('/sessions'));
-    expect(JSON.parse(creation![1]!.body as string)).toEqual({
-      agent_id: KHA_FEATURED_FINANCE_AGENTS[0].id, environment_id: KHA_DEFAULT_ENVIRONMENT_ID,
-    });
-    catalogResponse.resolve();
-    await loading;
-    expect(chat.selectedAgentId.value).toBe(KHA_FEATURED_FINANCE_AGENTS[0].id);
-    expect(chat.selectedEnvironmentId.value).toBe(KHA_DEFAULT_ENVIRONMENT_ID);
-    expect(chat.messages.value[0]?.text).toBe('research now');
-    expect(chat.sending.value).toBe(true);
-    chat.abortStream();
-    created.resolve(Response.json(session));
-    await turn;
-    expect(chat.messages.value[1]?.error).toContain('已停止接收');
-  });
-
-  it('selects a real finance agent before a general agent on catalog load', async () => {
-    const fetchImpl = vi.fn<typeof fetch>(async (input) => Response.json({
+  it('does not preselect an expert when the catalog loads', async () => {
+    vi.stubGlobal('fetch', vi.fn<typeof fetch>(async (input) => Response.json({
       items: requestUrl(input).endsWith('/agents') ? [{ id: 'general', name: 'General' }, ...agents] : [],
-    }));
-    vi.stubGlobal('fetch', fetchImpl);
+    })));
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     await chat.refreshAgents();
-    expect(chat.selectedAgentId.value).toBe('research');
+    expect(chat.selectedAgentId.value).toBe('');
+  });
+
+  it('creates the assistant in the user project on the first message and reuses it afterwards', async () => {
+    const official = [...agents, { id: 'default', name: 'Default', scope: 'official' }];
+    const created = { id: 'agent-yunyan', scope: 'project', version: '1', ...YUNYAN_ASSISTANT_CONFIG };
+    let stored: unknown[] = official;
+    let source!: ReadableStreamDefaultController<Uint8Array>;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const url = requestUrl(input);
+      const path = new URL(url).pathname;
+      if (path === '/v1/agents' && init?.method === 'POST') { stored = [...official, created]; return Response.json(created); }
+      if (path === '/v1/agents') return Response.json({ items: stored });
+      if (path === '/v1/sessions') return Response.json({ ...session, agent_id: created.id });
+      if (path.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { source = controller; } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (path.endsWith('/events')) {
+        source.enqueue(streamEvent('agent.message', { text: '你好' }, '1'));
+        source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, '2'));
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.sendMessage('你好');
+    const creations = fetchImpl.mock.calls.filter(([url, init]) => new URL(requestUrl(url)).pathname === '/v1/agents' && init?.method === 'POST');
+    expect(creations).toHaveLength(1);
+    expect(JSON.parse(creations[0]![1]!.body as string)).toEqual(YUNYAN_ASSISTANT_CONFIG);
+    const sessionCreation = fetchImpl.mock.calls.find(([url]) => new URL(requestUrl(url)).pathname === '/v1/sessions');
+    expect(JSON.parse(sessionCreation![1]!.body as string).agent_id).toBe('agent-yunyan');
+    expect(chat.selectedAgentId.value).toBe('');
+    expect(chat.agentName(chat.sessionAgentId.value)).toBe(YUNYAN_ASSISTANT_NAME);
+    expect(chat.messages.value.at(-1)?.text).toBe('你好');
+    chat.startNewSession();
+    await chat.sendMessage('再来一次');
+    expect(fetchImpl.mock.calls.filter(([url, init]) => new URL(requestUrl(url)).pathname === '/v1/agents' && init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('updates an outdated assistant with its stored version and reports a failed initialization', async () => {
+    const outdated = { id: 'agent-yunyan', scope: 'project', version: '3', ...YUNYAN_ASSISTANT_CONFIG, system: '旧提示词' };
+    let updateBody: unknown;
+    let failCreate = false;
+    let stored: unknown[] = [outdated];
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = new URL(requestUrl(input)).pathname;
+      if (path === '/v1/agents/agent-yunyan' && init?.method === 'POST') {
+        updateBody = JSON.parse(init.body as string);
+        return Response.json({ ...outdated, ...YUNYAN_ASSISTANT_CONFIG, version: '4' });
+      }
+      if (path === '/v1/agents' && init?.method === 'POST' && failCreate) {
+        return Response.json({ error: { type: 'exceeded_current_quota_error', message: 'Quota suspended or budget exhausted.' } }, { status: 429 });
+      }
+      if (path === '/v1/agents') return Response.json({ items: stored });
+      if (path === '/v1/sessions') return new Response(null, { status: 500 });
+      throw new Error(`Unexpected path ${path}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    await chat.sendMessage('你好');
+    expect(updateBody).toEqual({ ...YUNYAN_ASSISTANT_CONFIG, version: 3 });
+    stored = [];
+    failCreate = true;
+    chat.startNewSession();
+    await chat.sendMessage('你好');
+    expect(chat.error.value).toContain(`无法初始化${YUNYAN_ASSISTANT_NAME}`);
+    expect(fetchImpl.mock.calls.filter(([url]) => new URL(requestUrl(url)).pathname === '/v1/sessions')).toHaveLength(1);
   });
 
   it('completes the five-step flow after SSE readiness, maps events, and exposes an artifact preview URL', async () => {
@@ -927,7 +964,7 @@ describe('KHA chat state', () => {
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
     await chat.refreshAgents();
-    expect(chat.selectedAgentId.value).toBe('research');
+    chat.selectedAgentId.value = 'research';
     expect(chat.selectedEnvironmentId.value).toBe('env-compatible');
     const turn = chat.sendMessage('研究公司');
     await openedRequest.promise;
@@ -1134,6 +1171,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     const turn = chat.sendMessage('research');
     await vi.advanceTimersByTimeAsync(0);
     expect(chat.retrySeconds.value).toBe(5);
@@ -1155,6 +1193,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     const turn = chat.sendMessage('research');
     await vi.advanceTimersByTimeAsync(0);
     expect(chat.retryWait.value?.kind).toBe('rate-limit');
@@ -1224,6 +1263,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     const turn = chat.sendMessage('research');
     await vi.advanceTimersByTimeAsync(0);
     expect(chat.retryWait.value?.kind).toBe('reconnect');
@@ -1334,6 +1374,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     const turn = chat.sendMessage('research');
     await vi.waitFor(() => expect(chat.messages.value[1]?.text).toBe('部分结论'));
     await chat.stopTurn();
@@ -1365,6 +1406,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     const turn = chat.sendMessage('research');
     await vi.waitFor(() => expect(chat.sessionStatus.value).toBe('running'));
     await chat.stopTurn();
@@ -1406,6 +1448,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     await chat.sendMessage('research');
     expect(chat.messages.value[1]?.error).toBeUndefined();
     expect(chat.artifactError.value).toContain('有产物加载失败');
@@ -1425,6 +1468,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     await chat.sendMessage('research');
     expect(fetchImpl).toHaveBeenCalledTimes(3);
     expect(chat.messages.value[1]?.diagnostic).toMatchObject({ kind: 'session', errorType: 'model_rate_limit', requestId: 'request-2' });
@@ -1443,6 +1487,7 @@ describe('KHA rate limits and recovery', () => {
     vi.stubGlobal('fetch', fetchImpl);
     const chat = startChat();
     chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    chat.selectedAgentId.value = 'research';
     await chat.sendMessage('research');
     expect(chat.sessionId.value).toBe(session.id);
     expect(chat.awaitingRecovery.value).toBe(true);
