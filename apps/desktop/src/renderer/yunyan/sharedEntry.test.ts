@@ -553,6 +553,54 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('.composer .expert-tag')).toBeNull();
   });
 
+  it('shows a handoff card that asks before moving to an expert and reports the outcome', async () => {
+    useWorkMode().setAppMode('chat');
+    const chat = useKhaChat();
+    const respond = vi.spyOn(chat, 'respondHandoff').mockResolvedValue();
+    chat.sessionId.value = 'session-1';
+    chat.messages.value = [
+      { id: 'user-1', role: 'user', text: '做 PPT', thinking: '', toolCalls: [], artifacts: [] },
+      { id: 'reply-1', role: 'assistant', text: '', thinking: '', toolCalls: [{ name: 'handoff_to_agent', status: 'running' }], artifacts: [], handoff: { toolUseId: 'sevt-1', agentId: 'ppt', agentName: 'PPT助手', brief: '做 10 页季度复盘', reason: 'PPT助手更擅长排版', status: 'pending' } },
+    ];
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    const card = host.querySelector<HTMLElement>('.handoff-card')!;
+    expect(card.textContent).toContain('建议交给「PPT助手」继续');
+    expect(card.textContent).toContain('PPT助手更擅长排版');
+    expect(card.querySelector('.handoff-brief div')?.textContent).toBe('做 10 页季度复盘');
+    expect(host.querySelector('.tool-name')?.textContent).toBe('建议转交专家');
+    const [accept, stay] = [...card.querySelectorAll<HTMLButtonElement>('.handoff-actions button')];
+    expect(accept?.textContent).toContain('交给PPT助手');
+    accept!.click();
+    expect(respond).toHaveBeenLastCalledWith(chat.messages.value[1], true);
+    stay!.click();
+    expect(respond).toHaveBeenLastCalledWith(chat.messages.value[1], false);
+    chat.messages.value[1]!.handoff!.status = 'accepted';
+    await nextTick();
+    expect(card.querySelector('.handoff-actions')).toBeNull();
+    expect(card.querySelector('.handoff-status')?.textContent).toBe('已转交，在新对话中继续');
+  });
+
+  it('marks a conversation handed off by the assistant and links back to it', async () => {
+    useWorkMode().setAppMode('chat');
+    const chat = useKhaChat();
+    const select = vi.spyOn(chat, 'selectSession').mockResolvedValue();
+    chat.agents.value = [{ id: 'ppt', name: 'PPT助手' }];
+    chat.selectedAgentId.value = 'ppt';
+    chat.sessionId.value = 'session-2';
+    chat.sessionAgentId.value = 'ppt';
+    chat.handoffFrom.value = { sessionId: 'session-1', title: '做 PPT' };
+    chat.messages.value = [{ id: 'user-1', role: 'user', text: '做 10 页季度复盘', thinking: '', toolCalls: [], artifacts: [] }];
+    app = createApp(YunyanChatView);
+    app.use(createKimiI18n({ locale: 'zh' }));
+    app.mount(host);
+    expect(host.querySelector('.conversation-responder')?.textContent).toContain('PPT助手');
+    expect(host.querySelector('.conversation-responder')?.textContent).toContain('由云研助手转交');
+    host.querySelector<HTMLButtonElement>('.handoff-back')!.click();
+    expect(select).toHaveBeenCalledWith('session-1');
+  });
+
   it('selects each official finance expert and keeps Chat mode when opening plugins', async () => {
     useWorkMode().setAppMode('chat');
     useKhaChat().agents.value = KHA_FEATURED_FINANCE_AGENTS.map((agent) => ({ ...agent }));

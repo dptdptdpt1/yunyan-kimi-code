@@ -516,6 +516,16 @@ export function createKhaClient(config: KhaClientConfig) {
       return parseAgent(await response.json());
     },
 
+    async sendCustomToolResult(sessionId: string, toolUseId: string, text: string, isError = false): Promise<void> {
+      await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
+        method: 'POST',
+        body: JSON.stringify({ events: [{
+          type: 'user.custom_tool_result',
+          data: { custom_tool_use_id: toolUseId, content: [{ type: 'text', text }], ...(isError ? { is_error: true } : {}) },
+        }] }),
+      });
+    },
+
     async sendUserMessage(sessionId: string, text: string): Promise<void> {
       await request(`/v1/sessions/${encodeURIComponent(sessionId)}/events`, {
         method: 'POST',

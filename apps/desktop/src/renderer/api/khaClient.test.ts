@@ -925,6 +925,86 @@ describe('KHA chat state', () => {
     expect(fetchImpl.mock.calls.filter(([url]) => new URL(requestUrl(url)).pathname === '/v1/sessions')).toHaveLength(1);
   });
 
+  async function runHandoff(choice: 'accept' | 'decline') {
+    const catalog = [
+      { id: 'agent-yunyan', scope: 'project', ...YUNYAN_ASSISTANT_CONFIG },
+      { id: 'panel', name: '分析面板', description: '多视角分析', multiagent: { agents: [{ id: 'child' }] } },
+      { id: 'child', name: '子视角', description: '只给面板调用' },
+      { id: 'ppt', name: 'PPT助手', description: '制作演示文稿' },
+    ];
+    const sentEvents: { session: string; event: Record<string, unknown> }[] = [];
+    const sources = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+    let sessionCount = 0;
+    const toolUseId = (event: Record<string, unknown>) => (event.data as Record<string, unknown> | undefined)?.custom_tool_use_id;
+    const fetchImpl = vi.fn<typeof fetch>(async (input, init) => {
+      const path = new URL(requestUrl(input)).pathname;
+      if (path === '/v1/agents') return Response.json({ items: catalog });
+      if (path === '/v1/sessions') {
+        sessionCount += 1;
+        return Response.json({ id: `session-${sessionCount}`, agent_id: JSON.parse(init!.body as string).agent_id, status: 'idle' });
+      }
+      const id = /\/v1\/sessions\/([^/]+)\//.exec(path)?.[1] ?? '';
+      if (path.endsWith('/events/stream')) return new Response(new ReadableStream<Uint8Array>({ start(controller) { sources.set(id, controller); } }), { headers: { 'Content-Type': 'text/event-stream' } });
+      if (path.endsWith('/events')) {
+        const event = JSON.parse(init!.body as string).events[0] as Record<string, unknown>;
+        sentEvents.push({ session: id, event });
+        const source = sources.get(id)!;
+        if (id === 'session-1' && event.type === 'user.message') {
+          source.enqueue(streamEvent('agent.custom_tool_use', { id: 'sevt-list', name: 'list_agents', input: {} }, '1'));
+        } else if (id === 'session-1' && toolUseId(event) === 'sevt-list') {
+          source.enqueue(streamEvent('agent.custom_tool_use', { id: 'sevt-handoff', name: 'handoff_to_agent', input: { agent_id: 'ppt', brief: '为季度复盘做 10 页 PPT', reason: 'PPT助手更擅长排版' } }, '2'));
+          source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'requires_action' } }, '3'));
+        } else if (id === 'session-1' && toolUseId(event) === 'sevt-handoff' && choice === 'decline') {
+          source.enqueue(streamEvent('agent.message', { text: '好的，我来做' }, '4'));
+          source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, '5'));
+        } else if (id === 'session-2') {
+          source.enqueue(streamEvent('agent.message', { text: '开始制作' }, '1'));
+          source.enqueue(streamEvent('session.status', { status: 'idle', stop_reason: { type: 'end_turn' } }, '2'));
+        }
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected path ${path}`);
+    });
+    vi.stubGlobal('fetch', fetchImpl);
+    const chat = startChat();
+    chat.saveConfig({ baseUrl: 'https://example.test', apiKey: 'YOUR_API_KEY' });
+    const turn = chat.sendMessage('帮我做季度复盘的 PPT');
+    await vi.waitFor(() => expect(chat.messages.value.at(-1)?.handoff?.status).toBe('pending'));
+    const listResult = sentEvents.find(({ event }) => toolUseId(event) === 'sevt-list')!.event;
+    expect(listResult.type).toBe('user.custom_tool_result');
+    const listed = JSON.parse((listResult.data as { content: { text: string }[] }).content[0]!.text) as { id: string }[];
+    expect(listed.map((agent) => agent.id)).toEqual(['panel', 'ppt']);
+    const card = chat.messages.value.at(-1)!;
+    expect(card.handoff).toMatchObject({ agentId: 'ppt', agentName: 'PPT助手', brief: '为季度复盘做 10 页 PPT', reason: 'PPT助手更擅长排版' });
+    expect(sentEvents.some(({ event }) => toolUseId(event) === 'sevt-handoff')).toBe(false);
+    await chat.respondHandoff(card, choice === 'accept');
+    await turn;
+    const handoffResult = sentEvents.find(({ event }) => toolUseId(event) === 'sevt-handoff')!.event;
+    const resultText = (handoffResult.data as { content: { text: string }[] }).content[0]!.text;
+    return { chat, card, sentEvents, resultText, sessionCount: () => sessionCount };
+  }
+
+  it('answers the expert catalog and moves to a new conversation after the user accepts a handoff', async () => {
+    const { chat, card, sentEvents, resultText } = await runHandoff('accept');
+    expect(resultText).toContain('用户已同意转交');
+    expect(card.handoff?.status).toBe('accepted');
+    expect(card.error).toBeUndefined();
+    expect(chat.sessionId.value).toBe('session-2');
+    expect(chat.selectedAgentId.value).toBe('ppt');
+    expect(chat.handoffFrom.value).toEqual({ sessionId: 'session-1', title: '帮我做季度复盘的 PPT' });
+    expect(sentEvents.find(({ session: id }) => id === 'session-2')?.event).toMatchObject({ type: 'user.message', data: { content: [{ type: 'text', text: '为季度复盘做 10 页 PPT' }] } });
+    expect(chat.messages.value.at(-1)?.text).toBe('开始制作');
+  });
+
+  it('keeps the assistant working in the same conversation when the user declines a handoff', async () => {
+    const { chat, card, resultText, sessionCount } = await runHandoff('decline');
+    expect(resultText).toContain('留在当前对话');
+    expect(card.handoff?.status).toBe('declined');
+    expect(chat.sessionId.value).toBe('session-1');
+    expect(card.text).toBe('好的，我来做');
+    expect(sessionCount()).toBe(1);
+  });
+
   it('completes the five-step flow after SSE readiness, maps events, and exposes an artifact preview URL', async () => {
     const openedRequest = deferred<void>();
     const streamResponse = deferred<Response>();

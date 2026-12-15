@@ -26,7 +26,7 @@ const {
   messages, draft, artifacts, artifactError, loadingAgents, sending, error, sessionId, sessionTitle, loadingHistory,
   refreshAgents, startNewSession, sendMessage, abortStream, stopTurn, stopping, downloadArtifact, releaseArtifactUrl,
   retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
-  sessionAgentId, agentName,
+  sessionAgentId, handoffFrom, agentName, respondHandoff, selectSession,
 } = useKhaChat();
 const { setNavTab, engineeringMode } = useWorkMode();
 const hasConversation = computed(() => messages.value.length > 0 || sessionId.value !== null);
@@ -96,6 +96,7 @@ function activityLabel(message: KhaChatMessage): string {
 const TOOL_LABELS: Record<string, string> = {
   read: '读取文件', write: '写入文件', edit: '编辑文件', bash: '运行代码', glob: '查找文件', grep: '检索文件内容',
   web_search: '联网搜索', web_fetch: '读取网页',
+  list_agents: '查看可用专家', handoff_to_agent: '建议转交专家',
 };
 
 function toolLabel(name: string): string {
@@ -138,6 +139,8 @@ function selectAgent(id: string) {
 function clearExpert() {
   selectedAgentId.value = '';
 }
+
+const handoffStatusText = { accepted: '已转交，在新对话中继续', declined: '已选择留在当前对话', expired: '这条建议已失效，可以直接告诉我接下来怎么做' } as const;
 
 async function submit() {
   if (!canSend.value) return;
@@ -214,6 +217,7 @@ watch(() => {
         <h1 class="conversation-title">{{ sessionTitle || responderName }}</h1>
         <p class="conversation-responder">
           <span>{{ responderName }}</span>
+          <template v-if="handoffFrom"><span aria-hidden="true">·</span><span>由{{ YUNYAN_ASSISTANT_NAME }}转交</span><button type="button" class="handoff-back" @click="selectSession(handoffFrom.sessionId)">返回原对话</button></template>
         </p>
       </div>
       <Button variant="ghost" size="sm" icon="plus" @click="startNewSession">新会话</Button>
@@ -239,6 +243,17 @@ watch(() => {
               <div v-else class="tool-status-row" role="status"><Spinner v-if="tool.status === 'running'" size="sm" /><Icon v-else :name="tool.status === 'done' ? 'check' : 'alert-triangle'" size="sm" /><span class="tool-name" :title="tool.name">{{ toolLabel(tool.name) }}</span><span class="tool-status">{{ toolLabels[tool.status] }}</span></div>
             </li>
           </ul>
+          <div v-if="message.handoff" class="handoff-card" role="group" :aria-label="`建议交给${message.handoff.agentName}`">
+            <p class="handoff-title"><Icon name="side-chat" size="sm" />建议交给「{{ message.handoff.agentName }}」继续</p>
+            <p v-if="message.handoff.reason" class="handoff-reason">{{ message.handoff.reason }}</p>
+            <details class="handoff-brief"><summary>转交的任务说明</summary><div>{{ message.handoff.brief }}</div></details>
+            <div v-if="message.handoff.status === 'pending' || message.handoff.status === 'sending'" class="handoff-actions">
+              <Button variant="primary" size="sm" :loading="message.handoff.status === 'sending'" :disabled="message.handoff.status === 'sending'" @click="respondHandoff(message, true)">交给{{ message.handoff.agentName }}</Button>
+              <Button variant="ghost" size="sm" :disabled="message.handoff.status === 'sending'" @click="respondHandoff(message, false)">留在这里继续</Button>
+            </div>
+            <p v-else class="handoff-status" role="status">{{ handoffStatusText[message.handoff.status] }}</p>
+            <p v-if="message.handoff.error" class="message-error" role="alert">{{ message.handoff.error }}</p>
+          </div>
           <Markdown v-if="message.text" class="assistant-text" :text="message.text" :streaming="isStreaming(message)" :state-key="message.id" />
           
           <p v-if="message.artifacts.length" class="artifact-count">已生成 {{ message.artifacts.length }} 个产物</p>
@@ -367,10 +382,17 @@ button:disabled { opacity: 0.5; cursor: default; }
 .expert-shortcuts { display: flex; justify-content: safe center; gap: 12px; max-width: calc(100% - 40px); margin: 32px auto 0; padding: 2px; overflow-x: auto; }
 .conversation-heading { min-width: 0; }
 .conversation-responder { display: flex; align-items: center; gap: 4px; margin: 0; color: var(--color-text-muted); font-size: 12px; line-height: 16px; }
+.handoff-back { padding: 0 4px; border: 0; background: transparent; color: var(--color-accent); font: inherit; cursor: pointer; }
 .expert-tag { display: inline-flex; align-items: center; gap: 2px; max-width: 100%; padding: 2px 4px 2px 10px; border-radius: 999px; background: var(--color-well); color: var(--color-text); font-size: 13px; line-height: 20px; }
 .expert-tag > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .expert-tag-clear { display: inline-flex; padding: 2px; border: 0; border-radius: 999px; background: transparent; color: var(--color-text-muted); cursor: pointer; }
 .expert-tag-clear:hover { background: var(--color-hover); color: var(--color-text); }
+.handoff-card { display: flex; flex-direction: column; gap: 8px; margin: 8px 0; padding: 12px 14px; border: var(--p-hairline, .5px) solid var(--color-line); border-radius: 12px; background: var(--color-surface); }
+.handoff-title { display: flex; align-items: center; gap: 6px; margin: 0; font-weight: 500; }
+.handoff-reason, .handoff-status { margin: 0; color: var(--color-text-muted); font-size: 13px; }
+.handoff-brief summary { color: var(--color-text-muted); font-size: 13px; cursor: pointer; }
+.handoff-brief div { margin-top: 6px; white-space: pre-wrap; font-size: 13px; line-height: 20px; }
+.handoff-actions { display: flex; gap: 8px; flex-wrap: wrap; }
 .expert-chip { display: inline-flex; align-items: center; flex: none; gap: 6px; padding: 8px 12px; border: .5px solid var(--color-line); border-radius: 999px; background: transparent; color: var(--color-text-muted); font: inherit; font-size: 14px; line-height: 20px; white-space: nowrap; cursor: pointer; }
 .expert-chip:hover, .expert-chip[aria-pressed='true'] { background: var(--color-hover); color: var(--color-text); border-color: var(--color-text-faint); }
 .history-notice { margin-bottom: 16px; font-size: 12px; }

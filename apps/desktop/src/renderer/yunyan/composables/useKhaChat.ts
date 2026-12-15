@@ -1,6 +1,6 @@
 import { computed, effectScope, onScopeDispose, ref, watch } from 'vue';
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
-import { YUNYAN_ASSISTANT_CONFIG, YUNYAN_ASSISTANT_NAME, assistantNeedsUpdate, isYunyanAssistant } from '../config/assistant';
+import { HANDOFF_TOOL, LIST_AGENTS_TOOL, YUNYAN_ASSISTANT_CONFIG, YUNYAN_ASSISTANT_NAME, assistantNeedsUpdate, isYunyanAssistant } from '../config/assistant';
 import { useKhaCatalog } from './useKhaCatalog';
 import { v4 as uuid } from 'uuid';
 import { createKhaClient, readKhaConfig, KHA_CONFIG_KEY, KHA_DEFAULT_BASE_URL, KHA_DEFAULT_ENVIRONMENT_ID, type KhaAgent, type KhaArtifact, type KhaBalance, type KhaEnvironment, type KhaSseEvent, type KhaUsage } from '../../api/khaClient';
@@ -42,6 +42,36 @@ export interface KhaChatMessage {
   stopped?: boolean;
   diagnostic?: KhaErrorDetails;
   usage?: KhaUsage;
+  handoff?: KhaHandoff;
+}
+
+export interface KhaHandoff {
+  toolUseId: string;
+  agentId: string;
+  agentName: string;
+  brief: string;
+  reason: string;
+  status: 'pending' | 'sending' | 'accepted' | 'declined' | 'expired';
+  error?: string;
+}
+
+const HANDOFF_ACCEPTED_PREFIX = '用户已同意转交';
+
+function customToolCall(event: KhaSseEvent): { id?: string; name?: string; input: Record<string, unknown>; permission?: unknown } {
+  const data = record(event.data.custom_tool_use) ?? event.data;
+  const id = data.custom_tool_use_id ?? data.id ?? event.eventId ?? event.id;
+  return {
+    ...(typeof id === 'string' && id ? { id } : {}),
+    ...(typeof data.name === 'string' ? { name: data.name } : {}),
+    input: record(data.input) ?? {},
+    permission: data.evaluated_permission ?? event.data.evaluated_permission,
+  };
+}
+
+function customToolResult(event: KhaSseEvent): { id?: string; text: string } {
+  const data = record(event.data.custom_tool_result) ?? event.data;
+  const id = data.custom_tool_use_id;
+  return { ...(typeof id === 'string' && id ? { id } : {}), text: eventText(data) };
 }
 
 const SESSION_STATUSES = ['idle', 'running', 'stopping', 'completed', 'error', 'terminated'] as const;
@@ -97,6 +127,8 @@ function createKhaChat() {
   const selectedAgentId = ref('');
   const assistantAgentId = ref('');
   const sessionAgentId = ref('');
+  const handoffFrom = ref<{ sessionId: string; title: string }>();
+  const pendingHandoffs = new Map<string, { sessionId: string; client: ReturnType<typeof createKhaClient>; finish: () => Promise<void> }>();
   const environments = ref<KhaEnvironment[]>([]);
   const selectedEnvironmentId = ref(KHA_DEFAULT_ENVIRONMENT_ID);
   const sessionId = ref<string | null>(null);
@@ -201,6 +233,7 @@ function createKhaChat() {
     draft.value = '';
     sessionId.value = null;
     sessionAgentId.value = '';
+    handoffFrom.value = undefined;
     sessionTitle.value = '';
     lastUsage.value = null;
     lastEventId = undefined;
@@ -277,7 +310,7 @@ function createKhaChat() {
           response = undefined;
           toolIndices.clear();
         } else {
-          if (['agent.thinking', 'agent.tool_use', 'agent.tool_result', 'agent.message', 'session.error'].includes(event.type) && !response) {
+          if (['agent.thinking', 'agent.tool_use', 'agent.tool_result', 'agent.custom_tool_use', 'agent.message', 'session.error'].includes(event.type) && !response) {
             response = { id: event.id ?? uuid(), role: 'assistant', text: '', thinking: '', toolCalls: [], artifacts: [] };
             replayed.push(response);
           }
@@ -312,6 +345,9 @@ function createKhaChat() {
         }
       }));
       if (turn !== generation || controller.signal.aborted) return;
+      for (const message of replayed) {
+        if (message.handoff?.status === 'pending') message.handoff.status = 'expired';
+      }
       messages.value = replayed;
       artifacts.value = [...restoredArtifacts.values()];
       if (failedArtifacts) artifactError.value = `${failedArtifacts} 个产物加载失败：${artifactFailure}`;
@@ -561,6 +597,28 @@ function createKhaChat() {
       if (data.tool_use !== undefined && (typeof callId !== 'string' || !callId)) throw new Error('KHA 工具调用缺少标识');
       if (typeof callId === 'string') toolIndices.set(callId, response.toolCalls.length);
       response.toolCalls.push({ name, status: 'running' });
+    } else if (event.type === 'agent.custom_tool_use') {
+      const call = customToolCall(event);
+      if (!call.name) throw new Error('KHA 自定义工具事件缺少名称');
+      if (call.id) toolIndices.set(call.id, response.toolCalls.length);
+      response.toolCalls.push({ name: call.name, status: 'running' });
+      if (call.name === HANDOFF_TOOL && call.id) {
+        const agentId = typeof call.input.agent_id === 'string' ? call.input.agent_id : '';
+        response.handoff = {
+          toolUseId: call.id, agentId, agentName: agentName(agentId),
+          brief: typeof call.input.brief === 'string' ? call.input.brief : '',
+          reason: typeof call.input.reason === 'string' ? call.input.reason : '',
+          status: 'pending',
+        };
+      }
+    } else if (event.type === 'user.custom_tool_result') {
+      const result = customToolResult(event);
+      const index = result.id === undefined ? undefined : toolIndices.get(result.id);
+      const call = index === undefined ? undefined : response.toolCalls[index];
+      if (call) call.status = event.data.is_error === true ? 'error' : 'done';
+      if (response.handoff && response.handoff.toolUseId === result.id && response.handoff.status !== 'accepted' && response.handoff.status !== 'declined') {
+        response.handoff.status = result.text.startsWith(HANDOFF_ACCEPTED_PREFIX) ? 'accepted' : 'declined';
+      }
     } else if (event.type === 'agent.tool_result') {
       const result = data.tool_result === undefined ? data : record(data.tool_result);
       if (!result) throw new Error('KHA 工具结果格式无效');
@@ -636,6 +694,9 @@ function createKhaChat() {
     let observedActivity = resume?.listenOnly ?? false;
     let stream: Promise<void> | undefined;
     let streamError: unknown;
+    let markTurnDone: () => void = () => {};
+    const turnDone = new Promise<void>((resolve) => { markTurnDone = resolve; });
+    const turnHandoffs = new Set<string>();
 
     try {
       const config = { baseUrl: baseUrl.value, apiKey: apiKey.value };
@@ -741,10 +802,54 @@ function createKhaChat() {
           controller.abort();
         } else {
           applyMessageEvent(event, response, toolIndices);
+          if (event.type === 'agent.custom_tool_use') void runCustomTool(event);
         }
         eventArtifactIds(data).forEach(collectArtifact);
       }
 
+      async function runCustomTool(event: KhaSseEvent) {
+        const call = customToolCall(event);
+        const index = call.id === undefined ? undefined : toolIndices.get(call.id);
+        const entry = index === undefined ? undefined : response.toolCalls[index];
+        const fail = (summary: string) => {
+          if (entry) { entry.status = 'error'; entry.summary = summary; }
+          const handoff = response.handoff;
+          if (handoff && handoff.toolUseId === call.id) handoff.status = 'expired';
+        };
+        if (!call.id) { fail('工具调用缺少标识，无法回传结果'); return; }
+        if (call.permission !== undefined && call.permission !== 'allow') { fail('该工具调用未获允许'); return; }
+        const reply = async (text: string, isError = false) => {
+          await client.sendCustomToolResult(id!, call.id!, text, isError);
+          if (entry && turn === generation) { entry.status = isError ? 'error' : 'done'; if (isError) entry.summary = text; }
+        };
+        try {
+          if (call.name === LIST_AGENTS_TOOL) {
+            await reply(JSON.stringify(await handoffCatalog(client)));
+          } else if (call.name === HANDOFF_TOOL) {
+            const handoff = response.handoff;
+            const catalog = await handoffCatalog(client);
+            if (!handoff || !catalog.some((agent) => agent.id === handoff.agentId) || !handoff.brief.trim()) {
+              if (handoff) handoff.status = 'expired';
+              await reply(`无法转交：专家 ${handoff?.agentId ?? ''} 不在可用列表中或任务说明为空。请先调用 ${LIST_AGENTS_TOOL} 并使用返回的 id。`, true);
+              return;
+            }
+            handoff.agentName = catalog.find((agent) => agent.id === handoff.agentId)!.name;
+            turnHandoffs.add(call.id);
+            pendingHandoffs.set(call.id, {
+              sessionId: id!, client,
+              finish: async () => {
+                terminal = true;
+                controller.abort();
+                await turnDone;
+              },
+            });
+          } else {
+            await reply(`未知工具：${call.name ?? ''}`, true);
+          }
+        } catch (reason) {
+          if (turn === generation) fail(`工具结果回传失败：${errorText(reason)}`);
+        }
+      }
 
       stream = (async () => {
         const delays = [5000, 15000, 30000];
@@ -823,6 +928,11 @@ function createKhaChat() {
         activeController = undefined;
         activeArtifactController = undefined;
       }
+      for (const toolUseId of turnHandoffs) {
+        if (!pendingHandoffs.delete(toolUseId)) continue;
+        if (response.handoff?.toolUseId === toolUseId && response.handoff.status === 'pending') response.handoff.status = 'expired';
+      }
+      markTurnDone();
     }
   }
 
@@ -853,6 +963,39 @@ function createKhaChat() {
     }
   }
 
+  async function handoffCatalog(client: ReturnType<typeof createKhaClient>): Promise<{ id: string; name: string; description: string }[]> {
+    if (!agents.value.length) agents.value = await client.listAgents();
+    const children = new Set(agents.value.flatMap((agent) => agent.multiagent?.agents?.map((child) => child.id) ?? []));
+    return agents.value
+      .filter((agent) => !children.has(agent.id) && !isYunyanAssistant(agent) && agent.id !== assistantAgentId.value)
+      .map((agent) => ({ id: agent.id, name: agent.name, description: agent.description ?? '' }));
+  }
+
+  async function respondHandoff(message: KhaChatMessage, accept: boolean): Promise<void> {
+    const handoff = message.handoff;
+    const pending = handoff ? pendingHandoffs.get(handoff.toolUseId) : undefined;
+    if (!handoff || !pending || handoff.status !== 'pending') return;
+    handoff.status = 'sending';
+    handoff.error = undefined;
+    try {
+      await pending.client.sendCustomToolResult(pending.sessionId, handoff.toolUseId, accept
+        ? `${HANDOFF_ACCEPTED_PREFIX}，将在新对话中交给「${handoff.agentName}」继续。请用一句话告诉用户已转交，不要继续执行这个任务。`
+        : '用户选择留在当前对话，请你直接完成这个任务。');
+    } catch (reason) {
+      handoff.status = 'pending';
+      handoff.error = `操作失败：${errorText(reason)}`;
+      return;
+    }
+    pendingHandoffs.delete(handoff.toolUseId);
+    handoff.status = accept ? 'accepted' : 'declined';
+    if (!accept) return;
+    const source = { sessionId: pending.sessionId, title: sessionTitle.value };
+    await pending.finish();
+    startNewSession();
+    selectedAgentId.value = handoff.agentId;
+    handoffFrom.value = source;
+    await sendMessage(handoff.brief);
+  }
 
   async function stopTurn() {
     if (!sending.value || stopping.value) return;
@@ -908,7 +1051,7 @@ function createKhaChat() {
   });
 
   return {
-    configRevision, baseUrl, apiKey, agents, selectedAgentId, assistantAgentId, sessionAgentId, isAssistantAgent, agentName, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
+    configRevision, baseUrl, apiKey, agents, selectedAgentId, assistantAgentId, sessionAgentId, handoffFrom, isAssistantAgent, agentName, respondHandoff, environments, selectedEnvironmentId, sessionId, sessionTitle, lastUsage, sessionStatus, messages, draft, artifacts, artifactError,
     sessions, loadingSessions, sessionsError, loadingHistory, refreshSessions, selectSession, renameSession, deleteSession, confirmLeaveCurrentTurn, launchCatalogConversation,
     retryWait, retrySeconds, recoveryLabel, awaitingRecovery, recoverLastTurn,
     balance, balanceError, checkingBalance, refreshBalance,
