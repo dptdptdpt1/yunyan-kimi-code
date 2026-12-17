@@ -806,3 +806,129 @@ it('glows on a widget edited from the conversation preview until that session re
   sessionsStore().setSessions([source({ updatedAt: 't3' })]);
   await vi.waitFor(() => expect(host.querySelector('.asset-mount.ai-working')).toBeNull());
 });
+
+it('keeps sibling frames and ignores a stale conversation widget read after removal', async () => {
+  const boards = useDashboards();
+  const sourceSessionId = 'conversation';
+  const first = boards.addDashboard({ title: '行情', sourcePath: '/first.html', sourceSessionId });
+  api.readFile.mockResolvedValue({ content: '<html>行情</html>', encoding: 'utf-8' });
+  app = createApp(ConversationWidgets, { sessionId: sourceSessionId });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.querySelector('iframe')).not.toBeNull());
+  const frame = host.querySelector('iframe');
+  let resolveFile!: (file: { content: string; encoding: string }) => void;
+  api.readFile.mockReturnValueOnce(new Promise(resolve => { resolveFile = resolve; }));
+  const second = boards.addDashboard({ title: '简报', sourcePath: '/second.html', sourceSessionId });
+  await nextTick();
+  expect(api.readFile).toHaveBeenCalledTimes(2);
+  expect(host.querySelector('iframe')).toBe(frame);
+  boards.removeDashboard(second.id);
+  await nextTick();
+  resolveFile({ content: '<html>已删除</html>', encoding: 'utf-8' });
+  await nextTick();
+  expect(host.querySelectorAll('iframe')).toHaveLength(1);
+  expect(host.querySelector('iframe')).toBe(frame);
+  api.readFile.mockResolvedValue({ content: '<html>新版</html>', encoding: 'utf-8' });
+  first.sourceVersion = '2';
+  await vi.waitFor(() => expect(host.querySelector('iframe')?.srcdoc).toContain('新版'));
+  expect(api.readFile).toHaveBeenCalledTimes(3);
+});
+
+it('does not assign a scheduled widget to the selected tab or reload it on identical task polls', async () => {
+  const boards = useDashboards();
+  boards.addBoard('当前页');
+  const task: AppAutomation = { id: 'scheduled', title: '行情', description: '行情', prompt: '更新', kind: 'widget', widget_path: '/market.html', enabled: false, schedule: { kind: 'manual' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  const state = reactive({ task });
+  api.readFile.mockResolvedValue({ content: '<html>行情</html>', encoding: 'utf-8', etag: '1' });
+  app = createApp({ render: () => h(AutomationTaskCard, { task: state.task }) });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.textContent).toContain('未指定目标看板'));
+  expect(boards.dashboards.value).toHaveLength(0);
+  state.task = { ...task, board_name: '大盘' };
+  await vi.waitFor(() => expect(host.querySelector('iframe')).not.toBeNull());
+  const frame = host.querySelector('iframe');
+  const calls = api.readFile.mock.calls.length;
+  state.task = { ...state.task };
+  await nextTick();
+  expect(api.readFile).toHaveBeenCalledTimes(calls);
+  expect(host.querySelector('iframe')).toBe(frame);
+  expect(boards.dashboards.value.map(item => item.boardName)).toEqual(['大盘']);
+  expect(boards.activeBoardName.value).toBe('当前页');
+  const board = boards.boardTabs.value.find(item => item.name === '大盘')!;
+  boards.renameBoard(board.id, '指数');
+  state.task = { ...state.task, runs: [{ id: 'next', status: 'completed', started_at: task.created_at }] };
+  await vi.waitFor(() => expect(api.readFile).toHaveBeenCalledTimes(calls + 1));
+  expect(boards.dashboards.value.map(item => item.boardName)).toEqual(['指数']);
+});
+
+it('asks before deleting the last placement and preserves a shared widget', async () => {
+  const placement = { id: 'one', widget_id: 'market', span: 1, layout: { mode: 'grid', x: 0, y: 0, w: 6, h: 8 }, view_state: {} };
+  const assets = { widgets: [], bindings: [{ id: 'binding', widget_id: 'market', automation_id: 'daily', enabled: true }], sessions: [],
+    canvases: [{ id: 'a', title: 'A', placements: [placement] }, { id: 'b', title: 'B', placements: [{ ...placement, id: 'two' }] }] };
+  api.listWorkAssets.mockResolvedValue(assets);
+  await useWorkAssets().refresh();
+  app = createApp(WorkCanvasWidgets, { canvasId: 'a' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  const remove = () => [...host.querySelectorAll<HTMLButtonElement>('.widget-menu button')].find(item => item.textContent?.trim() === '移除')!.click();
+  remove();
+  expect(useConfirmDialog().current.value?.message).toContain('其他看板');
+  useConfirmDialog().settle(true);
+  await vi.waitFor(() => expect(api.actOnWorkAsset).toHaveBeenCalledWith({ operation: 'remove_placement', canvas_id: 'a', mount_id: 'one' }));
+  api.listWorkAssets.mockResolvedValue({ ...assets, canvases: assets.canvases.slice(0, 1) });
+  await useWorkAssets().refresh(true);
+  remove();
+  expect(useConfirmDialog().current.value?.message).toContain('定时任务及运行记录');
+  useConfirmDialog().settle(false);
+  await nextTick();
+  expect(api.actOnWorkAsset).toHaveBeenCalledTimes(1);
+  remove();
+  useConfirmDialog().settle(true);
+  await vi.waitFor(() => expect(api.actOnWorkAsset).toHaveBeenCalledWith({ operation: 'remove_placement', canvas_id: 'a', mount_id: 'one', delete_unshared: { widget_id: 'market', automation_id: 'daily' } }));
+});
+
+it('keeps a legacy widget on failed task deletion and only deletes tasks on its own board', async () => {
+  const boards = useDashboards();
+  const board = boards.addBoard('行情');
+  const item = boards.addDashboard({ title: '行情表', sourcePath: '/market.html', sourceSessionId: 'source' });
+  boards.addDashboard({ title: '另一份', sourcePath: '/market.html', sourceSessionId: 'source', boardName: '其他', select: false });
+  const task: AppAutomation = { id: 'market', title: '早盘', description: '行情', prompt: '更新', kind: 'widget', board_name: board.name, widget_path: '/market.html', enabled: false, schedule: { kind: 'manual' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  api.listAutomations.mockResolvedValue({ tasks: [task, { ...task, id: 'other', board_name: '其他', title: '收盘' }], scheduler_enabled: true });
+  api.actOnAutomation.mockRejectedValueOnce(new Error('无法删除')).mockResolvedValue({});
+  app = createApp(ResearchDashboardView, { loadFileHtml: async () => '<html>行情</html>' });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  await vi.waitFor(() => expect(host.textContent).toContain('已关联任务'));
+  const remove = async () => {
+    host.querySelector<HTMLButtonElement>('[aria-label="更多操作：行情表"]')!.click();
+    await nextTick();
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find(button => button.textContent?.includes('移除小组件'))!.click();
+    await nextTick();
+    expect(useConfirmDialog().current.value?.message).toContain('早盘');
+    expect(useConfirmDialog().current.value?.message).not.toContain('收盘');
+    useConfirmDialog().settle(true);
+  };
+  await remove();
+  await vi.waitFor(() => expect(host.textContent).toContain('无法删除'));
+  expect(boards.visibleDashboards.value).toContain(item);
+  api.listAutomations.mockResolvedValue({ tasks: [], scheduler_enabled: true });
+  await remove();
+  await vi.waitFor(() => expect(boards.visibleDashboards.value).toHaveLength(0));
+  expect(boards.dashboards.value.map(widget => widget.title)).toEqual(['另一份']);
+  expect(api.actOnAutomation.mock.calls.map(call => call[0])).toEqual(['market', 'market']);
+});
+
+it('does not reimport a removed asset as a legacy file while the task list is refreshing', async () => {
+  const work = useWorkAssets();
+  const task: AppAutomation = { id: 'bound', title: '行情', description: '行情', prompt: '更新', kind: 'widget', widget_path: '/market.html', board_name: '行情', enabled: false, schedule: { kind: 'manual' }, source_session_id: 'source', workspace_id: 'workspace', cwd: '/work', profile: 'default', created_at: '2026-12-09T00:00:00Z', next_run_at: null, runs: [] };
+  work.assets.value.bindings.push({ id: 'binding', widget_id: 'widget', automation_id: task.id, enabled: true });
+  app = createApp(AutomationTaskCard, { task });
+  app.use(createKimiI18n({ locale: 'zh' }));
+  app.mount(host);
+  work.assets.value.bindings = [];
+  await nextTick();
+  expect(host.textContent).toContain('已解除关联');
+  expect(api.readFile).not.toHaveBeenCalled();
+});

@@ -22,6 +22,7 @@ export interface ResearchDashboardItem {
   sourcePath?: string;
   sourceSessionId?: string;
   sourceVersion?: string;
+  automationBoards?: Record<string, string>;
   htmlContent?: string;
   refreshSeconds: DashboardRefreshInterval;
   lastRefreshedAt: string;
@@ -72,6 +73,7 @@ function isDashboard(value: unknown): value is ResearchDashboardItem {
     && (item.sourcePath === undefined || typeof item.sourcePath === 'string')
     && (item.sourceSessionId === undefined || typeof item.sourceSessionId === 'string')
     && (item.sourceVersion === undefined || typeof item.sourceVersion === 'string')
+    && (item.automationBoards === undefined || (item.automationBoards !== null && typeof item.automationBoards === 'object' && !Array.isArray(item.automationBoards) && Object.values(item.automationBoards).every(name => typeof name === 'string')))
     && (item.htmlContent === undefined || typeof item.htmlContent === 'string')
     && (item.span === undefined || item.span === 1 || item.span === 2)
     && (item.boardName === undefined || (typeof item.boardName === 'string' && item.boardName.trim().length > 0))
@@ -239,10 +241,19 @@ function addDashboard(input: {
   return dashboards.value.find((dashboard) => dashboard.id === item.id)!;
 }
 
+function automationDashboard(task: { id: string; widget_path?: string; board_name?: string }): ResearchDashboardItem | undefined {
+  if (!task.widget_path) return undefined;
+  const matches = dashboards.value.filter(item => item.sourcePath === task.widget_path);
+  const target = task.board_name?.trim();
+  if (target) return matches.find(item => item.automationBoards?.[task.id] === target) ?? matches.find(item => item.boardName === target);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 function removeDashboard(id: string): void {
   const removed = dashboards.value.find((item) => item.id === id);
   if (!removed) return;
-  tasks.value = tasks.value.filter(task => task.sessionId !== removed.sourceSessionId || task.sourcePath !== removed.sourcePath);
+  const boardId = boardTabs.value.find(board => board.name === removed.boardName)?.id;
+  tasks.value = tasks.value.filter(task => task.boardId !== boardId || task.sessionId !== removed.sourceSessionId || task.sourcePath !== removed.sourcePath);
   dashboards.value = dashboards.value.filter((item) => item.id !== id);
   if (activeDashboardId.value === id || !visibleDashboards.value.length) {
     const keepBoard = [...builtInBoards, ...customBoards.value].some((board) => board.name === activeBoardName.value);
@@ -415,6 +426,7 @@ export function useDashboards() {
     storageError,
     addDashboard,
     removeDashboard,
+    automationDashboard,
     selectDashboard,
     setRefreshInterval,
     touchRefresh,

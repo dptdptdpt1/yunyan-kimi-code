@@ -228,12 +228,11 @@ const conversationBoard = computed(() => {
 });
 const conversationBoardOpen = ref(false);
 const showConversationBoard = computed(() => navTab.value === 'work' && conversationBoardOpen.value && Boolean(conversationBoard.value) && !engineeringMode.value);
-watch(() => conversationBoard.value?.id, boardId => {
+watch([client.activeSessionId, () => conversationBoard.value?.id], () => {
   conversationBoardOpen.value = false;
-  if (boardId) dashboards.setActiveBoard(boardId);
-}, { immediate: true });
-watch(navTab, tab => {
-  if (tab === 'work' && conversationBoard.value && conversationBoardOpen.value) dashboards.setActiveBoard(conversationBoard.value.id);
+});
+watch(showConversationBoard, visible => {
+  if (visible && conversationBoard.value) dashboards.setActiveBoard(conversationBoard.value.id);
 });
 const catalog = useKhaCatalog();
 const pluginShortNames: Readonly<Record<string, string>> = {

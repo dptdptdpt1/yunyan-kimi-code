@@ -40,7 +40,7 @@ async function pin(): Promise<void> {
       <p v-else-if="widget.status === 'cancelled'" role="status">任务已取消，保留上次成功结果。</p>
       <p v-if="binding && !task" role="alert">关联的任务不存在或已被删除。</p>
     </template>
-    <p v-else role="status">{{ work.error.value || '正在读取组件…' }}</p>
+    <p v-else role="status">{{ work.error.value || (work.loaded.value ? '小组件不存在或已被删除。' : '正在读取组件…') }}</p>
   </article>
 </template>
 

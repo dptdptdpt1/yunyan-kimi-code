@@ -14,7 +14,7 @@ const props = defineProps<{ canvasId: string }>();
 const emit = defineEmits<{ edit: [widgetId: string, request: string] }>();
 const generations = useDashboardGenerations();
 const work = useWorkAssets();
-const { tasks, act: actOnAutomation } = useAutomations();
+const { tasks, act: actOnAutomation, refresh: refreshAutomations } = useAutomations();
 const { confirm } = useConfirmDialog();
 const error = ref('');
 const canPin = Boolean(widgetPinBridge());
@@ -126,6 +126,10 @@ async function saveName(): Promise<void> {
 watch(() => props.canvasId, () => { drag.cancel(); preview.value = undefined; renaming.value = undefined; });
 const detail = computed({ get: () => Boolean(selected.value), set: (open: boolean) => { if (!open) selected.value = undefined; } });
 const canvas = computed(() => work.assets.value.canvases.find(item => item.id === props.canvasId));
+const orderedPlacements = computed(() => (canvas.value?.placements ?? []).toSorted((a, b) => {
+  const top = (layout: AppWorkLayout) => layout.mode === 'grid' ? layout.y * 44 : layout.y;
+  return top(a.layout) - top(b.layout) || a.layout.x - b.layout.x;
+}));
 const previewPlacement = computed(() => canvas.value?.placements.find(item => item.id === preview.value?.id));
 const canvasHeight = computed(() => Math.max(0, ...(canvas.value?.placements ?? []).map(item => {
   const layout = layoutOf(item);
@@ -144,7 +148,19 @@ async function action(value: Record<string, unknown>): Promise<boolean> {
   try { error.value = ''; await work.act(value); return true; } catch (cause) { error.value = cause instanceof Error ? cause.message : String(cause); return false; } finally { saving.value = false; }
 }
 async function remove(mountId: string): Promise<void> {
-  if (await confirm({ title: '移除小组件？', message: '仅从当前看板移除，组件、交互状态和对话中的展示保留。', confirmLabel: '移除', variant: 'danger' })) await action({ operation: 'remove_placement', canvas_id: props.canvasId, mount_id: mountId });
+  const canvasId = props.canvasId;
+  const widgetId = canvas.value?.placements.find(item => item.id === mountId)?.widget_id;
+  if (!widgetId || saving.value) return;
+  const shared = work.assets.value.canvases.some(board => board.placements.some(item =>
+    item.widget_id === widgetId && (board.id !== canvasId || item.id !== mountId)));
+  const automationId = work.assets.value.bindings.find(item => item.widget_id === widgetId)?.automation_id;
+  const message = shared ? '仅从当前看板移除。其他看板仍在使用这个组件，关联任务会保留。'
+    : `这是最后一处挂载。将删除小组件、交互状态${automationId ? '和关联的定时任务及运行记录' : ''}，对话中也将无法查看该组件。源文件会保留。`;
+  if (!await confirm({ title: '移除小组件？', message, confirmLabel: shared ? '移除' : '确认删除', variant: 'danger' })) return;
+  const removed = await action({ operation: 'remove_placement', canvas_id: canvasId, mount_id: mountId,
+    ...(!shared && { delete_unshared: { widget_id: widgetId, automation_id: automationId ?? null } }),
+  });
+  if (removed && !shared && automationId) await refreshAutomations();
 }
 function createTask(): void {
   const widget = work.assets.value.widgets.find(item => item.id === selected.value);
@@ -156,7 +172,7 @@ function createTask(): void {
 <template>
   <div v-if="canvas?.placements.length" ref="grid" class="asset-grid" :class="{ dragging: drag.active.value }" :style="{ height: `${canvasHeight}px` }">
     <div v-if="previewPlacement" class="asset-placeholder" aria-hidden="true" :style="mountStyle(previewPlacement, true)" />
-    <div v-for="placement in canvas.placements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id, 'ai-working': editing === placement.widget_id || generations.widgetBusy(placement.widget_id) }" :style="mountStyle(placement)">
+    <div v-for="placement in orderedPlacements" :key="placement.id" :data-mount-id="placement.id" class="asset-mount" :class="{ moving: drag.active.value && preview?.id === placement.id, 'ai-working': editing === placement.widget_id || generations.widgetBusy(placement.widget_id) }" :style="mountStyle(placement)">
       <button type="button" class="drag-handle" :aria-label="`拖动${work.assets.value.widgets.find(item => item.id === placement.widget_id)?.title ?? '小组件'}`" title="拖动以移动；方向键微调" :aria-disabled="saving" @pointerdown="drag.onPointerDown($event, { placement, resize: false })" @keydown="keyboardLayout($event, placement, false)"></button>
       <WorkWidgetView :widget-id="placement.widget_id" :canvas-id="canvasId" :mount-id="placement.id" />
       <details class="widget-menu"><summary aria-label="更多小组件操作">⋯</summary><nav aria-label="小组件操作">
@@ -189,7 +205,7 @@ function createTask(): void {
   </Dialog>
 </template>
 <style scoped>
-.asset-grid { position: relative; min-width: 360px; margin-top: 16px; }
+.asset-grid { position: relative; min-width: 0; margin-top: 16px; }
 .asset-mount { position: absolute; display: flex; flex-direction: column; min-width: 0; border-radius: 16px; }
 .asset-mount > .work-widget { flex: 1; min-height: 0; }
 .widget-menu { position: absolute; top: 8px; right: 8px; z-index: 5; }
@@ -216,9 +232,10 @@ nav { position: absolute; right: 0; top: 34px; display: flex; flex-direction: co
 [role=alert] { color: var(--color-danger); }
 form { display: flex; gap: 12px; }
 input { min-width: 0; flex: 1; border: 1px solid var(--color-line); border-radius: 8px; padding: 8px 12px; }
-@container (max-width: 650px) {
-  .asset-grid { display: flex; flex-direction: column; gap: 12px; min-width: 0; height: auto !important; }
-  .asset-mount { position: relative; left: auto !important; top: auto !important; width: auto !important; min-height: 220px; transform: none !important; }
-  .asset-placeholder, .drag-handle, .resize-handle { display: none; }
+@container (max-width: 760px) {
+  .asset-grid { display: flex; flex-direction: column; gap: 12px; height: auto !important; }
+  .asset-mount { position: relative; flex: none; min-height: 220px; width: 100% !important; left: auto !important; top: auto !important; transform: none !important; }
+  .drag-handle, .resize-handle, .asset-placeholder { display: none; }
+  summary { opacity: 1; }
 }
 </style>

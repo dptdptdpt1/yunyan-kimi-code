@@ -29,11 +29,11 @@ const emit = defineEmits<{
   taskPrompt: [sessionId: string, prompt: string, send: boolean, displayText?: string];
 }>();
 const {
-  tasks, boardTabs, activeBoardPreset, openPresetBoard, activeBoardId, activeBoardName, visibleDashboards, storageError, addBoard,
+  automationDashboard, tasks, boardTabs, activeBoardPreset, openPresetBoard, activeBoardId, activeBoardName, visibleDashboards, storageError, addBoard,
   setActiveBoard, selectDashboard, removeDashboard, toggleWidgetSpan, renameBoard, removeBoard,
   setRefreshInterval, touchRefresh, refreshAllOnBoard, removeTask, promptDraft: prompt,
 } = useDashboards();
-const { tasks: automations, act: actOnAutomation, pending: pendingAutomations, actionError: automationError } = useAutomations();
+const { tasks: automations, loading: loadingAutomations, error: loadAutomationError, act: actOnAutomation, pending: pendingAutomations, actionError: automationError } = useAutomations();
 const work = useWorkAssets();
 const assetCanvas = computed(() => work.assets.value.canvases.find(item => item.id === activeBoardId.value));
 const boardActionError = ref('');
@@ -63,7 +63,7 @@ function requestWidgetTask(prompt: string, send = false): void {
   taskWidgetId.value = undefined;
 }
 function boundTasks(item: ResearchDashboardItem) {
-  return automations.value.filter(task => task.kind === 'widget' && task.widget_path === item.sourcePath);
+  return automations.value.filter(task => task.kind === 'widget' && automationDashboard(task)?.id === item.id);
 }
 function runWidget(item: ResearchDashboardItem): void {
   const bound = boundTasks(item);
@@ -129,7 +129,24 @@ async function deleteBoard(): Promise<void> {
 
 async function removeWidget(id: string): Promise<void> {
   closeWidgetMenu();
-  if (await confirm({ title: '移除小组件？', message: '仅从看板移除，源文件会保留。', confirmLabel: '移除', variant: 'danger' })) removeDashboard(id);
+  const item = visibleDashboards.value.find(widget => widget.id === id);
+  if (!item) return;
+  if (item.sourcePath && (loadingAutomations.value || loadAutomationError.value)) {
+    boardActionError.value = loadAutomationError.value || '正在读取关联任务，请稍后再移除';
+    return;
+  }
+  const linked = boundTasks(item);
+  const message = linked.length ? `将一并删除关联任务及运行记录：${linked.map(task => task.title).join('、')}。源文件会保留。` : '源文件会保留。';
+  if (!await confirm({ title: '移除小组件？', message, confirmLabel: '移除', variant: 'danger' })) return;
+  if (linked.some(task => pendingAutomations.value.has(task.id) || task.runs.some(run => run.status === 'running'))) {
+    boardActionError.value = '关联任务正在执行，请先停止任务';
+    return;
+  }
+  for (const task of linked) {
+    await actOnAutomation(task, 'delete');
+    if (automationError.value) return;
+  }
+  removeDashboard(id);
 }
 
 const timers = new Map<string, ReturnType<typeof setInterval>>();
