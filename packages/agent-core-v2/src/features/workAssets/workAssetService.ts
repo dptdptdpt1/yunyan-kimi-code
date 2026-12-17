@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { mkdir, readFile, lstat } from 'node:fs/promises';
 import lockfile from 'proper-lockfile';
 import { compileToolArgsValidator, validateToolArgs } from '@moonshot-ai/core/tool/args';
-import { createDecorator } from '#/_base/di/instantiation';
+import { createDecorator, IInstantiationService } from '#/_base/di/instantiation';
 import { IAtomicDocumentStore } from '#/persistence/interface/atomicDocumentStore';
 import { IFileSystemStorageService } from '#/persistence/interface/storage';
 import { workAssetsSchema, canvasSchema, placementSchema, layoutSchema, assetObjectSchema, type WorkAssets, type WorkWidget, type WorkBinding, type AssetObject, type WorkAssetAction } from './workAssetTypes';
@@ -40,7 +40,7 @@ export const IWorkAssetService = createDecorator<IWorkAssetService>('workAssetSe
 export class WorkAssetService implements IWorkAssetService {
   declare readonly _serviceBrand: undefined;
   private queue: Promise<unknown> = Promise.resolve();
-  constructor(@IAtomicDocumentStore private readonly docs: IAtomicDocumentStore, @IFileSystemStorageService private readonly storage: IFileSystemStorageService) {}
+  constructor(@IAtomicDocumentStore private readonly docs: IAtomicDocumentStore, @IFileSystemStorageService private readonly storage: IFileSystemStorageService, @IInstantiationService private readonly instantiation: IInstantiationService) {}
 
   async list(): Promise<WorkAssets> {
     await this.queue;
@@ -126,8 +126,28 @@ export class WorkAssetService implements IWorkAssetService {
         } else {
           const placement = canvas.placements.find(item => item.id === action.mount_id);
           if (!placement) throw new Error('看板中的组件挂载不存在');
-          if (action.operation === 'remove_placement') canvas.placements = canvas.placements.filter(item => item.id !== placement.id);
-          else {
+          if (action.operation === 'remove_placement') {
+            canvas.placements = canvas.placements.filter(item => item.id !== placement.id);
+            if (action.delete_unshared) {
+              if (source) throw new Error('请从看板确认删除组件和关联任务');
+              const widget = this.widget(assets, placement.widget_id);
+              const binding = assets.bindings.find(item => item.widget_id === widget.id);
+              if (widget.id !== action.delete_unshared.widget_id || (binding?.automation_id ?? null) !== action.delete_unshared.automation_id
+                || assets.canvases.some(board => board.placements.some(item => item.widget_id === widget.id))) {
+                throw new Error('组件挂载或关联任务已变化，请重新确认');
+              }
+              if (widget.status === 'running') throw new Error('请先取消正在运行的任务');
+              if (binding) {
+                const { IAutomationService } = await import('../cron/automationService');
+                const automations = this.instantiation.invokeFunction(accessor => accessor.get(IAutomationService));
+                if ((await automations.list()).tasks.some(task => task.id === binding.automation_id)) {
+                  await automations.remove(binding.automation_id);
+                }
+                assets.bindings = assets.bindings.filter(item => item.id !== binding.id);
+              }
+              assets.widgets = assets.widgets.filter(item => item.id !== widget.id);
+            }
+          } else {
             if (action.span !== undefined) { placement.span = action.span; placement.layout = firstCanvasSpace(canvas.placements.filter(item => item.id !== placement.id).map(item => item.layout), action.span * 6, placement.layout.mode === 'grid' ? placement.layout.h : 10); }
             if (action.layout !== undefined) placement.layout = layoutSchema.parse(action.layout);
             if (action.view_state !== undefined) { this.validate(undefined, action.view_state); placement.view_state = action.view_state; }

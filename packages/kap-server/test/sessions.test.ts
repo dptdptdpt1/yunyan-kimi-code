@@ -5980,3 +5980,40 @@ slowEnvironmentTest('offers the MCP tools of the project in the first request of
 
   expect(model.requests()[0]!.tools).toContain('mcp__slow__echo');
 });
+
+kapTest('deletes a confirmed last widget placement with its automation and preserves shared widgets', { timeout: 60_000 }, async ({ kap, model }) => {
+  const source = await kap.createSession();
+  const service = kap.server.core.accessor.get(IWorkAssetService);
+  const action = (body: Record<string, unknown>) => kap.rest.post('/api/v1/work-assets', body);
+  const schema = { type: 'object' };
+  await service.act({ operation: 'create_widget', title: '行情', input_schema: schema, data_schema: schema }, { session_id: source.id, cwd: source.cwd });
+  const widget = (await service.list()).widgets[0]!;
+  const htmlPath = join(widget.workspace_root, 'index.html');
+  await writeFile(htmlPath, '<html>行情</html>');
+  await action({ operation: 'validate_widget', widget_id: widget.id });
+  for (const id of ['a', 'b']) {
+    await action({ operation: 'ensure_canvas', canvas_id: id, title: id });
+    await action({ operation: 'place_widget', canvas_id: id, widget_id: widget.id });
+  }
+  model.script(reply(call('Automation', { operation: 'create', task: { title: '行情', description: '更新行情', prompt: '更新行情', kind: 'widget', widget_path: htmlPath, board_name: 'a', enabled: false, schedule: { kind: 'manual' } } })), say('Created task.'));
+  await kap.prompt(source.id, 'Create the task.', { permissionMode: 'yolo' });
+  await kap.waitIdle(source.id);
+  const tasks = () => kap.rest.get<{ tasks: AutomationTask[] }>('/api/v1/automations');
+  const task = (await tasks()).tasks[0]!;
+  await service.act({ operation: 'bind', widget_id: widget.id, automation_id: task.id, enabled: true });
+  const [a, b] = (await service.list()).canvases.map(board => ({ operation: 'remove_placement', canvas_id: board.id, mount_id: board.placements[0]!.id }));
+  const deletion = { widget_id: widget.id, automation_id: task.id };
+  await expect(action({ ...a, delete_unshared: deletion })).rejects.toThrow(/重新确认/);
+  await action(a!);
+  await expect(action({ ...b, delete_unshared: { ...deletion, automation_id: null } })).rejects.toThrow(/重新确认/);
+  await service.beginRun(task.id, 'running', {});
+  await expect(action({ ...b, delete_unshared: deletion })).rejects.toThrow(/正在运行/);
+  const binding = (await service.list()).bindings[0]!;
+  await service.finishRun(binding.id, 'running', 'cancelled');
+  expect((await tasks()).tasks).toHaveLength(1);
+  await action({ ...b, delete_unshared: deletion });
+  await kap.restart();
+  expect(await kap.server.core.accessor.get(IWorkAssetService).list()).toMatchObject({ widgets: [], bindings: [], canvases: [{ placements: [] }, { placements: [] }] });
+  expect((await tasks()).tasks).toEqual([]);
+  expect(await readFile(htmlPath, 'utf8')).toBe('<html>行情</html>');
+});
