@@ -4,12 +4,14 @@ import { createHash, randomUUID } from 'node:crypto';
 import { createReadStream, existsSync } from 'node:fs';
 import { copyFile, mkdir, mkdtemp, readFile, readdir, stat, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { createRequire } from 'node:module';
 import { homedir, tmpdir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { promisify } from 'node:util';
-import { _electron, expect } from '@playwright/test';
 import { parse, stringify } from 'yaml';
 
+const requireE2E = createRequire(new URL('../../../tests/e2e/package.json', import.meta.url));
+const { _electron, expect } = requireE2E('@playwright/test');
 const exec = promisify(execFile);
 assert.equal(process.env.GITHUB_ACTIONS, 'true', 'Run only on a disposable GitHub Actions runner');
 assert.ok(['darwin', 'win32'].includes(process.platform), 'A native desktop runner is required');
