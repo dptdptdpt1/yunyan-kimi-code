@@ -370,17 +370,66 @@ describe('shared research entry integration', () => {
     expect(host.querySelector('[data-testid="mascot"]')).not.toBeNull();
   });
 
-  it('lets Work explicitly clear the selected project while preserving project selection in engineering mode', async () => {
+  it('offers the default task and add-project action even before the first task exists', async () => {
+    const directory = vi.fn();
+    vi.stubGlobal('kimiDesktop', { ensureWorkTaskDirectory: directory });
+    mountPane();
+    expect(host.querySelector('.ws-chip-name')?.textContent).toBe('默认任务');
+    host.querySelector<HTMLButtonElement>('.ws-chip')!.click();
+    await nextTick();
+    expect(host.querySelectorAll('.ws-row')).toHaveLength(1);
+    expect(host.querySelector('.ws-unscoped')?.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelector('.ws-panel')?.textContent).toContain('添加项目');
+    expect(host.querySelector('.ws-empty')).toBeNull();
+    expect(directory).not.toHaveBeenCalled();
+    expect(workspacesStore().workspaces).toHaveLength(0);
+  });
+
+  it('shows one default option for the actual task directory and preserves other paths and engineering projects', async () => {
+    const directory = vi.fn(async () => String.raw`C:\App\work\tasks`);
+    vi.stubGlobal('kimiDesktop', { ensureWorkTaskDirectory: directory });
+    const task = { name: '默认任务', root: 'c:/app/work/tasks', kind: 'managed' as const, additionalDirs: [], sessionCount: 0, lastOpenedAt: '2026-01-01T00:00:00Z' };
+    workspacesStore().workspaces = [
+      { ...task, id: 'first' },
+      { ...task, id: 'second', root: 'C:/App/work/tasks/' },
+      { ...task, id: 'other', root: 'D:/Other/work/tasks' },
+      { ...task, id: 'project', name: 'yunyan', root: 'D:/yunyan' },
+    ];
+    workspacesStore().selectWorkspace('second');
+    mountPane();
+    host.querySelector<HTMLButtonElement>('.ws-chip')!.click();
+    await vi.waitFor(() => expect(host.querySelectorAll('.ws-row')).toHaveLength(3));
+    expect(directory).toHaveBeenCalledExactlyOnceWith('pathOnly');
+    expect(host.querySelector('.ws-row')?.getAttribute('aria-selected')).toBe('true');
+    expect(host.querySelectorAll('.ws-row[aria-selected="true"]')).toHaveLength(1);
+    const input = host.querySelector<HTMLInputElement>('.ws-search input')!;
+    for (const [term, count] of [['C:/App', 1], ['Other', 1], ['yunyan', 1], ['missing', 0], ['', 3]] as const) {
+      input.value = term;
+      input.dispatchEvent(new Event('input'));
+      await nextTick();
+      expect(host.querySelectorAll('.ws-row')).toHaveLength(count);
+      expect(!!host.querySelector('.ws-empty')).toBe(count === 0);
+    }
+    useWorkMode().setEngineeringMode(true);
+    await nextTick();
+    expect(host.querySelector('.ws-unscoped')).toBeNull();
+    expect(host.querySelectorAll('.ws-row')).toHaveLength(4);
+    expect(useWorkspaceViews().activeWorkspaceId.value).toBe('second');
+  });
+
+  it('lets Work return to default tasks while preserving project selection in engineering mode', async () => {
     workspacesStore().workspaces = [{ id: 'project', root: '/project', name: 'Project', kind: 'managed', additionalDirs: [], sessionCount: 0, lastOpenedAt: '2026-01-01T00:00:00Z' }];
     workspacesStore().selectWorkspace('project');
     mountPane();
     host.querySelector<HTMLButtonElement>('.ws-chip')!.click();
     await nextTick();
-    expect(host.querySelector('.ws-unscoped')?.textContent).toContain('不使用项目');
+    expect(host.querySelector('.ws-unscoped')?.textContent).toContain('默认任务');
+    expect(host.querySelector('.ws-unscoped')?.textContent).toContain('使用默认工作目录，无需关联其他项目');
+    expect(host.querySelector('.ws-unscoped')?.getAttribute('aria-selected')).toBe('false');
     host.querySelector<HTMLButtonElement>('.ws-unscoped')!.click();
     await nextTick();
     expect(useWorkspaceViews().activeWorkspaceId.value).toBeNull();
-    expect(host.querySelector('.ws-chip-name')?.textContent).toBe('选择项目');
+    expect(host.querySelector('.ws-chip-name')?.textContent).toBe('默认任务');
     expect(submit).not.toHaveBeenCalled();
     useWorkMode().setEngineeringMode(true);
     host.querySelector<HTMLButtonElement>('.ws-chip')!.click();

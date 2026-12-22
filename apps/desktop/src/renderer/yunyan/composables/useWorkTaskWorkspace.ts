@@ -2,7 +2,13 @@ import { useKimiWebClient } from '@moonshot-ai/app-client/client';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { workspaceRootKey } from '@moonshot-ai/app-core/lib';
 
-const taskWorkspaceName = '默认任务';
+export const taskWorkspaceName = '默认任务';
+
+export function workTaskDirectory(mode?: 'pathOnly'): Promise<string> {
+  const bridge = (window as Window & { kimiDesktop?: { ensureWorkTaskDirectory: (mode?: 'pathOnly') => Promise<string> } }).kimiDesktop;
+  if (!bridge?.ensureWorkTaskDirectory) throw new Error('无需选择项目的 Work 对话需要新版桌面应用，请重启应用后重试。');
+  return bridge.ensureWorkTaskDirectory(mode);
+}
 
 export function workTaskGroupKey(workspace: Pick<WorkspaceView, 'hostId' | 'name' | 'root' | 'additionalDirs'>): string | undefined {
   if (workspace.hostId !== undefined || workspace.name !== taskWorkspaceName || workspace.additionalDirs.length) return undefined;
@@ -13,9 +19,7 @@ export function workTaskGroupKey(workspace: Pick<WorkspaceView, 'hostId' | 'name
 export function useWorkTaskWorkspace() {
   const client = useKimiWebClient();
   async function resolveWorkspace(isCurrent: () => boolean) {
-    const bridge = (window as Window & { kimiDesktop?: { ensureWorkTaskDirectory: () => Promise<string> } }).kimiDesktop;
-    if (!bridge?.ensureWorkTaskDirectory) throw new Error('无需选择项目的 Work 对话需要新版桌面应用，请重启应用后重试。');
-    const root = await bridge.ensureWorkTaskDirectory();
+    const root = await workTaskDirectory();
     if (!isCurrent()) return undefined;
     const key = workspaceRootKey(root);
     const existing = client.workspacesView.value.find((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === key);

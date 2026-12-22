@@ -4,6 +4,17 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import { ensureWorkTaskDirectory } from '../../../src/main/system/work-task-directory';
 
+it('resolves the picker path without creating the task folder', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'work-task-directory-'));
+  try {
+    const directory = await ensureWorkTaskDirectory(root, 'pathOnly');
+    expect(directory).toBe(join(root, 'work', 'tasks'));
+    await expect(stat(directory)).rejects.toMatchObject({ code: 'ENOENT' });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 it('creates the task folder in application data and preserves existing files across calls', async () => {
   const root = await mkdtemp(join(tmpdir(), 'work-task-directory-'));
   try {

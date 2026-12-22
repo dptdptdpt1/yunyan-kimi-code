@@ -19,6 +19,7 @@ import { useSessionInfoLayout, useSessionInfoMotion } from '../../composables/us
 import { toHtmlEl, useTranscriptScrollBinding } from '../../composables/useTranscriptScroll';
 import { useTranscriptStabilityProbe } from '../../composables/useTranscriptStabilityProbe';
 import { useWorkMode } from '../../yunyan/composables/useWorkMode';
+import { taskWorkspaceName, workTaskDirectory, workTaskGroupKey } from '../../yunyan/composables/useWorkTaskWorkspace';
 import YunyanFinanceHome from '../../yunyan/components/YunyanFinanceHome.vue';
 import ConversationWidgets from '../../yunyan/components/ConversationWidgets.vue';
 import WorkspaceHome from './WorkspaceHome.vue';
@@ -39,6 +40,7 @@ import {
   selectContentsOf,
   STORAGE_KEYS,
   type MainView,
+  workspaceRootKey,
 } from '@moonshot-ai/app-core/lib';
 import { osGlobalFailures, resolvedBindingKeys } from '../../composables/useShortcuts';
 import { OpenShortcutSettingsKey } from '../../lib/shortcutSettings';
@@ -236,6 +238,7 @@ const wsPickUp = ref(false);
 const wsPickMaxHeight = ref<string | null>(null);
 
 const activeWorkspaceLabel = computed(() => {
+  if (!engineeringMode.value && activeWorkspaceId.value === null) return taskWorkspaceName;
   const w = workspaces.value.find((ws) => ws.id === activeWorkspaceId.value);
   return w?.name ?? workspaceName.value ?? '';
 });
@@ -249,9 +252,26 @@ const hasWorkspaces = computed(() => workspaces.value.length > 0);
 
 const workspaceQuery = ref('');
 const wsSearchRef = ref<InstanceType<typeof MenuSearch> | null>(null);
-const filteredWorkspaces = computed(() =>
-  filterWorkspaces(workspaces.value, workspaceQuery.value, hostsStore().searchTerms),
+const taskRootKey = ref<string>();
+watch(
+  () => !engineeringMode.value && workspaces.value.some(w => workTaskGroupKey(w) !== undefined),
+  async (hasTaskProject) => {
+    if (hasTaskProject && !taskRootKey.value) taskRootKey.value = workspaceRootKey(await workTaskDirectory('pathOnly'));
+  },
+  { immediate: true },
 );
+const taskProjectIds = computed(() => {
+  const key = taskRootKey.value;
+  if (engineeringMode.value || !key) return new Set<string>();
+  return new Set(workspaces.value.filter(w => workTaskGroupKey(w) === key).map(w => w.id));
+});
+const defaultTaskSelected = computed(() => activeWorkspaceId.value === null || taskProjectIds.value.has(activeWorkspaceId.value));
+const picker = computed(() => {
+  const matches = filterWorkspaces(workspaces.value, workspaceQuery.value, hostsStore().searchTerms);
+  const projects = matches.filter(w => !taskProjectIds.value.has(w.id));
+  const showDefault = !engineeringMode.value && (taskWorkspaceName.includes(workspaceQuery.value.trim()) || projects.length < matches.length);
+  return { projects, showDefault };
+});
 
 watch(wsPickOpen, async (open) => {
   if (!open) {
@@ -316,7 +336,12 @@ function toggleWsPick(event: MouseEvent): void {
   wsPickOpen.value = true;
 }
 
-function pickWorkspace(id: string): void {
+function pickWorkspace(id: string | null): void {
+  if (id === null) {
+    closeWsPick();
+    if (!defaultTaskSelected.value) emit('selectWorkspace', null);
+    return;
+  }
   if (hostsStore().blocked(workspaces.value.find((workspace) => workspace.id === id)?.hostId)) return;
   wsPickOpen.value = false;
   if (id !== activeWorkspaceId.value) emit('selectWorkspace', id);
@@ -981,7 +1006,7 @@ defineExpose({ canSubmitPrompt: gateSubmit, applyDraftPrompt, loadComposerForEdi
               </span>
             </div>
             <div v-if="!starting" class="ws-pill-row">
-              <div v-if="hasWorkspaces" class="ws-anchor">
+              <div v-if="!engineeringMode || hasWorkspaces" class="ws-anchor">
                 <Tooltip :text="t('conversation.switchWorkspace')">
                   <button
                     ref="wsChipRef"
@@ -1019,12 +1044,19 @@ defineExpose({ canSubmitPrompt: gateSubmit, applyDraftPrompt, loadComposerForEdi
                     @keydown.stop
                   />
                   <div class="ws-list" role="listbox" :aria-label="t('conversation.switchWorkspace')">
-                    <MenuItem v-if="!engineeringMode" class="ws-row ws-unscoped" role="option" :selected="activeWorkspaceId === null" description="使用独立任务目录，无需关联已有项目" @click.stop="closeWsPick(); emit('selectWorkspace', null)">
-                      <template #icon><Icon name="message" size="sm" /></template>
-                      不使用项目
+                    <MenuItem
+                      v-if="picker.showDefault"
+                      class="ws-row ws-unscoped"
+                      role="option"
+                      :selected="defaultTaskSelected"
+                      description="使用默认工作目录，无需关联其他项目"
+                      @click.stop="pickWorkspace(null)"
+                    >
+                      <template #icon><WorkspaceIcon status="all" /></template>
+                      <span class="ws-name">{{ taskWorkspaceName }}</span>
                     </MenuItem>
                     <MenuItem
-                      v-for="w in filteredWorkspaces"
+                      v-for="w in picker.projects"
                       :key="w.id"
                       class="ws-row"
                       role="option"
@@ -1036,7 +1068,7 @@ defineExpose({ canSubmitPrompt: gateSubmit, applyDraftPrompt, loadComposerForEdi
                       <template #icon><WorkspaceIcon :host-id="w.hostId" status="all" /></template>
                       <span class="ws-name">{{ w.name }}</span>
                     </MenuItem>
-                    <div v-if="filteredWorkspaces.length === 0" class="ws-empty">
+                    <div v-if="!picker.showDefault && picker.projects.length === 0" class="ws-empty">
                       {{ t('workspace.projectSearchNoResults') }}
                     </div>
                   </div>
@@ -1049,7 +1081,7 @@ defineExpose({ canSubmitPrompt: gateSubmit, applyDraftPrompt, loadComposerForEdi
               </div>
               <button v-else type="button" class="chip-trigger ws-chip ws-ghost" @click="emit('addWorkspace')">
                 <Icon name="folder-plus" />
-                <span>{{ engineeringMode ? t('conversation.addWorkspace') : '选择项目' }}</span>
+                <span>{{ t('conversation.addWorkspace') }}</span>
               </button>
               <template v-if="engineeringMode && hasWorkspaces">
                 <CreateEnvironmentPicker :workspace-id="activeWorkspaceId" />

@@ -58,11 +58,11 @@ function rendererLogSource(sender: WebContents): string | undefined {
 }
 
 export function registerSystemTerminalIpc(): void {
-  ipcMain.handle(IPC.ensureWorkTaskDirectory, (event) => {
+  ipcMain.handle(IPC.ensureWorkTaskDirectory, (event, mode?: 'pathOnly') => {
     if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) {
       throw new Error('Work task directory is only available to the main window');
     }
-    return ensureWorkTaskDirectory(app.getPath('userData'));
+    return ensureWorkTaskDirectory(app.getPath('userData'), mode);
   });
   ipcMain.handle(IPC.dashboardSystemSnapshot, (event) => {
     if (!isMainRendererSender(event.sender) || event.senderFrame !== event.sender.mainFrame) {

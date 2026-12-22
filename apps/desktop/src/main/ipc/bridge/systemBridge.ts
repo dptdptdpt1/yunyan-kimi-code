@@ -107,7 +107,7 @@ function asNativeTerminalInfo(value: unknown): NativeTerminalInfo | null {
 }
 
 export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> & {
-  ensureWorkTaskDirectory: () => Promise<string>;
+  ensureWorkTaskDirectory: (mode?: 'pathOnly') => Promise<string>;
   getSkillsRoot: () => Promise<string>;
   inspectGithubSkills: (source: string) => Promise<{ inspectionId: string; repo: string; via: 'jsdelivr' | 'github'; skills: { dir: string; name: string; description: string; installed: boolean; content: string; files: string[] }[] }>;
   installGithubSkills: (inspectionId: string, dirs: string[]) => Promise<string[]>;
@@ -150,7 +150,7 @@ export type SystemBridge = Omit<NativeTerminalBridge, 'inspectNativeTerminals'> 
 };
 
 export const systemBridge: SystemBridge = {
-  ensureWorkTaskDirectory: () => ipcRenderer.invoke('kimi:ensure-work-task-directory'),
+  ensureWorkTaskDirectory: (...args) => ipcRenderer.invoke('kimi:ensure-work-task-directory', ...args),
   getSkillsRoot: () => ipcRenderer.invoke('kimi:skills-root'),
   inspectGithubSkills: (source) => ipcRenderer.invoke('kimi:skills-inspect', source),
   installGithubSkills: (inspectionId, dirs) => ipcRenderer.invoke('kimi:skills-install', inspectionId, dirs),
