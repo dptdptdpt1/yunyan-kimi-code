@@ -186,9 +186,16 @@ export async function handleCompactCommand(host: SlashCommandHost, args: string)
   }
   const customInstruction = args.trim() || undefined;
   try {
-    await session.compact({ instruction: customInstruction });
+    const result = await session.compact({ instruction: customInstruction });
+    if (result.acceptedAs === 'queue') {
+      host.showNotice('Scheduled /compact after current turn.');
+    }
   } catch (error) {
     const message = formatErrorMessage(error);
+    if (host.state.appState.streamingPhase !== 'idle') {
+      host.showError(message);
+      return;
+    }
     host.setAppState({ isCompacting: false });
     host.failSessionRequest(message);
   }
@@ -545,6 +552,7 @@ function matchedEffortSwitchRule(host: SlashCommandHost, thinking: ThinkingEffor
     previous,
     thinking,
     hasConversationHistory(host) ? 'old' : 'new',
+    model.model,
   );
 }
 

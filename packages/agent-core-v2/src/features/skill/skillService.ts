@@ -187,6 +187,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     try {
       const catalog = this.catalog;
       await catalog.ready;
+      await this.loop.ready();
       const prepared = input.skills.map((skill) => this.prepareBundled(skill));
       if (this.scopeContext.agentContext.agentId === MAIN_AGENT_ID) {
         await applyPromptMetadataUpdate(
@@ -217,13 +218,13 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
           } as PromptOrigin,
         },
       };
-      const { id } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
+      const { id, acceptedAs } = steerable ? this.loop.sendNow(submission) : this.loop.submit(submission);
       if (admission.cancellation !== undefined) this.loop.cancel({ promptId: id }, admission.cancellation);
       return {
         id,
         prepared,
-        steerable,
-        queued: !steerable && (status.state === 'running' || status.paused || status.queue.length > 0),
+        steerable: acceptedAs === 'steer',
+        queued: acceptedAs === 'queue',
       };
     } finally {
       admission.dispose();
@@ -337,6 +338,7 @@ export class AgentSkillService extends Disposable implements IAgentSkillService 
     this.publishActivation(origin);
 
     if (input === undefined) return undefined;
+    await this.loop.ready();
     const status = this.loop.snapshot();
     const running = status.state === 'running';
     const submission = {

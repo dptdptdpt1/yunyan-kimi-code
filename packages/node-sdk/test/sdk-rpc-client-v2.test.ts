@@ -1325,7 +1325,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       const submitSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'submit');
       const steerSpy = vi.spyOn(main.accessor.get(IAgentLoopService), 'notifyClient');
       const skillsSpy = vi.spyOn(main.accessor.get(IAgentSkillService), 'promptWithSkills');
-      const beginSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'begin');
+      const submitManualSpy = vi.spyOn(main.accessor.get(IAgentFullCompactionService), 'submitManual');
       const undoSpy = vi.spyOn(main.accessor.get(IAgentConversationUndoService), 'undo');
       const activateSpy = vi.spyOn(main.accessor.get(IAgentPluginCommandService), 'activate');
 
@@ -1373,7 +1373,7 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
         {
           name: 'compact',
           rejectWith: (error) =>
-            beginSpy.mockImplementationOnce(() => {
+            submitManualSpy.mockImplementationOnce(() => {
               throw error;
             }),
           call: () => client.compact({ sessionId: 'ses_lock' }),
@@ -1444,15 +1444,15 @@ describe('SDKRpcClientV2 (agent-core-v2 wiring)', () => {
       expect(handler.mock.calls[0]?.[0]).toMatchObject({ id: 'ses_stale' });
       expect(getLiveSessionById(client.engineAccessor, 'ses_stale')).not.toBe(before);
 
-      const begin = vi
-        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'begin')
+      const submitManual = vi
+        .spyOn((await mainOf()).accessor.get(IAgentFullCompactionService), 'submitManual')
         .mockImplementationOnce(() => {
           throw stale();
         });
       await expect(client.compact({ sessionId: 'ses_stale' })).rejects.toMatchObject({
         code: 'compaction.unable',
       });
-      expect(begin).toHaveBeenCalledTimes(1);
+      expect(submitManual).toHaveBeenCalledTimes(1);
       expect(handler).toHaveBeenCalledTimes(2);
     } finally {
       await client.close();
@@ -2539,6 +2539,43 @@ key = "${titleOAuthRef.key}"
       const topLevel = await harness.suggestFiles(workDir, { query: '', limit: 20 });
       expect(topLevel?.items).toContainEqual(expect.objectContaining({ kind: 'directory', name: 'src' }));
       expect(topLevel?.items).toContainEqual(expect.objectContaining({ kind: 'file', name: 'README.md' }));
+    } finally {
+      await harness.close();
+    }
+  });
+
+  it('streams suggestFiles previews and finals across additionalDirs and honors abort', async () => {
+    const workDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-stream-'));
+    const extraDir = await mkdtemp(join(tmpdir(), 'kimi-sdk-v2-suggest-extra-'));
+    tempDirs.push(workDir, extraDir);
+    await mkdir(join(workDir, 'src'), { recursive: true });
+    await mkdir(join(extraDir, 'lib'), { recursive: true });
+    await writeFile(join(workDir, 'src', 'app.ts'), 'app');
+    await writeFile(join(extraDir, 'lib', 'app-extra.ts'), 'extra');
+    const harness = createKimiHarness({ identity: TEST_IDENTITY });
+    try {
+      const phases: string[] = [];
+      let finalPaths: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, {
+        query: 'app',
+        limit: 20,
+        followGitignore: false,
+        additionalDirs: [join('..', basename(extraDir))],
+      })) {
+        phases.push(event.phase);
+        if (event.phase === 'final') finalPaths = event.items.map((item) => item.path);
+      }
+      expect(phases.at(-1)).toBe('final');
+      expect(finalPaths).toContain('src/app.ts');
+      expect(finalPaths.some((path) => path.endsWith('/lib/app-extra.ts'))).toBe(true);
+
+      const controller = new AbortController();
+      controller.abort();
+      const aborted: string[] = [];
+      for await (const event of harness.suggestFilesStream(workDir, { query: 'app', signal: controller.signal })) {
+        aborted.push(event.phase);
+      }
+      expect(aborted).toEqual([]);
     } finally {
       await harness.close();
     }

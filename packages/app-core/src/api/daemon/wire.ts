@@ -84,6 +84,8 @@ import type {
   questionItemSchema,
   questionOptionSchema,
   questionResponseSchema,
+  queueEventMessageSchema,
+  queuedInputSchema,
   refreshProviderModelsResponseSchema,
   removeWorktreeResponseSchema,
   replaceProviderRequestSchema,
@@ -281,7 +283,15 @@ export type WireGoalFrame = z.infer<typeof goalEventMessageSchema>;
 
 export type WireTodoFrame = z.infer<typeof todoEventMessageSchema>;
 
-export type WireAgentFeedFrame = AgentFeedMessage;
+export type WireQueuedInput = Omit<z.infer<typeof queuedInputSchema>, 'content'> & {
+  content?: WireMessageContent[];
+};
+
+export type WireQueueFrame = Omit<z.infer<typeof queueEventMessageSchema>, 'inputs'> & {
+  inputs: WireQueuedInput[];
+};
+
+export type WireAgentFeedFrame = Exclude<AgentFeedMessage, { type: 'queue' }> | WireQueueFrame;
 
 export type WireFsKind = z.infer<typeof fsKindSchema>;
 

@@ -147,7 +147,8 @@ import { readTowerStatusSummary } from '@moonshot-ai/agent-core-v2/features/towe
 import { loadMcpServers } from '@moonshot-ai/agent-core-v2/app/mcpConfig/configLoader';
 import { IGitService } from '@moonshot-ai/agent-core-v2/app/git/git';
 import { IWorktreeService } from '@moonshot-ai/agent-core-v2/features/worktree/app/worktree';
-import type { FsSuggestRequest } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import type { FsSuggestRequest, FsSuggestResponse, FsSuggestStreamEvent } from '@moonshot-ai/agent-core-v2/project/projectFs/fs';
+import { ProjectFsService } from '@moonshot-ai/agent-core-v2/project/projectFs/fsService';
 import { ILogService } from '@moonshot-ai/agent-core-v2/_base/log/log';
 import { IAppendLogStore } from '@moonshot-ai/agent-core-v2/persistence/interface/appendLogStore';
 import { ISessionLockService } from '@moonshot-ai/agent-core-v2/persistence/interface/sessionLock';
@@ -317,6 +318,7 @@ import type {
   CapabilityInstallOptions,
   CapabilityStatus,
   CompactOptions,
+  CompactResult,
   ConfigDiagnostics,
   CreateGoalInput,
   EditGoalObjectiveInput,
@@ -370,6 +372,8 @@ import type {
   GitStatusSummary,
   SuggestFilesInput,
   SuggestFilesResult,
+  SuggestFilesStreamEvent,
+  SuggestFilesStreamInput,
   TelemetryClient,
   Unsubscribe,
   UploadFileOptions,
@@ -413,6 +417,7 @@ const suggestFilesInputSchema = z.object({
   query: z.string(),
   limit: z.number().int().min(1).max(200).optional(),
   followGitignore: z.boolean().optional(),
+  additionalDirs: z.array(z.string()).max(32).optional(),
 });
 
 export interface SDKRpcClientV2Options {
@@ -832,6 +837,19 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
    * workspace instance's local fs or a live session's own working directory.
    */
   override async suggestFiles(workDir: string, input: SuggestFilesInput): Promise<SuggestFilesResult | undefined> {
+    let final: SuggestFilesResult | undefined;
+    for await (const event of this.suggestFilesStream(workDir, input)) {
+      if (event.phase === 'final') {
+        final = { items: event.items, truncated: event.truncated };
+      }
+    }
+    return final;
+  }
+
+  override async *suggestFilesStream(
+    workDir: string,
+    input: SuggestFilesStreamInput,
+  ): AsyncGenerator<SuggestFilesStreamEvent> {
     const parsed = suggestFilesInputSchema.safeParse(input);
     if (!parsed.success) {
       const issue = parsed.error.issues[0];
@@ -847,9 +865,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       follow_gitignore: parsed.data.followGitignore ?? true,
       show_hidden: false,
     };
-    const suggest = async (fs: { suggest(input: FsSuggestRequest): Promise<{ items: readonly { path: string; name: string; kind: 'file' | 'directory' | 'symlink'; match_positions: readonly number[] }[]; truncated: boolean }> }) => {
-      const result = await fs.suggest(request);
-      return {
+    const signal = input.signal;
+    const streamFs = async function* (
+      fs: {
+        suggest(req: FsSuggestRequest, signal?: AbortSignal): Promise<FsSuggestResponse>;
+        suggestStream?(req: FsSuggestRequest, signal?: AbortSignal): AsyncIterable<FsSuggestStreamEvent>;
+      },
+    ): AsyncGenerator<SuggestFilesStreamEvent> {
+      const toResult = (result: FsSuggestResponse): SuggestFilesResult => ({
         items: result.items.map((item) => ({
           path: item.path,
           name: item.name,
@@ -857,12 +880,53 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
           matchPositions: item.match_positions,
         })),
         truncated: result.truncated,
-      };
+      });
+      if (fs.suggestStream === undefined) {
+        const result = await fs.suggest(request, signal);
+        if (!signal?.aborted) yield { phase: 'final', ...toResult(result) };
+        return;
+      }
+      for await (const event of fs.suggestStream(request, signal)) {
+        if (signal?.aborted) return;
+        yield { phase: event.phase, ...toResult(event.response) };
+      }
     };
+
     if (input.sessionId !== undefined) {
-      return suggest(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      yield* streamFs(this.requireLiveSession(input.sessionId).accessor.get(ISessionWorkdir).fs);
+      return;
     }
-    return this.withWorkdir('suggestFiles', workDir, ({ workdir }) => suggest(workdir.fs));
+
+    const dir = normalizeRequiredWorkDir('suggestFilesStream', workDir);
+    await assertUsableWorkDir(this.engineAccessor.get(IHostFileSystem), dir);
+    const lease = await this.engineAccessor.get(IProjectInstanceManager).acquire({ cwd: dir });
+    try {
+      const { instance } = lease;
+      const pinned = workDirToPin(dir, instance.root);
+      const workdir = await instance.program.acquireWorkdir('local', pinned ?? instance.root, pinned === undefined);
+      try {
+        const extraDirs = parsed.data.additionalDirs ?? [];
+        if (extraDirs.length === 0) {
+          yield* streamFs(workdir.fs);
+          return;
+        }
+        await workdir.dirs.ready;
+        const resolvedExtraDirs = await workdir.localConfig.resolveAdditionalDirs(dir, extraDirs);
+        const scopedFs = new ProjectFsService(
+          { workspaceId: instance.id, cwd: dir },
+          { primary: dir, additionalDirs: [...new Set([...workdir.dirs.additionalDirs, ...resolvedExtraDirs])] },
+          workdir.hostFs,
+          this.engineAccessor.get(IEnvironmentService),
+          this.engineAccessor.get(ITelemetryService),
+          instance.program.git,
+        );
+        yield* streamFs(scopedFs);
+      } finally {
+        workdir.dispose();
+      }
+    } finally {
+      lease.dispose();
+    }
   }
 
   /**
@@ -1471,7 +1535,7 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     let warning: string | undefined;
     // v1 resumes the main agent eagerly; materializing here cold-restores its
     // wire into the scope (create-or-get) and applies the default binding.
-    const main = await this.materializeMainAgent(handle, undefined, (message) => {
+    const main = await this.materializeMainAgent(handle, (message) => {
       warning = message;
     });
     try {
@@ -1753,29 +1817,21 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
       additionalDirs: input.additionalDirs,
       environmentId: input.environmentId,
       environmentCwd: input.environmentCwd,
-      mainAgentBinding: input.environmentId === undefined || input.environmentId === 'local'
-        ? undefined
-        : {
-            profile: DEFAULT_AGENT_PROFILE_NAME,
-            model: input.model,
-            thinking: input.thinking,
-          },
+      mainAgentBinding:
+        (input.environmentId !== undefined && input.environmentId !== 'local') ||
+        input.model !== undefined ||
+        input.thinking !== undefined
+          ? {
+              profile: DEFAULT_AGENT_PROFILE_NAME,
+              model: input.model,
+              thinking: input.thinking,
+            }
+          : undefined,
     });
     this.wireSession(handle);
-    if (
-      input.model !== undefined ||
-      input.thinking !== undefined ||
-      input.permission !== undefined
-    ) {
-      const agent = await this.materializeMainAgent(
-        handle,
-        input.environmentId === undefined || input.environmentId === 'local'
-          ? { model: input.model, thinking: input.thinking }
-          : undefined,
-      );
-      if (input.permission !== undefined) {
-        agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
-      }
+    if (input.permission !== undefined) {
+      const agent = await this.materializeMainAgent(handle);
+      agent.accessor.get(IAgentPermissionModeService).setMode(input.permission);
     }
     if (input.metadata !== undefined) {
       await this.klient.session(handle.id).update({ custom: { ...input.metadata } });
@@ -1989,10 +2045,11 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
               { details: { sessionId } },
             );
           }
-          if (agentHandle.accessor.get(IAgentFullCompactionService).compacting !== null) {
+          const compaction = agentHandle.accessor.get(IAgentFullCompactionService);
+          if (compaction.compacting !== null || compaction.pendingManual !== null) {
             throw new KimiError(
               ErrorCodes.TURN_AGENT_BUSY,
-              `Session "${sessionId}" cannot be reloaded while compaction is running`,
+              `Session "${sessionId}" cannot be reloaded while compaction is scheduled or running`,
               { details: { sessionId } },
             );
           }
@@ -2166,17 +2223,14 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * The session's materialized main agent with v1's eager default binding
-   * applied: a freshly created agent whose profile is still unbound gets the
-   * default profile + configured default model (the same bind kap-server's
-   * prompt route performs on first use). A home with no configured model
-   * leaves the agent unbound instead of failing — v1's model-less session
-   * reads (`model: undefined`, `'off'` thinking, zero capabilities) map onto
-   * the unbound state exactly.
+   * The session's materialized main agent. AgentLifecycleService binds the
+   * default profile during creation when a model is configured; this retries
+   * the default bind only when the agent was created in a model-less home and
+   * is still unbound. v1's model-less session reads (`model: undefined`,
+   * `'off'` thinking, zero capabilities) map onto the unbound state exactly.
    */
   private async materializeMainAgent(
     session: ISessionScopeHandle,
-    binding?: { readonly model?: string; readonly thinking?: string },
     onWarning?: (message: string) => void,
   ): Promise<IAgentScopeHandle> {
     await this.modelReady;
@@ -2185,40 +2239,30 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
     if (agent === undefined) {
       throw new KimiError(ErrorCodes.AGENT_NOT_FOUND, 'Main agent was not found');
     }
-    const profile = agent.accessor.get(IAgentLoopService);
     const loop = agent.accessor.get(IAgentLoopService);
-    const data = profile.data();
-    if (binding !== undefined || data.profileName === undefined) {
-      try {
-        await loop.bindProfile({
-          profile: DEFAULT_AGENT_PROFILE_NAME,
-          model: binding?.model,
-          thinking: binding?.thinking,
-        });
-      } catch (error) {
+    const data = loop.data();
+    if (data.profileName !== undefined) return agent;
+    try {
+      await loop.bindProfile({ profile: DEFAULT_AGENT_PROFILE_NAME });
+    } catch (error) {
+      if (error instanceof ProfileError && error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED) {
+        return agent;
+      }
+      if (isError2(error)) {
+        const model = error.details?.['model'];
         if (
-          binding === undefined &&
-          error instanceof ProfileError &&
-          error.code === ProfileErrors.codes.MODEL_NOT_CONFIGURED
+          (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
+          typeof model === 'string' &&
+          error.message === `Model "${model}" is not configured in config.toml.`
         ) {
+          onWarning?.(
+            `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
+            'Use /model or restart with -m to select an available model.',
+          );
           return agent;
         }
-        if (binding === undefined && isError2(error)) {
-          const model = error.details?.['model'];
-          if (
-            (error.code === ErrorCodes.CONFIG_INVALID || error.code === ProfileErrors.codes.MODEL_CONFIG_INVALID) &&
-            typeof model === 'string' &&
-            error.message === `Model "${model}" is not configured in config.toml.`
-          ) {
-            onWarning?.(
-              `Default model "${model}" is not configured. The previous session model "${data.modelAlias}" was preserved. ` +
-              'Use /model or restart with -m to select an available model.',
-            );
-            return agent;
-          }
-        }
-        throw error;
       }
+      throw error;
     }
     return agent;
   }
@@ -2430,26 +2474,25 @@ export class SDKRpcClientV2 extends SDKRpcClientBase {
   }
 
   /**
-   * Through the agent scope (`IAgentFullCompactionService.begin`) — no klient
-   * facade exists. Same semantics as v1's `beginCompaction`: a manual
-   * compaction launches the summarizer immediately in the background, is a
-   * silent no-op while one is already running, and rejects with
-   * `compaction.unable` on an empty history or an active turn.
+   * Through the agent scope (`IAgentFullCompactionService.submitManual`):
+   * starts immediately when idle, or schedules a turn-boundary compaction
+   * after the active turn while holding queued prompts until it finishes.
    */
-  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<void> {
-    await this.withStaleReload(input.sessionId, async () => {
+  override async compact(input: SessionIdRpcInput & CompactOptions): Promise<CompactResult> {
+    return this.withStaleReload(input.sessionId, async () => {
       const agent = await this.agentScope(input.sessionId);
-      agent.accessor.get(IAgentFullCompactionService).begin({
-        source: 'manual',
+      const ack = agent.accessor.get(IAgentFullCompactionService).submitManual({
+        ...(input.promptId === undefined ? {} : { promptId: input.promptId }),
         instruction: input.instruction,
       });
+      return { promptId: ack.promptId, acceptedAs: ack.acceptedAs };
     });
   }
 
   /**
    * Through the agent scope (`IAgentFullCompactionService.cancel`) — no
-   * klient facade exists. Aborts the in-flight compaction; a no-op when idle,
-   * like v1.
+   * klient facade exists. Cancels a scheduled turn-boundary compaction or
+   * aborts the in-flight compaction; a no-op when idle, like v1.
    */
   override async cancelCompaction(input: SessionIdRpcInput): Promise<void> {
     const agent = await this.agentScope(input.sessionId);

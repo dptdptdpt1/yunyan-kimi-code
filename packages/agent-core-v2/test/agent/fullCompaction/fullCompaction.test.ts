@@ -7,10 +7,10 @@ import { join } from 'pathe';
 
 import { createUserMessage, type Message } from '@moonshot-ai/core/llm/message';
 
-import { grandTotal, type TokenUsage } from '@moonshot-ai/core/llm/usage';
+import { type TokenUsage } from '@moonshot-ai/core/llm/usage';
 import { afterEach, describe, expect, it, test as base, vi } from 'vitest';
 
-import { COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO, compactionRequestUsedTokens } from '#/agent/fullCompaction/compactionBudget';
+import { compactionRequestUsedTokens } from '#/agent/fullCompaction/compactionBudget';
 import {
   COMPACTION_TOOL_RESULT_STUB,
   planCompactionCut,
@@ -86,6 +86,7 @@ import {
   type ToolExecution,
 } from '#/index';
 import { IAgentLoopService } from '#/agent/loop/loop';
+import { ISessionActivityView } from '#/session/sessionActivity/sessionActivity';
 import { IAgentToolExecutorService } from '#/agent/toolExecutor/toolExecutor';
 import { IWireService } from '#/wire/wire';
 import { IAgentTodoService } from '#/features/todo/todoService';
@@ -423,16 +424,6 @@ describe('FullCompaction', () => {
       const anchor = historyAtCompact.findLast((message) => message.role === 'assistant')!;
       const toolResults = historyAtCompact.slice(historyAtCompact.indexOf(anchor) + 1);
       expect(toolResults.map((message) => message.role)).toEqual(['tool', 'tool']);
-      const tokenCounting = ctx.get(ISessionTokenCountingService);
-      const stubs = [
-        { role: 'tool' as const, toolCallId: 'call_one', content: [{ type: 'text' as const, text: COMPACTION_TOOL_RESULT_STUB }] },
-        { role: 'tool' as const, toolCallId: 'call_two', content: [{ type: 'text' as const, text: COMPACTION_TOOL_RESULT_STUB }] },
-      ];
-      const expectedUsedTokens =
-        grandTotal(anchor.usage!) +
-        tokenCounting.estimateMessages(stubs) +
-        tokenCounting.estimateMessage(createUserMessage(renderCompactionInstruction({}))) +
-        Math.ceil(maxContextTokens * COMPACTION_COMPLETION_BUDGET_MARGIN_RATIO);
 
       const [compactionCall] = model().requests('compaction');
       expect(compactionCall?.view.messages.map((message) => message.role)).toEqual([
@@ -449,7 +440,7 @@ describe('FullCompaction', () => {
         .flatMap((message) => message.parts.map((part) => (part.type === 'text' ? part.text : '')));
       expect(summaryToolTexts).toEqual([COMPACTION_TOOL_RESULT_STUB, COMPACTION_TOOL_RESULT_STUB]);
       expect(sentTexts(compactionCall!).some((text) => text.includes('lookup-result'))).toBe(false);
-      expect(maxCompletionTokens(compactionCall)).toBe(maxContextTokens - expectedUsedTokens);
+      expect(maxCompletionTokens(compactionCall)).toBe(180_000);
       expect(events).toContainEqual(
         expect.objectContaining({
           event: 'compaction.completed',
@@ -542,6 +533,104 @@ describe('FullCompaction', () => {
     const lastAssistant = ctx.context.history().findLast((message) => message.role === 'assistant');
     expect(lastAssistant?.content.map((part) => (part.type === 'text' ? part.text : '')).join('')).toBe('Recovered after large tool overflow.');
     await ctx.expectResumeMatches();
+  });
+
+  it('recovers from a near-window length-truncated thinking-only main response without blind retries', async () => {
+    const maxContextTokens = 262_144;
+    const largeToolOutput = `LARGE-TOOL-PAYLOAD-${'x'.repeat(200_000)}`;
+    const ctx = await openTestAgent({ model: model() }, permissionModeServices('yolo'));
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+    });
+    const readBigTool: ExecutableTool<{ path: string }> = {
+      name: 'ReadBig',
+      description: 'Read a large test payload.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string' } },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      resolveExecution: () => ({
+        approvalRule: 'ReadBig',
+        execute: async () => ({ output: largeToolOutput }),
+      }),
+    };
+    ctx.get(IAgentToolRegistryService).register(readBigTool);
+
+    model().script(
+      withUsage({ input: 60_000, output: 100 }, say('first reply')),
+      withUsage(
+        { input: 199_800, output: 200 },
+        batch(
+          call('ReadBig', { path: 'a.txt' }, { id: 'call_a' }),
+          call('ReadBig', { path: 'b.txt' }, { id: 'call_b' }),
+        ),
+      ),
+      withUsage(
+        { input: 261_958, output: 185 },
+        finishWith({ raw: 'length' }, think('squeezed reasoning')),
+      ),
+      say('Recovered after near-window length truncation.'),
+    );
+    model().expectCacheBreak('compaction replaces large trailing tool results with stubs after the main response stops at the window limit', { at: 'history' });
+    model().lane('compaction').script(say('Summary without large tool payloads.'));
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'first question' }] });
+    await ctx.untilTurnEnd();
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'read both large files' }] });
+    const events = await ctx.untilTurnEnd();
+
+    expect(model().requests('main')).toHaveLength(4);
+    const compactions = model().requests('compaction');
+    expect(compactions).toHaveLength(1);
+    const summaryRequest = compactions[0]!;
+    expect(sentTexts(summaryRequest).some((text) => text.includes('LARGE-TOOL-PAYLOAD-'))).toBe(false);
+    expect(
+      summaryRequest.view.messages
+        .filter((message) => message.role === 'tool')
+        .flatMap((message) => message.parts.map((part) => (part.type === 'text' ? part.text : ''))),
+    ).toEqual([COMPACTION_TOOL_RESULT_STUB, COMPACTION_TOOL_RESULT_STUB]);
+    expect(maxCompletionTokens(summaryRequest)).toBeGreaterThan(1);
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        event: 'compaction.completed',
+        args: expect.objectContaining({
+          result: expect.objectContaining({ compactedCount: 6, tokensBefore: 200_000 }),
+        }),
+      }),
+    );
+    const lastMain = model().requests('main').at(-1)!;
+    expect(sentTexts(lastMain).some((text) => text.includes('Summary without large tool payloads.'))).toBe(true);
+    const lastAssistant = ctx.context.history().findLast((message) => message.role === 'assistant');
+    expect(lastAssistant?.content.map((part) => (part.type === 'text' ? part.text : '')).join('')).toBe('Recovered after near-window length truncation.');
+    await ctx.expectResumeMatches();
+  });
+
+  it('keeps a length-truncated thinking-only response as empty_response when the window still has 1000 tokens left', async () => {
+    const maxContextTokens = 262_144;
+    const ctx = await openTestAgent({
+      model: model(),
+      initialConfig: { providers: {}, loopControl: { maxAttemptsPerStep: 1 } },
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: { ...CATALOGUED_MODEL_CAPABILITIES, maxContextSize: maxContextTokens },
+    });
+    ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
+    model().script(
+      withUsage(
+        { input: 261_100, output: 44 },
+        finishWith({ raw: 'length' }, think('reasoning within the remaining window')),
+      ),
+    );
+
+    await ctx.rpc.prompt({ input: [{ type: 'text', text: 'continue' }] });
+    await ctx.untilTurnEnd();
+
+    expect(model().requests('main')).toHaveLength(1);
+    expect(model().requests('compaction')).toHaveLength(0);
   });
 
   it('shrinks and compacts a single-turn history after the provider rejects the first summary attempt', async () => {
@@ -2470,7 +2559,7 @@ describe('FullCompaction', () => {
     await ctx.get(IAgentToolSelectService).prepareForRequest();
     registry.unregister('mcp__demo__alpha');
     registry.register(
-      { ...mcpTool('mcp__demo__alpha', {}), description: 'mcp__demo__alpha desc v2' },
+      mcpTool('mcp__demo__alpha', { type: 'object', properties: { query: { type: 'string' } } }),
       { source: 'mcp' },
     );
     ctx.appendExchange(1, 'old user one', 'old assistant one', 20);
@@ -4518,6 +4607,228 @@ describe('prompt deferral during full compaction', () => {
   });
 });
 
+describe('turn-boundary manual compaction', () => {
+  const model = useTestkitModel();
+  const requestTexts = (requests: readonly Parameters<typeof sentTexts>[0][]): string[] =>
+    requests.flatMap((request) => sentTexts(request));
+
+  async function openConfiguredAgent(compactionTriggerRatio?: number) {
+    const ctx = await openTestAgent({
+      model: model(),
+      ...(compactionTriggerRatio === undefined ? {} : { initialConfig: { loopControl: { compactionTriggerRatio } } }),
+    });
+    ctx.configure({
+      provider: CATALOGUED_PROVIDER,
+      modelCapabilities: CATALOGUED_MODEL_CAPABILITIES,
+    });
+    return ctx;
+  }
+
+  it('runs a scheduled compaction right after the active turn and before reordered queued prompts without transient idle', async () => {
+    model().script(
+      held('hold-a', say('reply A')),
+      say('reply C'),
+      say('reply B'),
+    );
+    model().lane('compaction').script(say('Summary after A.'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    const activity = ctx.get(ISessionActivityView);
+    const busyStates: boolean[] = [];
+    const dispose = activity.onDidChange(({ state }) => busyStates.push(state.busy));
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-a').reached();
+
+      expect(compaction.submitManual({ promptId: 'p_compact' })).toEqual({ promptId: 'p_compact', acceptedAs: 'queue' });
+      expect(compaction.pendingManual).toEqual({ promptId: 'p_compact' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt C' }], promptId: 'p_c' });
+      expect(loop.moveQueued('p_c', 'p_b')).toBe(true);
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_c', 'p_b']);
+
+      let settledEarly = true;
+      const settled = loop.settled().then(() => {
+        settledEarly = false;
+      });
+      model().hold('hold-a').release();
+      await settled;
+
+      expect(settledEarly).toBe(false);
+      expect(busyStates.length).toBeGreaterThan(0);
+      expect(busyStates.slice(0, -1)).not.toContain(false);
+      expect(busyStates.at(-1)).toBe(false);
+      expect(activity.state().busy).toBe(false);
+      expect(compaction.pendingManual).toBeNull();
+
+      const compactionRequests = model().requests('compaction');
+      expect(compactionRequests).toHaveLength(1);
+      expect(requestTexts(compactionRequests).some((text) => text.includes('Prompt A'))).toBe(true);
+      expect(requestTexts(compactionRequests).some((text) => text.includes('Prompt B') || text.includes('Prompt C'))).toBe(false);
+
+      const mainRequests = model().requests('main');
+      expect(mainRequests).toHaveLength(3);
+      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt C');
+      expect(sentTexts(mainRequests[1]).some((text) => text.includes('Summary after A.'))).toBe(true);
+      expect(sentTexts(mainRequests[2]).at(-1)).toBe('Prompt B');
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-a').release();
+      dispose.dispose();
+    }
+  });
+
+  it('deduplicates scheduled requests, updates the instruction, and rejects new requests once running', async () => {
+    model().script(held('hold-dup', say('reply A')));
+    model().lane('compaction').script(held('hold-compact', say('Focused summary.')));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-dup').reached();
+
+      expect(compaction.submitManual({ promptId: 'p_dup' })).toEqual({ promptId: 'p_dup', acceptedAs: 'queue' });
+      expect(compaction.submitManual({ promptId: 'p_dup_again' })).toEqual({ promptId: 'p_dup', acceptedAs: 'queue' });
+      expect(compaction.submitManual({ instruction: 'Keep database schema' })).toEqual({ promptId: 'p_dup', acceptedAs: 'queue' });
+      expect(compaction.pendingManual).toEqual({ promptId: 'p_dup', instruction: 'Keep database schema' });
+
+      model().hold('hold-dup').release();
+      await model().hold('hold-compact').reached();
+      expect(compaction.pendingManual).toBeNull();
+      expect(() => compaction.submitManual({})).toThrow(/already running/);
+
+      model().hold('hold-compact').release();
+      await loop.settled();
+      const requests = model().requests('compaction');
+      expect(requests).toHaveLength(1);
+      expect(requestTexts(requests).some((text) => text.includes('Keep database schema'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-dup').release();
+      model().hold('hold-compact').release();
+    }
+  });
+
+  it('cancels a scheduled compaction by prompt_id without disturbing the active turn or queued prompts', async () => {
+    model().script(held('hold-cancel-sched', say('reply A')), say('reply B'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-cancel-sched').reached();
+      compaction.submitManual({ promptId: 'p_sched' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      expect(loop.cancel({ promptId: 'p_sched' })).toBe(true);
+      expect(compaction.pendingManual).toBeNull();
+      expect(loop.loop.state.inbox.normal.map((entry) => entry.attributes?.promptId)).toEqual(['p_b']);
+
+      model().hold('hold-cancel-sched').release();
+      await loop.settled();
+      expect(model().requests('compaction')).toHaveLength(0);
+      expect(model().requests('main')).toHaveLength(2);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-cancel-sched').release();
+    }
+  });
+
+  it('continues with the scheduled compaction and queued prompts after Esc cancels the active turn', async () => {
+    model().script(held('hold-esc-turn', say('unused')), say('reply B'));
+    model().lane('compaction').script(say('Summary after Esc.'));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-esc-turn').reached();
+      compaction.submitManual({ promptId: 'p_esc_compact' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      await ctx.rpc.cancel({});
+      await loop.settled();
+
+      expect(model().requests('compaction')).toHaveLength(1);
+      const mainRequests = model().requests('main');
+      expect(mainRequests).toHaveLength(2);
+      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt B');
+      expect(sentTexts(mainRequests[1]).some((text) => text.includes('Summary after Esc.'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-esc-turn').release();
+    }
+  });
+
+  it('cancels a running scheduled compaction on Esc ahead of queued prompts and still runs the queue', async () => {
+    model().script(held('hold-esc-cmp-turn', say('reply A')), say('reply B'));
+    model().lane('compaction').script(held('hold-running-compact', say('unused summary')));
+    const ctx = await openConfiguredAgent();
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-esc-cmp-turn').reached();
+      compaction.submitManual({ promptId: 'p_running_compact' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      const cancelled = ctx.once('compaction.cancelled');
+      model().hold('hold-esc-cmp-turn').release();
+      await model().hold('hold-running-compact').reached();
+
+      await ctx.rpc.cancel({});
+      await cancelled;
+      model().hold('hold-running-compact').release();
+      await loop.settled();
+
+      expect(countEvents(ctx.newEvents(), 'compaction.completed')).toBe(0);
+      expect(loop.loop.state.inbox.normal).toEqual([]);
+      const mainRequests = model().requests('main');
+      expect(mainRequests).toHaveLength(2);
+      expect(sentTexts(mainRequests[1]).at(-1)).toBe('Prompt B');
+      expect(sentTexts(mainRequests[1]).some((text) => text.includes('unused summary'))).toBe(false);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-esc-cmp-turn').release();
+      model().hold('hold-running-compact').release();
+    }
+  });
+
+  it('skips a scheduled plain compaction when the active turn already auto-compacted', async () => {
+    model().script(
+      withUsage({ input: 140_000, output: 10 }, held('hold-auto', say('reply A'))),
+      say('reply B'),
+    );
+    model().lane('compaction').script(say('Auto summary.'));
+    const ctx = await openConfiguredAgent(0.5);
+    const compaction = ctx.get(IAgentFullCompactionService);
+    const loop = ctx.get(IAgentLoopService);
+    try {
+      ctx.appendExchange(1, 'seed user', 'seed assistant', 50);
+      await ctx.restorePersisted();
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt A' }], promptId: 'p_a' });
+      await model().hold('hold-auto').reached();
+      compaction.submitManual({ promptId: 'p_plain' });
+      await ctx.rpc.prompt({ input: [{ type: 'text', text: 'Prompt B' }], promptId: 'p_b' });
+
+      model().hold('hold-auto').release();
+      await loop.settled();
+
+      expect(model().requests('compaction')).toHaveLength(1);
+      expect(countEvents(ctx.newEvents(), 'compaction.completed')).toBe(1);
+      expect(requestTexts(model().requests('compaction')).some((text) => text.includes('Prompt B'))).toBe(false);
+      expect(compaction.pendingManual).toBeNull();
+      expect(model().requests('main')).toHaveLength(2);
+      expect(sentTexts(model().requests('main')[1]).some((text) => text.includes('Auto summary.'))).toBe(true);
+      await ctx.expectResumeMatches();
+    } finally {
+      model().hold('hold-auto').release();
+    }
+  });
+});
+
 describe('goal reminder re-injection after full compaction', () => {
   const GOAL_OBJECTIVE = 'ship the goal parity fixes';
   const model = useTestkitModel();
@@ -4868,9 +5179,9 @@ describe('FullCompaction request window', () => {
     expect(answerTexts.some((text) => text.includes('assistant 4 lorem'))).toBe(false);
   });
 
-  it('clamps the compaction completion budget to the window left by the full history', async () => {
-    model().lane('compaction').script(say('Clamped summary.'));
-    model().script(say('Answer after clamped compaction.'));
+  it('sends the configured compaction budget to kimi without shrinking it to the remaining window', async () => {
+    model().lane('compaction').script(say('Full-budget summary.'));
+    model().script(say('Answer after full-budget compaction.'));
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
       provider: CATALOGUED_PROVIDER,
@@ -4898,9 +5209,7 @@ describe('FullCompaction request window', () => {
     const compactions = model().requests('compaction');
     expect(compactions).toHaveLength(1);
     expect(sentTexts(compactions[0]).slice(0, previousHistory.length)).toEqual(previousHistory);
-    const cap = maxCompletionTokens(compactions[0]);
-    expect(cap).toBeGreaterThan(0);
-    expect(cap).toBeLessThan(64_000);
+    expect(maxCompletionTokens(compactions[0])).toBe(64_000);
   });
 
   it('triggers auto compaction before step 1 from historical assistant usage when measured anchors are stale', async () => {
@@ -4962,7 +5271,7 @@ describe('FullCompaction request window', () => {
     );
   });
 
-  it('sends the whole usage-anchored history when it fits the window but not a full completion budget', async () => {
+  it('sends the whole usage-anchored history with the full completion budget to kimi', async () => {
     model().lane('compaction').script(say('Usage-anchored full summary.'));
     const ctx = await openTestAgent({ model: model() });
     ctx.configure({
@@ -5007,9 +5316,7 @@ describe('FullCompaction request window', () => {
     expect(texts.some((text) => text.includes('old user one'))).toBe(true);
     expect(texts.some((text) => text.includes('recent user three'))).toBe(true);
     expect(texts.some((text) => text.includes('recent assistant three'))).toBe(true);
-    const room = maxCompletionTokens(model().requests()[0]);
-    expect(room).toBeGreaterThan(0);
-    expect(room).toBeLessThan(125_000);
+    expect(maxCompletionTokens(model().requests()[0])).toBe(131_072);
     const events = ctx.newEvents();
     expect(events).toContainEqual(
       expect.objectContaining({
