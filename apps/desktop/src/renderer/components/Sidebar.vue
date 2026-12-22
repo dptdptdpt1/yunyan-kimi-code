@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useKhaChat } from '../yunyan/composables/useKhaChat';
 import { useWorkMode } from '../yunyan/composables/useWorkMode';
+import { workTaskGroupKey } from '../yunyan/composables/useWorkTaskWorkspace';
 import { YUNYAN_NAV_TABS, YUNYAN_WORK_SIDEBAR_TABS } from '../yunyan/config/brand';
 import YunyanBrandHeader from '../yunyan/components/YunyanBrandHeader.vue';
 
@@ -581,6 +582,7 @@ function onLogoClick(): void {
         v-if="appMode === 'work'"
         ref="panelRef"
         :status-tab="statusTab"
+        :workspace-group-key="engineeringMode ? undefined : workTaskGroupKey"
         :can-edit-workspace="true"
         :workspace-hover-enabled="desktopBridge"
         :can-open-workspace-directory="canOpenWorkspaceDirectory"

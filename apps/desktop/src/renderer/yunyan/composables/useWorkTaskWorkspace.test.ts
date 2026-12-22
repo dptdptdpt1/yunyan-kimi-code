@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { beforeEach, expect, it, vi } from 'vitest';
-import { useWorkTaskWorkspace } from './useWorkTaskWorkspace';
+import { useWorkTaskWorkspace, workTaskGroupKey } from './useWorkTaskWorkspace';
 
 const mocks = vi.hoisted(() => ({
   directory: vi.fn(),
@@ -62,6 +62,39 @@ it('reuses the task folder on subsequent project-free conversations', async () =
   expect(mocks.client.createWorkspace).not.toHaveBeenCalled();
 });
 
+
+it('reuses a local Windows task project across repeated drafts with native and stored paths', async () => {
+  mocks.directory.mockResolvedValue(String.raw`C:\Users\DP\AppData\Roaming\Yunyan Work\work\tasks`);
+  const root = 'c:/Users/dp/AppData/Roaming/Yunyan Work/work/tasks/';
+  mocks.client.workspacesView.value = [
+    { id: 'remote', root, hostId: 'ssh' },
+    { id: 'other', root: 'D:/work/tasks' },
+    { id: 'existing', root },
+    { id: 'older', root },
+  ];
+  const work = useWorkTaskWorkspace();
+  for (let draft = 0; draft < 2; draft++) {
+    mocks.client.activeWorkspaceId.value = null;
+    expect(await work.prepare(() => true)).toBe(true);
+    expect(mocks.client.activeWorkspaceId.value).toBe('existing');
+  }
+  expect(mocks.client.createWorkspace).not.toHaveBeenCalled();
+});
+
+it('only groups matching local default task directories and keeps other projects separate', () => {
+  const local = { name: '默认任务', root: 'C:/App/work/tasks', additionalDirs: [] };
+  const key = workTaskGroupKey(local);
+  expect(key).toBe('c:/app/work/tasks');
+  expect(workTaskGroupKey({ ...local, root: String.raw`c:\App\work\tasks` })).toBe(key);
+  expect(workTaskGroupKey({ ...local, root: 'D:/App/work/tasks' })).not.toBe(key);
+  expect(workTaskGroupKey({ ...local, hostId: 'ssh' })).toBeUndefined();
+  expect(workTaskGroupKey({ ...local, name: '自己的项目' })).toBeUndefined();
+  expect(workTaskGroupKey({ ...local, root: 'C:/Projects/App' })).toBeUndefined();
+  expect(workTaskGroupKey({ ...local, additionalDirs: ['C:/extra'] })).toBeUndefined();
+  expect(workTaskGroupKey({ ...local, root: '/Users/DP/work/tasks' })).not.toBe(
+    workTaskGroupKey({ ...local, root: '/Users/dp/work/tasks' }),
+  );
+});
 
 it('keeps a project selected while the default directory request is pending', async () => {
   mocks.directory.mockImplementation(async () => {

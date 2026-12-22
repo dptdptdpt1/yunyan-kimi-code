@@ -2,7 +2,8 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, onUpdated, ref, watch } from 'vue';
 import { useI18n } from 'vue-i18n';
 import '../lib/anchored-menu.css';
-import type { PinnedEntry, WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import type { PinnedEntry, WorkspaceGroup as Group, WorkspaceView } from '@moonshot-ai/app-core/client/types';
+import { combineWorkspaceGroups } from './combineWorkspaceGroups';
 import {
   copyTextToClipboard,
   followUiPreferences,
@@ -56,6 +57,7 @@ const props = withDefaults(
     canEditWorkspace?: boolean;
     workspaceHoverEnabled?: boolean;
     canOpenWorkspaceDirectory?: boolean;
+    workspaceGroupKey?: (workspace: WorkspaceView) => string | undefined;
   }>(),
   { canEditWorkspace: false, workspaceHoverEnabled: false, canOpenWorkspaceDirectory: false },
 );
@@ -77,17 +79,52 @@ const workspaces = workspacesStore();
 const sessionStore = sessionsStore();
 
 const {
-  workspaceGroups: allGroups,
-  unpinnedWorkspaceGroups: groups,
-  pinnedWorkspaceGroups,
+  workspaceGroups: rawGroups,
+  unpinnedWorkspaceGroups: rawUnpinnedGroups,
+  pinnedWorkspaceGroups: rawPinnedGroups,
   pinnedSessions,
   pinnedEntries: viewPinnedEntries,
   pendingBySession,
 } = useSessionViews();
 const pinnedWorkspaceIds = computed(() => workspaces.pinnedWorkspaceIds);
 const pinnedWorkspaceIdsSet = computed(() => new Set(pinnedWorkspaceIds.value));
+const listMode = ref<SidebarViewMode>(loadSidebarViewMode());
+const combined = computed(() =>
+  props.workspaceGroupKey && listMode.value === 'grouped' && props.statusTab !== 'workspaces'
+    ? combineWorkspaceGroups(rawGroups.value, props.workspaceGroupKey, pinnedWorkspaceIdsSet.value)
+    : undefined,
+);
+
+function displayedId(id: string): string {
+  return combined.value?.get(id)?.group.workspace.id ?? id;
+}
+
+function isCombined(id: string): boolean {
+  return combined.value?.has(id) === true;
+}
+
+function displayGroups(source: Group[]): Group[] {
+  const merged = combined.value;
+  if (!merged?.size) return source;
+  return source.filter(g => displayedId(g.workspace.id) === g.workspace.id)
+    .map(g => merged.get(g.workspace.id)?.group ?? g);
+}
+
+const allGroups = computed(() => displayGroups(rawGroups.value));
+const groups = computed(() => displayGroups(rawUnpinnedGroups.value));
+const pinnedWorkspaceGroups = computed(() => displayGroups(rawPinnedGroups.value));
 const pinnedEntries = computed<PinnedEntry[]>(() => {
-  if (viewPinnedEntries.value) return viewPinnedEntries.value;
+  if (viewPinnedEntries.value) {
+    const merged = combined.value;
+    if (!merged?.size) return viewPinnedEntries.value;
+    return viewPinnedEntries.value.flatMap((entry): PinnedEntry[] => {
+      if (entry.kind === 'session') return [entry];
+      const id = entry.group.workspace.id;
+      if (displayedId(id) !== id) return [];
+      const match = merged.get(id);
+      return [match ? { ...entry, group: match.group } : entry];
+    });
+  }
   return [
     ...pinnedWorkspaceGroups.value.map((group) => ({
       key: pinnedWorkspaceKey(group.workspace.id),
@@ -102,7 +139,8 @@ const pinnedEntries = computed<PinnedEntry[]>(() => {
   ];
 });
 const unreadBySession = computed(() => sessionViews.unreadBySession);
-const { activeWorkspaceId } = useWorkspaceViews();
+const { activeWorkspaceId: selectedWorkspaceId } = useWorkspaceViews();
+const activeWorkspaceId = computed(() => selectedWorkspaceId.value === null ? null : displayedId(selectedWorkspaceId.value));
 const workspaceSortMode = computed(() => workspaces.workspaceSortMode);
 const activeId = computed(() => sessionStore.activeSessionId ?? '');
 const flatSessions = computed(() => {
@@ -280,7 +318,9 @@ function onExpand(id: string): void {
   limits.set(id, next);
   visibleLimits.value = limits;
   if (group.sessions.length < next && group.hasMore) {
-    void client.loadMoreSessions(id);
+    for (const source of combined.value?.get(id)?.sources ?? [group]) {
+      if (source.hasMore) void client.loadMoreSessions(source.workspace.id);
+    }
   }
 }
 
@@ -299,7 +339,7 @@ const {
 } = useSessionDrag();
 
 const { onDragOver: onGroupDragOver, onDrop: onGroupDrop } = useWorkspaceReorder({
-  getOrder: () => allGroups.value.map((g) => g.workspace.id),
+  getOrder: () => rawGroups.value.map((g) => g.workspace.id),
   onReorder: (next) => void client.reorderWorkspaces(next),
   enabled: () =>
     workspaceSortMode.value === 'manual' &&
@@ -310,7 +350,6 @@ function onDropPinnedSession(id: string): void {
   client.unpinSession(id);
 }
 
-const listMode = ref<SidebarViewMode>(loadSidebarViewMode());
 onBeforeUnmount(
   followUiPreferences(
     [
@@ -452,7 +491,7 @@ const doneGroups = computed(() =>
     .map((g) => ({
       workspace: g.workspace,
       sessions: doneSessions.value
-        .filter((s) => s.workspaceId === g.workspace.id)
+        .filter((s) => s.workspaceId !== undefined && displayedId(s.workspaceId) === g.workspace.id)
         .map((s) => ({ ...s, cwdLabel: undefined })),
     }))
     .filter((g) => g.sessions.length > 0),
@@ -640,7 +679,8 @@ function locateSession(sessionId: string): void {
 const flashWsId = ref<string | null>(null);
 let flashWsTimer: ReturnType<typeof setTimeout> | null = null;
 
-function locateWorkspace(workspaceId: string): void {
+function locateWorkspace(originalId: string): void {
+  const workspaceId = displayedId(originalId);
   const pinned = pinnedWorkspaceGroups.value.some((group) => group.workspace.id === workspaceId);
   if (pinned) revealPinnedSection();
   else {
@@ -649,7 +689,7 @@ function locateWorkspace(workspaceId: string): void {
     setSessionsCollapsed(false);
   }
   if (isCollapsed(workspaceId)) toggleCollapse(workspaceId);
-  client.openWorkspace(workspaceId);
+  client.openWorkspace(originalId);
   void nextTick(() => {
     const root = pinned ? (pinnedListRef.value?.$el as HTMLElement | null) : sessionsEl.value;
     const target = [...(root?.querySelectorAll<HTMLElement>('[data-ws-id]') ?? [])].find(
@@ -1077,6 +1117,7 @@ defineExpose({
     <WorkspaceMenu
       ref="workspaceMenuRef"
       :open-id="wsMenuOpenId"
+      :is-combined="isCombined"
       :can-edit="props.canEditWorkspace"
       @update:open-id="wsMenuOpenId = $event"
       @pin="onPinWorkspace"

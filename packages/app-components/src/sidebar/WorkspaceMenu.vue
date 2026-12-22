@@ -12,6 +12,7 @@ const { t } = useI18n();
 const props = withDefaults(
   defineProps<{
     canEdit?: boolean;
+    isCombined?: (id: string) => boolean;
   }>(),
   { canEdit: false },
 );
@@ -31,6 +32,7 @@ const via = ref<'toggle' | 'context'>('toggle');
 const menuRef = ref<InstanceType<typeof Menu> | null>(null);
 const { open, menuStyle, showAnchored, openAt, close } = useAnchoredMenu(menuRef);
 const isRemoteTarget = computed(() => target.value?.hostId !== undefined);
+const combined = computed(() => target.value && props.isCombined?.(target.value.id));
 const targetBlocked = computed(() => hostsStore().blocked(target.value?.hostId));
 const canRenameTarget = computed(() => !targetBlocked.value);
 const canEditTarget = computed(() => {
@@ -97,11 +99,11 @@ defineExpose({ toggle, openContext, close });
         <Icon name="copy" size="sm" />
         {{ t('sidebar.copyPath') }}
       </MenuItem>
-      <MenuItem v-if="canRenameTarget" @click="act('rename')">
+      <MenuItem v-if="!combined && canRenameTarget" @click="act('rename')">
         <Icon name="pencil" size="sm" />
         {{ t('sidebar.rename') }}
       </MenuItem>
-      <MenuItem v-if="canEditTarget" @click="act('edit')">
+      <MenuItem v-if="!combined && canEditTarget" @click="act('edit')">
         <Icon name="sliders" size="sm" />
         {{ t('workspace.dialog.editTitle') }}
       </MenuItem>
@@ -109,7 +111,7 @@ defineExpose({ toggle, openContext, close });
         <Icon name="server" size="sm" />
         {{ t('workspace.hostNotice.settings') }}
       </MenuItem>
-      <MenuItem danger @click="act('remove')">
+      <MenuItem v-if="!combined" danger @click="act('remove')">
         <Icon name="close" size="sm" />
         {{ t('sidebar.removeWorkspace') }}
       </MenuItem>

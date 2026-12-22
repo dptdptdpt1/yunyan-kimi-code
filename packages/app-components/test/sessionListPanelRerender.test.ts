@@ -191,6 +191,60 @@ describe('SessionListPanel re-render scope', () => {
     expect(rowOf('s-0-0')?.classList.contains('on')).toBe(true);
   });
 
+  it('combines only matching groups, preserving session IDs, selection, order and per-project paging', async () => {
+    app?.unmount();
+    const sources = [group(0, 1), group(1, 1), group(2, 1), group(3, 1)];
+    for (const [index, source] of sources.entries()) {
+      source.workspace.name = '默认任务';
+      if (index < 3) source.workspace.root = 'C:/App/work/tasks';
+      source.sessions[0]!.updatedAt = `2026-01-0${index + 1}T00:00:00.000Z`;
+      source.hasMore = index === 1 || index === 2;
+    }
+    fakes.views.workspaceGroups = sources;
+    fakes.views.unpinnedWorkspaceGroups = sources;
+    fakes.sessions.activeSessionId = 's-1-0';
+    const select = vi.fn();
+    const loadMore = vi.fn();
+    fakes.client.loadMoreSessions = loadMore;
+    app = installTestPlugins(createApp(SessionListPanel, {
+      statusTab: 'open', workspaceGroupKey: (ws: WorkspaceGroupView['workspace']) => ws.root, onSelect: select,
+    }));
+    const panel = app.mount(host) as InstanceType<typeof SessionListPanel>;
+    expect(host.querySelectorAll('.gh')).toHaveLength(2);
+    expect(panel.getSiblingOrder()).toEqual(['s-2-0', 's-1-0', 's-0-0', 's-3-0']);
+    expect(panel.groupOfSession('s-1-0')).toBe('ws-0');
+    expect(rowOf('s-1-0')?.classList.contains('on')).toBe(true);
+    (rowOf('s-2-0') as HTMLElement).click();
+    expect(select).toHaveBeenCalledExactlyOnceWith('s-2-0');
+    host.querySelector<HTMLButtonElement>('[data-ws-id="ws-0"] .show-more')!.click();
+    expect(loadMore.mock.calls).toEqual([['ws-1'], ['ws-2']]);
+    expect(sources.map(g => g.sessions.map(s => s.id))).toEqual([['s-0-0'], ['s-1-0'], ['s-2-0'], ['s-3-0']]);
+    headerOf('ws-0').querySelector<HTMLButtonElement>('.gh-more')!.click();
+    await vi.waitFor(() => expect(host.querySelector('.workspace-menu')).not.toBeNull());
+    expect(host.querySelectorAll('.workspace-menu [role="menuitem"]')).toHaveLength(2);
+  });
+
+  it('shows one combined group in the pinned section and leaves individually pinned sessions there', () => {
+    app?.unmount();
+    const first = group(0, 1);
+    const pinned = group(1, 1);
+    const single = session(1, 2);
+    fakes.views.workspaceGroups = [first, pinned];
+    fakes.views.unpinnedWorkspaceGroups = [first];
+    fakes.views.pinnedWorkspaceGroups = [pinned];
+    fakes.workspaces.pinnedWorkspaceIds = ['ws-1'];
+    fakes.views.pinnedSessions = [single];
+    fakes.views.pinnedEntries = [
+      { kind: 'workspace', key: 'ws:ws-1', group: pinned },
+      { kind: 'session', key: 'session:s-1-2', session: single },
+    ];
+    app = installTestPlugins(createApp(SessionListPanel, { statusTab: 'open', workspaceGroupKey: () => 'tasks' }));
+    const panel = app.mount(host) as InstanceType<typeof SessionListPanel>;
+    expect(host.querySelectorAll('.gh')).toHaveLength(1);
+    expect(host.querySelector('.pinned [data-ws-id="ws-1"] [data-session-id="s-0-0"]')).not.toBeNull();
+    expect(panel.getSiblingOrder()).toEqual(['s-0-0', 's-1-0', 's-1-2']);
+  });
+
   it('keeps the workspace root tooltip when hover cards are disabled', async () => {
     fakes.views.workspaceGroups = [group(0)];
     fakes.views.unpinnedWorkspaceGroups = fakes.views.workspaceGroups;
