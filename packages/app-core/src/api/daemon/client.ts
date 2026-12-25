@@ -16,6 +16,8 @@ import type {
   AddProviderModelInput,
   AppCatalogProvider,
   AppConfig,
+  AppConfigPatch,
+  AppResourceConfigItem,
   AppUiPreferences,
   EditableTextFile,
   AppHost,
@@ -92,6 +94,12 @@ import type {
   PromptSubmitResult,
   PromptPredictionCancelReason,
   QuestionResponse,
+  QuotaResetCard,
+  QuotaResetCardActionOptions,
+  QuotaResetCardEligibilityResult,
+  QuotaResetCardsQuery,
+  QuotaResetCardsResult,
+  QuotaResetCardUseResult,
   ReadRequestOptions,
   RemoteControlStatus,
   TurnFileHistoryChange,
@@ -107,6 +115,7 @@ import type {
   GitStatusQuery,
   GitStatusBatchResult,
   PullRequestBatchResult,
+  UrlMetadataResult,
   PullRequestResult,
   AppWorktreeSetupRequest,
   DeleteSessionInput,
@@ -151,6 +160,16 @@ function fromWireManagedError(data: {
     message: data.message,
     ...(data.status !== undefined ? { status: data.status } : {}),
     ...(data.error_code !== undefined ? { errorCode: data.error_code } : {}),
+  };
+}
+
+function fromWireQuotaResetCard(entry: WireQuotaResetCard): QuotaResetCard {
+  return {
+    id: entry.id,
+    cardName: entry.card_name,
+    status: entry.status,
+    expiredAt: entry.expired_at,
+    ...(entry.used_at !== undefined ? { usedAt: entry.used_at } : {}),
   };
 }
 
@@ -210,6 +229,7 @@ import type {
   metaResponseSchema,
   promptAbortResponseSchema,
   skillDescriptorSchema,
+  UrlMetadataResponse,
   z,
 } from '@moonshot-ai/kap-server/contract';
 import type {
@@ -245,6 +265,10 @@ import type {
   WireOAuthLoginPollResult,
   WireOAuthLoginStartResult,
   WireOAuthRegionResult,
+  WireQuotaResetCard,
+  WireQuotaResetCardEligibilityResult,
+  WireQuotaResetCardsResult,
+  WireQuotaResetCardUseResult,
   WireWorkspaceSwitchResult,
   WirePage,
   WirePluginCapabilities,
@@ -901,15 +925,16 @@ export class DaemonKimiWebApi implements KimiWebApi {
       this.tracer.traceKeyEvent?.('prompt:accepted', {
         sessionId,
         promptId: data.prompt_id,
-        status: data.status,
+        status: data.status ?? data.accepted_as,
         durationMs: Date.now() - startedAt,
       });
       return {
         promptId: data.prompt_id,
         userMessageId: data.user_message_id,
-        status: data.status === 'blocked' ? 'queued' : data.status,
-        acceptedAs: data.accepted_as,
-        ...(data.turn_id === undefined ? {} : { turnId: data.turn_id }),
+        ...(data.status !== undefined ? { status: data.status } : {}),
+        submitted: data.submitted,
+        ...(data.aborted === true ? { aborted: true as const } : {}),
+        ...(data.accepted_as !== undefined ? { acceptedAs: data.accepted_as } : {}),
       };
     } catch (error) {
       this.tracer.traceKeyEvent?.('prompt:failed', {
@@ -2014,6 +2039,10 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return { deleted: id };
   }
 
+  async deleteProviderRegistry(id: string): Promise<void> {
+    await this.http.delete<null>(`/provider_registries/${encodeURIComponent(id)}`);
+  }
+
   async listCatalogProviders(): Promise<AppCatalogProvider[]> {
     const data = await this.http.get<{ items: WireCatalogProvider[] }>('/catalog/providers');
     return data.items.map(toAppCatalogProvider);
@@ -2099,7 +2128,7 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return toAppConfig(data);
   }
 
-  async setConfig(patch: Partial<AppConfig>): Promise<AppConfig> {
+  async setConfig(patch: AppConfigPatch): Promise<AppConfig> {
     const wirePatch: Record<string, unknown> = {};
     const keyMap: Partial<Record<keyof AppConfig, string>> = {
       providers: 'providers',
@@ -2291,6 +2320,56 @@ export class DaemonKimiWebApi implements KimiWebApi {
     };
   }
 
+  async listQuotaResetCards(query?: QuotaResetCardsQuery): Promise<QuotaResetCardsResult> {
+    const data = await this.http.get<WireQuotaResetCardsResult>('/oauth/quota-reset-cards', {
+      page_size: query?.pageSize,
+      page_token: query?.pageToken,
+      language: query?.language,
+    });
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      availableCards: data.available_cards.map(fromWireQuotaResetCard),
+      historyCards: data.history_cards.map(fromWireQuotaResetCard),
+      ...(data.next_page_token !== undefined ? { nextPageToken: data.next_page_token } : {}),
+    };
+  }
+
+  async getQuotaResetCardEligibility(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardEligibilityResult> {
+    const data = await this.http.get<WireQuotaResetCardEligibilityResult>(
+      `/oauth/quota-reset-cards/${encodeURIComponent(cardId)}/eligibility`,
+      { language: options?.language },
+    );
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      usable: data.usable,
+      reason: data.reason,
+      isLegacyPlan: data.is_legacy_plan,
+      resetCode5h: data.reset_code_5h,
+      resetCode7d: data.reset_code_7d,
+    };
+  }
+
+  async useQuotaResetCard(
+    cardId: string,
+    options?: QuotaResetCardActionOptions,
+  ): Promise<QuotaResetCardUseResult> {
+    const data = await this.http.post<WireQuotaResetCardUseResult>(
+      `/oauth/quota-reset-cards/${encodeURIComponent(cardId)}/use`,
+      options?.language !== undefined ? { language: options.language } : {},
+    );
+    if (data.kind === 'error') return fromWireManagedError(data);
+    return {
+      kind: 'ok',
+      card: fromWireQuotaResetCard(data.card),
+      quotaRefreshed: data.quota_refreshed,
+    };
+  }
+
   async getOAuthRegion(): Promise<OAuthRegion | null> {
     try {
       const data = await Promise.race([
@@ -2317,8 +2396,34 @@ export class DaemonKimiWebApi implements KimiWebApi {
     return data.config ?? null;
   }
 
+  async getResourceConfigItem(
+    name: string,
+    clientVersion: string,
+    options?: ReadRequestOptions,
+  ): Promise<AppResourceConfigItem | null> {
+    const data = await this.http.get<{ name: string; item: AppResourceConfigItem | null }>(
+      `/resource-configs/${encodeURIComponent(name)}`,
+      { client_version: clientVersion },
+      { ...options, background: options?.background ?? true },
+    );
+    return data.item ?? null;
+  }
+
+  async markResourceConfigItemShown(name: string, id: string): Promise<void> {
+    await this.http.post<{ recorded: boolean }>(`/resource-configs/${encodeURIComponent(name)}/shown`, { id });
+  }
+
   getUiPreferences(): Promise<AppUiPreferences> {
     return this.http.get<AppUiPreferences>('/ui-preferences', undefined, { background: true });
+  }
+
+  async getUrlMetadata(url: string): Promise<UrlMetadataResult> {
+    const data = await this.http.get<UrlMetadataResponse>(
+      '/url-metadata',
+      { url },
+      { timeoutMs: 8_000 },
+    );
+    return { url: data.url, title: data.title, siteName: data.site_name };
   }
 
   patchUiPreferences(
@@ -2547,6 +2652,7 @@ function toWireProviderModel(model: AddProviderModelInput): WireCreateProviderMo
   if (model.protocol !== undefined) wire.protocol = model.protocol;
   if (model.maxOutputSize !== undefined) wire.max_output_size = model.maxOutputSize;
   if (model.supportEfforts !== undefined) wire.support_efforts = model.supportEfforts;
+  if (model.offEffort !== undefined) wire.off_effort = model.offEffort;
   if (model.adaptiveThinking !== undefined) wire.adaptive_thinking = model.adaptiveThinking;
   return wire;
 }

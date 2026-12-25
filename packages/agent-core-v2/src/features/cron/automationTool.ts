@@ -1,10 +1,12 @@
 import { z } from 'zod';
 import { createDecorator } from '#/_base/di/instantiation';
-import type { AgentTool, ToolExecution } from '#/tool/toolContract';
+import type { ToolExecuteContext, ToolPrepareContext, ToolPreparation, ToolReturn } from '@moonshot-ai/core/tool/types';
+import type { AgentToolContext, AgentToolFields, NativeAgentTool } from '#/agent/toolExecutor/toolExecutor';
+import { failedToolReturn, okTextToolReturn, type AgentToolPrepared } from '#/agent/toolExecutor/toolPrepared';
 import { toInputJsonSchema } from '#/tool/input-schema';
 import { literalRulePattern } from '#/tool/rule-match';
 import { IAgentScopeContext } from '#/agent/scopeContext/scopeContext';
-import { mainAgentOnlyExecution, CRON_MAIN_AGENT_ONLY } from '#/agent/tools/mainAgentOnly';
+import { mainAgentOnlyPreparation, CRON_MAIN_AGENT_ONLY } from '#/agent/tools/mainAgentOnly';
 import { IAgentLoopService } from '#/agent/loop/loop';
 import { ISessionContext } from '#/session/sessionContext/sessionContext';
 import { IAutomationService } from './automationService';
@@ -17,7 +19,7 @@ const inputSchema = z.discriminatedUnion('operation', [
   z.object({ operation: z.enum(['run', 'cancel', 'delete']), id: z.string() }),
 ]);
 type Input = z.infer<typeof inputSchema>;
-export interface IAutomationTool extends AgentTool<Input> { readonly _serviceBrand: undefined }
+export interface IAutomationTool extends NativeAgentTool<Input> { readonly _serviceBrand: undefined }
 export const IAutomationTool = createDecorator<IAutomationTool>('automationTool');
 
 export class AutomationTool implements IAutomationTool {
@@ -33,29 +35,28 @@ export class AutomationTool implements IAutomationTool {
     @IAgentLoopService private readonly loop: IAgentLoopService,
   ) {}
 
-  resolveExecution(args: Input): ToolExecution {
-    const denied = mainAgentOnlyExecution(this.agent, CRON_MAIN_AGENT_ONLY);
-    if (denied) return denied;
-    return {
-      description: `Work task: ${args.operation}`,
-      approvalRule: literalRulePattern(this.name, JSON.stringify(args)),
-      execute: async () => {
-        try {
-          let result: unknown;
-          if (args.operation === 'list') result = await this.automations.list();
-          else if (args.operation === 'create') {
-            const binding = this.loop.bindingSnapshot();
-            if (!binding.profileName) throw new Error('当前会话尚未绑定执行配置');
-            result = await this.automations.create(args.task, { source_session_id: this.session.sessionId, workspace_id: this.session.workspaceId, cwd: this.session.cwd, model: binding.modelAlias, profile: binding.profileName, thinking: binding.thinkingLevel });
-          } else if (args.operation === 'update') result = await this.automations.update(args.id, args.patch);
-          else if (args.operation === 'run') result = await this.automations.run(args.id);
-          else if (args.operation === 'cancel') { await this.automations.cancel(args.id); result = { cancelled: true }; }
-          else { await this.automations.remove(args.id); result = { deleted: true }; }
-          return { output: JSON.stringify(result), isError: false };
-        } catch (error) {
-          return { output: error instanceof Error ? error.message : String(error), isError: true };
-        }
-      },
-    };
+
+  prepare({ args }: ToolPrepareContext<Input>): ToolPreparation<AgentToolPrepared> {
+    const prepared = { description: `Work task: ${args.operation}`, approvalRule: literalRulePattern(this.name, JSON.stringify(args)) };
+    return mainAgentOnlyPreparation(this.agent, CRON_MAIN_AGENT_ONLY, prepared) ?? { type: 'execute', prepared };
+  }
+
+  async execute(ctx: ToolExecuteContext<Input, AgentToolContext, AgentToolFields, AgentToolPrepared>): Promise<ToolReturn> {
+    const { args } = ctx;
+    try {
+      let result: unknown;
+      if (args.operation === 'list') result = await this.automations.list();
+      else if (args.operation === 'create') {
+        const binding = this.loop.bindingSnapshot();
+        if (!binding.profileName) throw new Error('当前会话尚未绑定执行配置');
+        result = await this.automations.create(args.task, { source_session_id: this.session.sessionId, workspace_id: this.session.workspaceId, cwd: this.session.cwd, model: binding.modelAlias, profile: binding.profileName, thinking: binding.thinkingLevel });
+      } else if (args.operation === 'update') result = await this.automations.update(args.id, args.patch);
+      else if (args.operation === 'run') result = await this.automations.run(args.id);
+      else if (args.operation === 'cancel') { await this.automations.cancel(args.id); result = { cancelled: true }; }
+      else { await this.automations.remove(args.id); result = { deleted: true }; }
+      return okTextToolReturn(ctx, JSON.stringify(result));
+    } catch (error) {
+      return failedToolReturn(error instanceof Error ? error.message : String(error));
+    }
   }
 }

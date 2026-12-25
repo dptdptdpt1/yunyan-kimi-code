@@ -45,11 +45,12 @@ import { openFileContextMenu } from './fileContextMenu';
 import { createChatFilePathResolver, turnToolFilePaths } from './turnFilePathIndex';
 import MediaRail from './MediaRail.vue';
 import WorkingIndicator from './WorkingIndicator.vue';
+import TurnFailedCard from './TurnFailedCard.vue';
 import { retryDelayLabel, retryRawReason, retryTooltipText, type ChatTurnRetry } from './retryPresentation';
 import SelectionActionBubble from './SelectionActionBubble.vue';
 import TableSelectionContextMenu from './TableSelectionContextMenu.vue';
 import { Icon, IconButton, Spinner, Button, Tooltip } from '@moonshot-ai/app-ui';
-import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTurnFolding } from '@moonshot-ai/app-client/composables';
+import { useActivityRunFolding, useConfirmDialog, useDebugContextOverlay, useIsMobile, useTaskActions, useTurnFolding } from '@moonshot-ai/app-client/composables';
 import { panelApiKey } from '@moonshot-ai/app-client/panel';
 import { copyTextToClipboard, formatMessageTime, formatTokens, sessionWorktreeHoldsPrompts } from '@moonshot-ai/app-core/lib';
 import { editRefillAttachments } from '@moonshot-ai/app-client/lib';
@@ -83,7 +84,7 @@ import {
   type AssistantRenderBlock,
 } from '../chatTurnRendering';
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const mediaLabels = computed(() => ({
   image: t('composer.attachmentImage'),
   video: t('composer.attachmentVideo'),
@@ -94,6 +95,7 @@ const isMobile = useIsMobile();
 const queueSteerLabel = computed(() => t(isMobile.value ? 'composer.queueSteerMobile' : 'composer.queueSteer'));
 
 const client = useKimiWebClient();
+const { detachTask } = useTaskActions();
 const browserReferenceHost = useComposerBrowserReferenceHost();
 
 const { confirm } = useConfirmDialog();
@@ -215,8 +217,9 @@ function historyScrollRoot(el: HTMLElement): HTMLElement | null {
 }
 
 function observeTopSentinel(): void {
-  if (!topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   topSentinelObserver?.disconnect();
+  topSentinelObserver = null;
+  if (isMobile.value || !topSentinelRef.value || typeof IntersectionObserver === 'undefined') return;
   const root = historyScrollRoot(topSentinelRef.value);
   topSentinelObserver = new IntersectionObserver(
     (entries) => {
@@ -552,13 +555,13 @@ const displayRetry = computed<ChatTurnRetry | null>(() => {
   return { ...retry, delayMs: Math.max(0, retryDeadline - retryNow.value) };
 });
 const retryReason = computed(() => (displayRetry.value ? retryRawReason(displayRetry.value) : ''));
-const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t) : ''));
+const retryTooltip = computed(() => (displayRetry.value ? retryTooltipText(displayRetry.value, t, locale.value) : ''));
 
 // The accessible status stays stable while the visual countdown ticks once per second,
 // so the `role="status"` live region does not re-announce every second.
 const workingLabelDetail = computed(() => {
   const retry = displayRetry.value;
-  return retry === null ? null : retryDelayLabel(retry, t);
+  return retry === null ? null : retryDelayLabel(retry, t, locale.value);
 });
 
 const workingLabel = computed(() => {
@@ -579,27 +582,6 @@ const workingLabel = computed(() => {
       (last.thinking?.trim().length ?? 0) > 0 ||
       (last.tools?.length ?? 0) > 0);
   return t(hasOutput ? 'conversation.working' : 'conversation.requesting');
-});
-
-const turnFailedTitle = computed(() =>
-  props.turnError?.endReason === 'max_steps'
-    ? t('conversation.turnFailedMaxSteps')
-    : t('conversation.turnFailed'),
-);
-
-const turnErrorMeta = computed(() => {
-  const error = props.turnError;
-  if (!error) return '';
-  const parts: string[] = [];
-  if (error.code !== undefined && error.code.length > 0) parts.push(error.code);
-  if (error.statusCode !== undefined) parts.push(`HTTP ${error.statusCode}`);
-  if (error.requestId !== undefined && error.requestId.length > 0) parts.push(error.requestId);
-  return parts.join(' · ');
-});
-
-const turnErrorDisplayMessage = computed(() => {
-  const message = props.turnError?.message;
-  return message === undefined ? '' : formatProviderErrorMessage(message);
 });
 
 provide(BrowserToolContextKey, computed(() => browserToolContexts(props.turns)));
@@ -627,7 +609,7 @@ const panelApi = inject(panelApiKey, undefined);
 
 const onOpenMedia = (payload: OpenMediaRequest) =>
   emit('openMedia', { ...payload, images: payload.images ?? collectTurnImages(props.turns) });
-const onDetach = (toolCallId: string) => void client.detachTask(toolCallId);
+const onDetach = (toolCallId: string) => void detachTask(toolCallId);
 
 const selectionContextMenu = inject(SelectionContextMenuKey, undefined);
 const tableSelectionMenuRef = ref<InstanceType<typeof TableSelectionContextMenu> | null>(null);
@@ -1887,17 +1869,13 @@ function streamingTailIndex(turn: ChatTurn): number | null {
     <!-- Model-request failure (e.g. provider 429 after retry exhaustion): the
          turn died and nothing resumes it on its own — a persistent card, since
          the transient error toast alone leaves a silently dead session. -->
-    <div v-if="turnFailed" :ref="transcriptAux('failed')" class="turn-failed" role="alert">
-      <span class="tf-chip" aria-hidden="true"><Icon name="alert-triangle" size="sm" /></span>
-      <div class="tf-main">
-        <span class="tf-title">{{ turnFailedTitle }}</span>
-        <span v-if="turnErrorDisplayMessage" class="tf-sub">{{ turnErrorDisplayMessage }}</span>
-        <span v-if="turnErrorMeta" class="tf-meta" :title="turnErrorMeta">{{ turnErrorMeta }}</span>
-      </div>
-      <Button v-if="!readOnly" variant="outline" @click="emit('resumeTurn')">
-        {{ t('conversation.turnFailedResume') }}
-      </Button>
-    </div>
+    <TurnFailedCard
+      v-if="turnFailed"
+      :ref="transcriptAux('failed')"
+      :error="turnError"
+      :read-only="readOnly"
+      @resume="emit('resumeTurn')"
+    />
 
     <Transition name="sr-fade">
       <div v-if="ratingStandalone && ratingView" :ref="transcriptAux('rating')" class="sr-tailrow">
@@ -2028,7 +2006,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
               <template v-for="(att, ai) in queueFileAttachments(item)" :key="ai">
                 <span class="q-file">
                   <Icon name="file" size="sm" />
-                  {{ att.name ?? att.fileId }}
+                  <span class="q-file-name">{{ att.name ?? att.fileId }}</span>
                 </span>
               </template>
             </div>
@@ -2255,8 +2233,10 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .u-text-wrap-args {
   margin-top: var(--space-1);
 }
-.u-text-wrap.is-clamped {
-  min-width: 120px;
+.u-text-wrap.is-clamped::before {
+  content: '';
+  width: 120px;
+  max-width: 100%;
 }
 .u-text-wrap.is-clamped > .u-text,
 .u-text-wrap.is-clamped > .skill-act-args {
@@ -2453,68 +2433,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .chat > .turn-failed:first-child {
   margin-top: 0;
 }
-.turn-failed {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border: var(--p-hairline) solid var(--color-danger-bd);
-  border-radius: var(--radius-lg);
-  background: var(--color-danger-soft);
-  box-shadow: var(--shadow-xs);
-  animation: kimi-card-in var(--duration-slow) var(--ease-out);
-}
-.turn-failed :deep(.ui-button) {
-  user-select: none;
-}
-.turn-failed :deep(.ui-button:not(:disabled)) {
-  background: var(--color-surface-raised);
-}
-.turn-failed :deep(.ui-button:not(:disabled):hover) {
-  background: var(--color-surface-raised);
-  border-color: var(--color-line-strong);
-}
-.tf-chip {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--space-6);
-  height: var(--space-6);
-  border-radius: var(--radius-md);
-  background: var(--color-surface-raised);
-  box-shadow: var(--shadow-xs);
-  flex: none;
-  color: var(--color-danger);
-}
-.tf-main {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 1px;
-}
-.tf-title {
-  font-size: var(--text-sm);
-  font-weight: var(--weight-medium);
-  color: var(--color-text);
-  line-height: var(--leading-normal);
-}
-.tf-sub {
-  font-size: var(--text-xs);
-  color: var(--color-text-muted);
-  line-height: var(--leading-normal);
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-.tf-meta {
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
-  color: var(--color-text-faint);
-  line-height: var(--leading-normal);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .a-msg {
   align-self: flex-start;
   max-width: 94%;
@@ -2703,13 +2621,6 @@ function streamingTailIndex(turn: ChatTurn): number | null {
   }
 
   .a-msg .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(-0.5 * max(0px, (var(--markdown-code-action-size) + var(--markdown-code-action-gap)) - (var(--md-table-wide-full) - var(--md-table-wide-width))));
   }
 
@@ -3041,6 +2952,7 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 .q-clamp {
   flex: 1;
   min-width: 0;
+  max-width: 100%;
 }
 .q-body {
   flex: 1;
@@ -3152,3 +3064,4 @@ function streamingTailIndex(turn: ChatTurn): number | null {
 </style>
 
 <style scoped src="./clamp-toggle.css"></style>
+<style scoped src="./markdown-wide-table.css"></style>

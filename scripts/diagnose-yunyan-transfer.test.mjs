@@ -1,14 +1,14 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
 import { readFile, stat } from 'node:fs/promises';
-import { createServer } from 'node:http';
+import { tsImport } from 'tsx/esm/api';
 import { test } from 'node:test';
 import { curlUpload, traceNodeUpload } from './diagnose-yunyan-transfer.mjs';
 
 await test('traces real fetch body transmission without disclosing request credentials', async (t) => {
   const bytes = Buffer.alloc(128 * 1024, 7);
   let received;
-  const server = createServer((request, response) => {
+  const { startHttpFixture } = await tsImport('../packages/testkit/src/fixtures/index.ts', import.meta.url);
+  const server = await startHttpFixture((request, response) => {
     const chunks = [];
     request.on('data', (chunk) => chunks.push(chunk));
     request.once('end', () => {
@@ -17,14 +17,9 @@ await test('traces real fetch body transmission without disclosing request crede
       response.end('accepted');
     });
   });
-  server.listen(0, '127.0.0.1');
-  await once(server, 'listening');
-  t.after(() => {
-    server.closeAllConnections();
-    server.close();
-  });
+  t.after(() => server.close());
   const reports = [];
-  const response = await traceNodeUpload(`http://127.0.0.1:${server.address().port}/upload?signature=private-value`, {
+  const response = await traceNodeUpload(`${server.origin}/upload?signature=private-value`, {
     method: 'PUT', body: new Blob([bytes]), headers: { Authorization: 'Bearer private-token' },
   }, { report: (line) => reports.push(line) });
   assert.equal(await response.text(), 'accepted');

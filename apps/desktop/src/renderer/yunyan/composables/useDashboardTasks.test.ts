@@ -10,6 +10,7 @@ const activeSessionId = ref<string | undefined>('original-session');
 const activeWorkspaceId = ref<string | null>('original-project');
 const initialized = ref(false);
 const sessions = ref<AppSession[]>([]);
+vi.mock('@moonshot-ai/app-client/composables', () => ({ useWorkspaceViews: () => ({ activeWorkspaceId }), useFileDiffs: () => ({ readFileContent: mocks.api.readFile }) }));
 vi.mock('@moonshot-ai/app-client/client', () => ({
   getClientApi: () => mocks.api,
   useKimiWebClient: () => ({ activeSessionId, activeWorkspaceId, initialized, selectSession: mocks.selectSession }),

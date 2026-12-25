@@ -1,4 +1,5 @@
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useWorkspaceViews } from '@moonshot-ai/app-client/composables';
 import type { WorkspaceView } from '@moonshot-ai/app-core/client/types';
 import { workspaceRootKey } from '@moonshot-ai/app-core/lib';
 
@@ -18,20 +19,21 @@ export function workTaskGroupKey(workspace: Pick<WorkspaceView, 'hostId' | 'name
 
 export function useWorkTaskWorkspace() {
   const client = useKimiWebClient();
+  const { activeWorkspaceId, workspacesView } = useWorkspaceViews();
   async function resolveWorkspace(isCurrent: () => boolean) {
     const root = await workTaskDirectory();
     if (!isCurrent()) return undefined;
     const key = workspaceRootKey(root);
-    const existing = client.workspacesView.value.find((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === key);
+    const existing = workspacesView.value.find((workspace) => workspace.hostId === undefined && workspaceRootKey(workspace.root) === key);
     return existing ?? client.createWorkspace({ paths: [root], name: taskWorkspaceName });
   }
   async function prepare(isCurrent: () => boolean): Promise<boolean> {
-    if (client.activeSessionId.value || client.activeWorkspaceId.value) return true;
-    const workspace = await resolveWorkspace(() => isCurrent() && !client.activeSessionId.value && !client.activeWorkspaceId.value);
+    if (client.activeSessionId.value || activeWorkspaceId.value) return true;
+    const workspace = await resolveWorkspace(() => isCurrent() && !client.activeSessionId.value && !activeWorkspaceId.value);
     if (workspace && isCurrent()) client.openWorkspaceDraft(workspace.id, { entry: 'newChat' });
-    if (!workspace || !isCurrent() || client.activeSessionId.value || client.activeWorkspaceId.value !== workspace.id) return false;
+    if (!workspace || !isCurrent() || client.activeSessionId.value || activeWorkspaceId.value !== workspace.id) return false;
     await client.ensureWorkspaceTrust(workspace.id, { background: false });
-    return isCurrent() && !client.activeSessionId.value && client.activeWorkspaceId.value === workspace.id && client.activeWorkspaceTrust.value === true;
+    return isCurrent() && !client.activeSessionId.value && activeWorkspaceId.value === workspace.id && client.activeWorkspaceTrust.value === true;
   }
   return { prepare, resolveWorkspace };
 }

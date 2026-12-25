@@ -236,12 +236,12 @@ export class AutomationService implements IAutomationService {
       const submitted = loop.submit({ role: 'user', content: [{ type: 'text', text: prompt }] });
       control.promptId = submitted.id;
       if (control.cancelled) loop.cancel({ promptId: submitted.id });
-      const completion = await loop.waitPrompt(submitted.id, 'completed');
+      await loop.settled();
       control.promptId = undefined;
-      const result = completion.result;
+      const result = loop.promptSnapshot(submitted.id)?.result;
       if (!result) throw new Error('未获得任务运行结果');
-      run.status = result.type;
-      if (result.type === 'failed') run.error = toErrorMessage(result.error);
+      run.status = result.type === 'blocked' ? 'failed' : result.type;
+      if (result.type === 'failed' || result.type === 'blocked') run.error = toErrorMessage(result.error);
       if (result.type === 'completed' && outputPath) {
         try {
           const stat = await lstat(outputPath);

@@ -92,7 +92,7 @@ function kindLabel(task: TaskItem): string {
 }
 
 function durationLabel(task: TaskItem): string {
-  return task.durationMs === undefined ? task.timing : formatDuration(task.durationMs, { h: '时', m: '分', s: '秒' });
+  return task.durationMs === undefined ? task.timing : formatDuration(task.durationMs, 'zh');
 }
 </script>
 

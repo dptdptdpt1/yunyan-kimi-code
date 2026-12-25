@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
-import { downloadZip, extractZip } from '@moonshot-ai/agent-core-v2/app/plugin/archive';
+import { downloadZip, extractZip } from '@moonshot-ai/agent-core-v2/features/plugin/app/archive';
 
 export interface SkillRepoSource {
   owner: string;

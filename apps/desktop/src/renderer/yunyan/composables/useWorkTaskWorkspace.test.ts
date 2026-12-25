@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
     openWorkspaceDraft: vi.fn(), createWorkspace: vi.fn(), ensureWorkspaceTrust: vi.fn(),
   },
 }));
+vi.mock('@moonshot-ai/app-client/composables', () => ({ useWorkspaceViews: () => mocks.client }));
 vi.mock('@moonshot-ai/app-client/client', () => ({ useKimiWebClient: () => mocks.client }));
 beforeEach(() => {
   vi.resetAllMocks();

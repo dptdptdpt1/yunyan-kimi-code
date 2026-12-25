@@ -19,7 +19,6 @@ const AGENT_TOOLS = [
   'TaskList',
   'TaskOutput',
   'TaskStop',
-  'WaitFor',
   'Automation',
   'WorkAssets',
   'present_artifact',
@@ -60,7 +59,6 @@ const CODER_TOOLS = [
   'TaskOutput',
   'TaskStop',
   'TodoList',
-  'WaitFor',
   'WebSearch',
   'FetchURL',
   'Write',
@@ -92,7 +90,10 @@ registerAgentProfile({
   tools: AGENT_TOOLS,
   subagents: ['coder', 'explore', 'plan'],
   renderSystemPrompt: (context) =>
-    renderSystemPromptResult('', context, { skillActive: skillActiveFor(AGENT_TOOLS) }),
+    renderSystemPromptResult('', context, {
+      skillActive: skillActiveFor(AGENT_TOOLS),
+      builtinInstructions: context.builtinInstructions,
+    }),
 });
 
 registerAgentProfile({

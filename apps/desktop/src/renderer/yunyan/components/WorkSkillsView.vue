@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onMounted, onScopeDispose, ref, watch } from 'vue';
 import { useKimiWebClient } from '@moonshot-ai/app-client/client';
-import { useConfirmDialog, usePlugins } from '@moonshot-ai/app-client/composables';
+import { useWorkspaceViews, useConfirmDialog, usePlugins } from '@moonshot-ai/app-client/composables';
 import { modelsStore } from '@moonshot-ai/app-client/stores';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 import { skillIdentity, skillSourceKind } from '@moonshot-ai/app-core/lib';
@@ -11,6 +11,7 @@ import { SKILL_MARKET_URL, SKILL_SOURCES, useSkillInstaller, type FoundSkill } f
 
 defineEmits<{ openFile: [path: string] }>();
 const client = useKimiWebClient();
+const { activeWorkspaceId } = useWorkspaceViews();
 const models = modelsStore();
 const search = ref('');
 const category = ref('all');
@@ -20,7 +21,7 @@ const error = ref('');
 let request: AbortController | undefined;
 const scope = computed(() => client.activeSessionId.value
   ? { kind: 'session' as const, id: client.activeSessionId.value }
-  : client.activeWorkspaceId.value ? { kind: 'workspace' as const, id: client.activeWorkspaceId.value } : undefined);
+  : activeWorkspaceId.value ? { kind: 'workspace' as const, id: activeWorkspaceId.value } : undefined);
 const sources = [
   { key: 'all', label: '全部' },
   { key: 'project', label: '项目' },

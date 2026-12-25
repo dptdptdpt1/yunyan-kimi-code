@@ -287,12 +287,17 @@ async function hoverTooltipText(target: Element | null): Promise<string | undefi
   return document.querySelector('.ui-tip__bubble')?.textContent ?? undefined;
 }
 
-async function mountPanel(locale: 'en' | 'zh' = 'en', presentation: 'settings' | 'work' = 'settings'): Promise<void> {
+async function mountPanel(
+  locale: 'en' | 'zh' = 'en',
+  props: { presentation?: 'settings' | 'work'; initialView?: 'marketplace' | 'installed'; initialPluginId?: string } = {},
+  setup: (shelf: ReturnType<typeof usePlugins>) => void = () => {},
+): Promise<void> {
   plugins = makePlugins(rowData);
+  setup(plugins);
   authorization = makeAuthorization();
   fakes.current = plugins;
   fakes.authorization = authorization;
-  app = createApp({ render: () => h(PluginsPanel, { presentation, onDetailsChange: fakes.detailsChange }) });
+  app = createApp({ render: () => h(PluginsPanel, { ...props, onDetailsChange: fakes.detailsChange }) });
   app.use(createKimiI18n({ locale }));
   app.provide(IconResolverKey, (name) => getIcon(name as IconName)?.component);
   app.mount(host);
@@ -327,7 +332,7 @@ describe('PluginsPanel', () => {
       row('local', { displayName: 'Local tool', official: false, installedPlugin: installed('local', 'custom') }),
       row('official', { displayName: 'Official tool', catalogEntry: entry('official', 'Official tool') }),
     );
-    await mountPanel('en', 'work');
+    await mountPanel('en', { presentation: 'work' });
     expect(host.querySelector('[role="tab"]')).toBeNull();
     expect(host.querySelector('[data-category="installed"]')?.textContent).toContain('Local tool');
     expect(host.querySelector('[data-category="official"]')?.textContent).toContain('Official tool');
@@ -340,6 +345,40 @@ describe('PluginsPanel', () => {
     await settle();
     expect(host.querySelector<HTMLInputElement>('.pp-search input')?.disabled).toBe(false);
     expect(host.querySelector<HTMLInputElement>('.pp-search input')?.value).toBe('Local');
+  });
+
+  it('opens on the installed list when asked for the installed view', async () => {
+    rowData.push(row('cloudbase', {
+      catalogEntry: entry('cloudbase', 'CloudBase'),
+      installedPlugin: installed('cloudbase', 'marketplace'),
+      displayName: 'CloudBase',
+    }));
+    await mountPanel('en', { initialView: 'installed' });
+
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('My plugins');
+  });
+
+  it('opens a plugin detail once the marketplace finishes loading', async () => {
+    await mountPanel('en', { initialPluginId: 'cloudbase' }, (shelf) => {
+      shelf.state.loaded = false;
+      shelf.state.loading = true;
+    });
+    expect(host.querySelector('.plugin-details__title')).toBeNull();
+
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    plugins.state.loaded = true;
+    plugins.state.loading = false;
+    await settle();
+
+    expect(host.querySelector('.plugin-details__title')?.textContent).toBe('Plugin marketplace / CloudBase');
+  });
+
+  it('stays on the marketplace list when the requested plugin is missing', async () => {
+    rowData.push(row('cloudbase', { catalogEntry: entry('cloudbase', 'CloudBase'), displayName: 'CloudBase' }));
+    await mountPanel('en', { initialPluginId: 'missing-plugin' });
+
+    expect(host.querySelector('.plugin-details__title')).toBeNull();
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent?.trim()).toBe('Marketplace');
   });
 
   it('renders managed plugins as read-only in the installed list and details', async () => {

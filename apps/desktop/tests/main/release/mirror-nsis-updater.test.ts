@@ -1,4 +1,5 @@
-import { createServer, request as httpRequest } from 'node:http';
+import { startHttpFixture } from '@moonshot-ai/testkit/fixtures';
+import { request as httpRequest } from 'node:http';
 import { createHash } from 'node:crypto';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -20,7 +21,7 @@ async function runDownload(mirror: 'valid' | 'corrupted', verify: (result: { dow
   const directory = await mkdtemp(join(tmpdir(), 'yunyan-update-'));
   const bytes = Buffer.from('update archive fixture');
   const sha512 = createHash('sha512').update(bytes).digest('base64');
-  const server = createServer((request, response) => {
+  const server = await startHttpFixture((request, response) => {
     if (request.url === '/gitcode.com') {
       response.writeHead(404);
       response.end();
@@ -31,9 +32,7 @@ async function runDownload(mirror: 'valid' | 'corrupted', verify: (result: { dow
     }
   });
   try {
-    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-    const address = server.address();
-    if (!address || typeof address === 'string') throw new Error('Missing test listener');
+    const address = new URL(server.origin);
     const executor = new ElectronHttpExecutor();
     const metadata = JSON.stringify({ version: '1.6.6', releaseDate: '2026-12-10T04:00:00Z', files: [
       { url: 'YunyanWork-1.6.6-win-x64.exe', size: bytes.length, sha512 },
@@ -70,8 +69,7 @@ async function runDownload(mirror: 'valid' | 'corrupted', verify: (result: { dow
     await verify({ downloads, errors, downloaded, bytes });
     expect(transport.mock.calls.map(([options]) => options.hostname)).toEqual(['gitcode.com', 'github.com']);
   } finally {
-    server.closeAllConnections();
-    await new Promise<void>((resolve, reject) => server.close((error) => error ? reject(error) : resolve()));
+    await server.close();
     await rm(directory, { recursive: true, force: true });
   }
 }

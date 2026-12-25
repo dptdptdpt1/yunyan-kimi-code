@@ -1,5 +1,6 @@
 import { onScopeDispose, ref, watch } from 'vue';
 import { getClientApi, useKimiWebClient } from '@moonshot-ai/app-client/client';
+import { useWorkspaceViews, useFileDiffs } from '@moonshot-ai/app-client/composables';
 import { persistComposerDraftSnapshot } from '@moonshot-ai/app-client/lib';
 import { modelsStore, sessionsStore } from '@moonshot-ai/app-client/stores';
 import type { AppSession } from '@moonshot-ai/app-core/api';
@@ -17,6 +18,8 @@ export interface DashboardTaskRequest {
 
 export function useDashboardTasks() {
   const client = useKimiWebClient();
+  const { activeWorkspaceId } = useWorkspaceViews();
+  const { readFileContent } = useFileDiffs();
   const boards = useDashboards();
   const workspace = useWorkTaskWorkspace();
   const work = useWorkAssets();
@@ -32,11 +35,11 @@ export function useDashboardTasks() {
       const board = boards.boardTabs.value.find(item => item.id === request.boardId);
       if (!board) throw new Error('目标看板已被删除');
       const currentSessionId = client.activeSessionId.value;
-      const currentWorkspaceId = client.activeWorkspaceId.value;
-      const target = await workspace.resolveWorkspace(() => client.activeSessionId.value === currentSessionId && client.activeWorkspaceId.value === currentWorkspaceId);
+      const currentWorkspaceId = activeWorkspaceId.value;
+      const target = await workspace.resolveWorkspace(() => client.activeSessionId.value === currentSessionId && activeWorkspaceId.value === currentWorkspaceId);
       if (!target) throw new Error('未能准备看板任务目录');
       if (client.activeSessionId.value && client.activeSessionId.value !== currentSessionId) throw new Error('已切换会话，看板任务未打开');
-      if (currentWorkspaceId !== client.activeWorkspaceId.value && client.activeWorkspaceId.value !== target.id) throw new Error('已切换项目，看板任务未打开');
+      if (currentWorkspaceId !== activeWorkspaceId.value && activeWorkspaceId.value !== target.id) throw new Error('已切换项目，看板任务未打开');
       if (!boards.boardTabs.value.some(item => item.id === board.id)) throw new Error('目标看板已被删除');
       const beforeCreate = client.activeSessionId.value;
       const session = await getClientApi().createSession({
@@ -113,7 +116,7 @@ export function useDashboardTasks() {
   onScopeDispose(() => clearInterval(livePreview));
 
   async function loadFileHtml(path: string, sessionId?: string): Promise<string | null> {
-    const file = sessionId ? await getClientApi().readFile(sessionId, { path, length: 10_485_760 }) : await client.readFileContent(path);
+    const file = sessionId ? await getClientApi().readFile(sessionId, { path, length: 10_485_760 }) : await readFileContent(path);
     if (!file || file.isBinary || file.truncated || file.encoding !== 'utf-8') return null;
     return file.content;
   }

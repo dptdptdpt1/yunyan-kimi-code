@@ -55,7 +55,7 @@ const emit = defineEmits<{
 
 const panelApi = inject(panelApiKey, undefined);
 
-const { t } = useI18n();
+const { t, locale } = useI18n();
 const { debugModeEnabled, showDebugContext } = useDebugContextOverlay();
 
 const streaming = computed(() => props.live);
@@ -137,7 +137,7 @@ function toggle(): void {
 }
 
 const label = computed(() => {
-  const duration = spanMs.value === undefined ? '' : formatDuration(spanMs.value);
+  const duration = spanMs.value === undefined ? '' : formatDuration(spanMs.value, locale.value);
   return duration ? t('conversation.fold.worked', { duration }) : t('conversation.fold.workedUnknown');
 });
 
@@ -405,13 +405,6 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
     margin-right: calc(var(--markdown-code-action-size) + var(--markdown-code-action-gap));
   }
   .tf-body-inner .msg :deep(.table-node-wrapper.md-table-wide) {
-    --md-table-wide-full: calc(
-      100cqi - var(--space-5) - var(--space-5) - var(--markdown-code-action-size) - var(--markdown-code-action-gap)
-    );
-    --md-table-wide-width: min(var(--md-table-wide-full), var(--p-table-wide-max));
-    width: var(--md-table-wide-width);
-    min-width: min(100%, var(--md-table-wide-width));
-    max-width: var(--md-table-wide-width) !important;
     margin-left: calc(0.5 * min((var(--markdown-code-action-size) + var(--markdown-code-action-gap)), var(--md-table-wide-full) - var(--md-table-wide-width)));
   }
   .tf-body-inner .msg :deep(.table-node-wrapper:not(.md-table-wide)) {
@@ -420,3 +413,4 @@ function isRunLive(block: { items: { sourceIndex: number }[] }): boolean {
 }
 
 </style>
+<style scoped src="./markdown-wide-table.css"></style>

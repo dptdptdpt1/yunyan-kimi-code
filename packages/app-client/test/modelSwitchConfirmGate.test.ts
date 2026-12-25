@@ -123,7 +123,8 @@ async function freshGate(options: { config?: unknown; effortConfig?: unknown } =
   const { initClientApi: initFreshClientApi } = await import('../src/client/api');
   initFreshClientApi(createFakeKimiWebApi(clientApiMock as never));
   stubEventConnection();
-  const { useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  const { startKimiClient, useKimiWebClient } = await import('../src/client/useKimiWebClient');
+  startKimiClient();
   const { modelsStore } = await import('../src/stores/models');
   const { sessionsStore } = await import('../src/stores/sessions');
   const { configStore } = await import('../src/stores/config');
@@ -420,7 +421,7 @@ describe('model switch confirm gate', () => {
     clientApiMock.compactSession = vi.fn(async () => ({ acceptedAs: 'compact' as const, promptId: 'cmd_compact' }));
     clientApiMock.submitPrompt = vi.fn(async (_sid: string, req: { promptId: string }) => {
       order.push('submit');
-      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const, status: 'running' as const };
+      return { promptId: req.promptId, userMessageId: req.promptId, acceptedAs: 'turn' as const };
     });
     let releaseModelUpdate!: (value: Record<string, never>) => void;
     const updateSession = vi.fn(() => {
@@ -468,7 +469,6 @@ describe('model switch confirm gate', () => {
       promptId: req.promptId,
       userMessageId: req.promptId,
       acceptedAs: 'turn' as const,
-      status: 'running' as const,
     }));
 
     try {
@@ -938,7 +938,7 @@ describe('effort switch confirm gate', () => {
     const remoteModels = [
       { id: 'remote/k3', provider: 'managed:kimi-code', model: 'remote/k3', displayName: 'Remote K3', capabilities: ['thinking'], supportEfforts: ['low', 'high', 'max'], defaultEffort: 'high', maxContextSize: 1048576 },
     ];
-    clientApiMock.deviceApi = vi.fn((_hostId: string) => ({
+    clientApiMock.deviceApi = vi.fn(() => ({
       ...clientApiMock,
       listModels: async () => remoteModels,
       getConfig: async () => ({ models: { 'remote/k3': { provider: 'managed:kimi-code', model: 'remote-k3' } } }),

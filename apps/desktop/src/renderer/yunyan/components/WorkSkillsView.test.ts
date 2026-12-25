@@ -5,6 +5,10 @@ import { createKimiI18n } from '@moonshot-ai/app-i18n';
 import type { AppSkill } from '@moonshot-ai/app-core/api';
 
 const mocks = vi.hoisted(() => ({ client: {} as Record<string, unknown>, loadSession: vi.fn(), loadWorkspace: vi.fn() }));
+vi.mock('@moonshot-ai/app-client/composables', async (importOriginal) => ({
+  ...await importOriginal<typeof import('@moonshot-ai/app-client/composables')>(),
+  useWorkspaceViews: () => mocks.client,
+}));
 vi.mock('@moonshot-ai/app-client/client', () => ({ useKimiWebClient: () => mocks.client }));
 vi.mock('@moonshot-ai/app-client/stores', () => ({ modelsStore: () => ({ loadSkillsForSession: mocks.loadSession, loadSkillsForWorkspace: mocks.loadWorkspace }) }));
 import { useConfirmDialog } from '@moonshot-ai/app-client/composables';
